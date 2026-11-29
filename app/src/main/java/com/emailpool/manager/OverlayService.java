@@ -647,12 +647,20 @@ public class OverlayService extends Service {
         pendView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         pendView.setLayoutParams(new LinearLayout.LayoutParams(dp(134), LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout row5 = new LinearLayout(this);
+        row5.setOrientation(LinearLayout.HORIZONTAL);
+        Button motherBtn = makeButton("MOTHER\nCODE", 0xFFEC4899, 0xFFDB2777, null);
+        motherBtn.setOnClickListener(v -> doPaste(Codes.mother(this).isEmpty() ? null : Codes.mother(this),
+                "Save a Mother code in the app first", motherBtn, "PASTED", "MOTHER\nCODE"));
+        row5.addView(motherBtn);
+
         grid.addView(statsView);
         grid.addView(row1);
         grid.addView(row2);
         grid.addView(pendView);
         grid.addView(row3);
         grid.addView(row4);
+        grid.addView(row5);
         updatePlayState();
         root.addView(grid);
 

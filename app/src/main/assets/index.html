@@ -112,6 +112,14 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div style="margin-top:12px"><button id="toggle" class="primary">Start floating tool</button></div>
 </div>
 
+<div class="card" id="codes">
+  <h2>Codes</h2>
+  <input class="key" id="c-host" placeholder="Host code" spellcheck="false" autocapitalize="off" autocomplete="off">
+  <input class="key" id="c-mother" placeholder="Mother code (pasted by the floating MOTHER CODE button)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">
+  <div class="actions"><button class="primary" id="c-save">Save codes</button><button class="ghost" id="c-paste">Paste to Mother</button></div>
+  <div id="c-msg" class="hint"></div>
+</div>
+
 <div class="card" id="tally">
   <h2>YES / NO counter &amp; Google Sheet</h2>
   <div class="tcount"><div><b id="t-yes">0</b><small>YES</small></div><div><b id="t-no">0</b><small>NO</small></div><div><b id="t-pend">–</b><small>Pending</small></div></div>
@@ -163,7 +171,7 @@ const N = window.Native || {  // browser preview mock
   _t:{name:'',yes:0,no:0,pending:'',unsent:0,sheet:'',tab:'',err:''},
   tally(){return JSON.stringify(this._t)},setName(n){this._t.name=n.trim()},resetTally(){this._t.yes=this._t.no=0},
   setSheet(l,t){if(l&&!/\/d\/[\w-]{20,}/.test(l))return JSON.stringify({ok:false,msg:'That is not a Google Sheets link'});this._t.sheet=l;this._t.tab=t;return '{"ok":true}'},retryUpload(){},
-  clipboard(){return ''},
+  clipboard(){return ''},codes(){return JSON.stringify(this._c||{})},saveCodes(h,m){this._c={host:h,mother:m}},
   requestOverlay(){},openAccessibility(){},requestNotifications(){},startOverlay(){},stopOverlay(){}};
 const $=id=>document.getElementById(id);
 let st={}, armed=false, lic={state:0}, licAt=0, licTotal=0;
@@ -559,4 +567,12 @@ function setBg(id){
   document.addEventListener('click',e=>{if(document.body.classList.contains('peek')&&!e.target.closest('#bg-next'))document.body.classList.remove('peek')});
 })();
 
+
+// ---- Codes (host / mother) ----
+(function(){
+  let c={}; try{ c=JSON.parse(N.codes()||'{}'); }catch(e){}
+  $('c-host').value=c.host||''; $('c-mother').value=c.mother||'';
+  $('c-save').onclick=()=>{ N.saveCodes($('c-host').value.trim(), $('c-mother').value.trim()); $('c-msg').textContent='Saved. The floating MOTHER CODE button pastes the Mother code.'; };
+  $('c-paste').onclick=()=>{ const t=(N.clipboard()||'').trim(); if(t) $('c-mother').value=t; else $('c-msg').textContent='Clipboard is empty.'; };
+})();
 </script></body></html>

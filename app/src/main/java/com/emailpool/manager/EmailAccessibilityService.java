@@ -588,7 +588,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ---- Mako home screen: (optional) Newbie Reward popup -> tap EMPTY area -> then ALWAYS the profile icon (bottom-right)
     private boolean rewardSeen;            // popup was shown during this visit of the home screen
     private int rewardTry, profileTries;
-    private long popupGoneAt, lastProfileTap;
+    private long popupGoneAt, lastProfileTap, lastFilterBack;
 
     /** Home screen ("Start Random Call"):
      *  - "7 Days Newbie Reward" popup shown  -> tap an EMPTY spot outside the popup until it is gone, then tap the profile icon.
@@ -597,9 +597,21 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean handleReward(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return false;
-        boolean popup = !byLabel(all, "Newbie Reward", false).isEmpty();
+        boolean popup = false;                                 // only a VISIBLE popup counts (a stale hidden node must not cause taps)
+        for (AccessibilityNodeInfo pn : byLabel(all, "Newbie Reward", false)) if (pn.isVisibleToUser()) { popup = true; break; }
+        if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
         boolean home = !byLabel(all, "Start Random Call", false).isEmpty();
         if (profileBusy) return true;                          // scrolling the profile page: nothing else touches the screen
+        // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
+        if (!byLabel(all, "Video Resolution", false).isEmpty()) {
+            if (now - lastFilterBack >= 1500) {
+                lastFilterBack = now;
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                toast("Filter screen: pressed Back");
+            }
+            profileTries = 0; lastProfileTap = now;            // let the sheet close before the profile tap
+            return true;
+        }
         if (!popup && !home && !profileScrolled && isProfileScreen(all)) {
             startProfileScroll();                              // profile page just opened -> scroll all the way down
             return true;
@@ -622,28 +634,46 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (popupGoneAt == 0) popupGoneAt = now;
             if (now - popupGoneAt < 400) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
-        if (profileTries >= 3) return true;                    // tried enough; leave the screen alone
+        if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
+            if (now - lastProfileTap > 6000) profileTries = 0;
+            return true;
+        }
         if (now - lastProfileTap < 1500) return true;          // give the last tap time to open the profile page
         lastProfileTap = now;
         tapProfile(all, profileTries++);
         return true;
     }
 
-    /** Taps a blank spot OUTSIDE the popup (the dimmed area above it, level with nothing clickable). That closes the popup.
-     *  Every 4th try falls back to the X button in case this popup does not close on an outside tap. */
+    /** Taps a blank spot OUTSIDE the popup to close it. The spot is always in the TOP part of the screen (never near the
+     *  Location / Filter bar or the Start button) and is never on a clickable element. Every 4th try falls back to the X
+     *  at the popup's top-right corner. Uses the real screen size. */
     private void closeRewardPopup(java.util.List<AccessibilityNodeInfo> all, int attempt) {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        android.util.DisplayMetrics dm = realDm();
+        float W = dm.widthPixels, H = dm.heightPixels;
         if (attempt % 4 == 3) {                                // fallback: the X at the popup's top-right corner
-            java.util.List<AccessibilityNodeInfo> title = byLabel(all, "Newbie Reward", false);
-            if (!title.isEmpty()) {
+            for (AccessibilityNodeInfo t : byLabel(all, "Newbie Reward", false)) {
+                if (!t.isVisibleToUser()) continue;
                 android.graphics.Rect tr = new android.graphics.Rect();
-                title.get(0).getBoundsInScreen(tr);
-                tapAt(tr.centerX() + dm.widthPixels * 0.33f, tr.centerY() - dm.heightPixels * 0.027f);
-                return;
+                t.getBoundsInScreen(tr);
+                float xx = tr.centerX() + W * 0.33f, yy = tr.centerY() - H * 0.027f;
+                if (yy > H * 0.05f && yy < H * 0.5f && xx < W * 0.97f) { tapAt(xx, yy); return; }
             }
         }
-        float[] ys = {0.12f, 0.09f, 0.15f};                    // blank band between the top icons and the "Start Random Call" title
-        tapAt(dm.widthPixels * 0.5f, dm.heightPixels * ys[attempt % 3]);
+        float[][] spots = {{0.30f, 0.06f}, {0.70f, 0.06f}, {0.08f, 0.14f}, {0.92f, 0.14f}, {0.30f, 0.09f}, {0.70f, 0.09f}};
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (int i = 0; i < spots.length; i++) {
+            float[] sp = spots[(attempt + i) % spots.length];
+            float x = W * sp[0], y = H * sp[1];
+            boolean onClickable = false;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isClickable() || !n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(r);
+                if (r.width() > W * 0.9f) continue;            // full-screen scrim/container: ignore
+                if (r.contains((int) x, (int) y)) { onClickable = true; break; }
+            }
+            if (!onClickable) { tapAt(x, y); return; }
+        }
+        tapAt(W * 0.30f, H * 0.06f);
     }
 
     // ---- Profile page: scroll all the way down (once per visit)
@@ -706,42 +736,133 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void finishProfileScroll() {
-        profileBusy = false;
-        profileScrolled = true;
+        profileScrolled = true;                                // (profileBusy stays true until the Bind row has been tapped)
         toast("Profile page: scrolled to the bottom");
+        h.postDelayed(() -> tapBindInvitation(0), 500);
+    }
+
+    private boolean bindFieldVisible(java.util.List<AccessibilityNodeInfo> all) {
+        for (AccessibilityNodeInfo n : all) if (isField(n) && n.isVisibleToUser()) return true;
+        return false;
+    }
+
+    /** Bind dialog is open: tap its input box and put the saved MOTHER code in it (same as the floating MOTHER CODE button). Confirm is NOT pressed. */
+    private void fillBindCode(int attempt) {
+        final String code = Codes.mother(this);
+        if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; return; }
+        focusEmailField();                                     // taps the only text box (node click + real tap)
+        h.postDelayed(() -> {
+            try { pasteIntoFocused(code); } catch (Exception ignored) { }
+            h.postDelayed(() -> {
+                boolean ok = fieldHasText(code);
+                if (!ok && attempt < 2) fillBindCode(attempt + 1);
+                else if (ok) { toast("Mother code pasted"); h.postDelayed(() -> tapBindConfirm(0), 400); }
+                else { profileBusy = false; toast("Mother code did not paste - Confirm not pressed"); }
+            }, 500);
+        }, 600);
+    }
+
+    /** Presses Confirm in the Bind dialog (only after the code really is in the box). Retried (real tap) while the dialog is still showing. */
+    private void tapBindConfirm(int attempt) {
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+            if (!dialog || attempt >= 3) { profileBusy = false; return; }          // dialog closed = Confirm worked
+            for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) {
+                if (!n.isVisibleToUser()) continue;
+                if (attempt == 0) { try { clickNode(n); } catch (Exception ignored) { } }
+                else {
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    n.getBoundsInScreen(r);
+                    tapAt(r.centerX(), r.centerY());
+                }
+                toast("Tapped Confirm");
+                break;
+            }
+            h.postDelayed(() -> tapBindConfirm(attempt + 1), 1500);
+        } catch (Exception e) { profileBusy = false; }
+    }
+
+    /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */
+    private void tapBindInvitation(int attempt) {
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (!byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all)) {   // the Bind Invitation Code dialog is open
+                fillBindCode(0);
+                return;
+            }
+            AccessibilityNodeInfo row = null;
+            for (AccessibilityNodeInfo n : byLabel(all, "Bind Invitation Code", false)) if (n.isVisibleToUser()) { row = n; break; }
+            if (row == null || attempt >= 3 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
+                profileBusy = false; return;
+            }
+            android.util.DisplayMetrics dm = realDm();
+            android.graphics.Rect r = new android.graphics.Rect();
+            row.getBoundsInScreen(r);
+            if (attempt == 0) { try { clickNode(row); } catch (Exception ignored) { } }
+            tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
+            toast("Tapped Bind Invitation Code");
+            h.postDelayed(() -> tapBindInvitation(attempt + 1), 1500);
+        } catch (Exception e) { profileBusy = false; }
+    }
+
+    /** REAL screen size in pixels (includes the navigation bar). getResources().getDisplayMetrics() leaves the nav bar out,
+     *  so fractions of it land too high on screen - gestures use real screen coordinates. */
+    private android.util.DisplayMetrics realDm() {
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+        try {
+            ((android.view.WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
+            if (m.widthPixels > 0 && m.heightPixels > 0) return m;
+        } catch (Exception ignored) { }
+        return getResources().getDisplayMetrics();
     }
 
     /** Finds the profile tab: the RIGHT-MOST item of Mako's bottom tab bar (video / heart / chat / profile).
-     *  It is found by position, never by its letter or colour, so it works for every account (T, A, M ...).
-     *  The gift/offer badge (higher up) and the phone's own navigation bar (lowest strip) are ignored. */
+     *  Found by position, never by letter or colour, so it works for every account. Clickable nodes are preferred, but if the
+     *  app does not flag its tabs as clickable any small visible node in the tab-bar band counts. The phone's own
+     *  navigation bar (systemui) is ignored. */
     private AccessibilityNodeInfo findProfileTab(java.util.List<AccessibilityNodeInfo> all) {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        android.util.DisplayMetrics dm = realDm();
         android.graphics.Rect r = new android.graphics.Rect();
         AccessibilityNodeInfo best = null;
-        int bestX = -1;
-        for (AccessibilityNodeInfo n : all) {
-            if (!n.isClickable() || !n.isVisibleToUser()) continue;
-            if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
-            n.getBoundsInScreen(r);
-            if (r.centerY() < dm.heightPixels * 0.85f || r.centerY() > dm.heightPixels * 0.95f) continue;   // tab bar band only
-            if (r.width() <= 0 || r.width() > dm.widthPixels * 0.30f) continue;
-            if (r.centerX() > bestX) { bestX = r.centerX(); best = n; }
+        for (int pass = 0; pass < 2 && best == null; pass++) {
+            int bestX = -1;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isVisibleToUser()) continue;
+                if (pass == 0 && !n.isClickable()) continue;
+                if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+                n.getBoundsInScreen(r);
+                if (r.centerY() < dm.heightPixels * 0.84f || r.centerY() > dm.heightPixels * 0.975f) continue;   // tab bar band only
+                if (r.width() <= 0 || r.width() > dm.widthPixels * 0.30f) continue;
+                if (r.height() <= 0 || r.height() > dm.heightPixels * 0.12f) continue;
+                if (r.centerX() > bestX) { bestX = r.centerX(); best = n; }
+            }
+            if (best != null && bestX <= dm.widthPixels * 0.70f) best = null;                               // must really be on the right
         }
-        return (best != null && bestX > dm.widthPixels * 0.70f) ? best : null;                              // must really be on the right
+        return best;
     }
 
-    /** Taps the profile tab: try 1 = node click, then real taps on its centre (or the usual spot if it is not in the node tree). */
+    /** Taps the profile tab with a REAL touch (a node click often "succeeds" without doing anything). Each retry uses a
+     *  slightly different spot: the node centre, then the usual spot, then a bit lower / further right. */
     private void tapProfile(java.util.List<AccessibilityNodeInfo> all, int attempt) {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        android.util.DisplayMetrics dm = realDm();
+        float W = dm.widthPixels, H = dm.heightPixels;
         AccessibilityNodeInfo tab = findProfileTab(all);
-        if (tab != null) {
-            if (attempt == 0 && tab.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { toast("Tapped profile"); return; }
+        float x, y;
+        if (tab != null && attempt % 3 != 1) {
             android.graphics.Rect r = new android.graphics.Rect();
             tab.getBoundsInScreen(r);
-            tapAt(r.centerX(), r.centerY());
+            x = r.centerX(); y = r.centerY();
+            if (attempt == 0) { try { clickNode(tab); } catch (Exception ignored) { } }
         } else {
-            tapAt(dm.widthPixels * 0.87f, dm.heightPixels * 0.91f);   // where the profile icon sits
+            float[][] spots = {{0.875f, 0.902f}, {0.875f, 0.93f}, {0.90f, 0.915f}, {0.86f, 0.89f}};
+            float[] sp = spots[attempt % spots.length];
+            x = W * sp[0]; y = H * sp[1];
         }
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, y);
+        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 110)).build(), null, null);
         toast("Tapped profile");
     }
 

@@ -303,6 +303,15 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void retryUpload() { flushYes(); }
 
+        @JavascriptInterface public String codes() {
+            try {
+                return new org.json.JSONObject().put("host", Codes.host(MainActivity.this))
+                        .put("mother", Codes.mother(MainActivity.this)).toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        @JavascriptInterface public void saveCodes(String host, String mother) { Codes.save(MainActivity.this, host, mother); }
+
         @JavascriptInterface public String clipboard() {
             try {
                 ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);

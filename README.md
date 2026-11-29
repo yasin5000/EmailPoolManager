@@ -118,3 +118,32 @@ Google "Something went wrong / There was a problem communicating with Google ser
    same pair from the stock (up to 3 such restarts in a row; STOP cancels).
 The pair stays in the stock (saved on the phone) until the sign-in is finished; the automatic clone sign-in now also takes it from the stock.
 The retry budget is refilled after every finished sign-in.
+
+## v2.7
+Profile tab tap fix: gestures now use the REAL screen size (nav bar included) instead of getResources().getDisplayMetrics(), so the tap no longer lands above the
+bottom tab bar. The tab is found even if it is not flagged clickable, taps are real touches (110 ms) with a different spot on each retry, and after 6 failed tries
+the service rests 6 s and starts again instead of giving up for the whole visit.
+
+## v2.8
+If the "Filter" sheet (Video Resolution / Country / Confirm) shows up over the home screen, the service presses Back once and then taps the profile tab.
+
+## v2.8
+If the "Filter" sheet (Video Resolution / Country / Confirm) is on screen, the service presses Back once (retries after 1.5 s only if it is still showing), then taps the profile tab and scrolls as before. If the sheet does not appear nothing extra happens.
+
+## v2.9
+Reward popup: closing taps now go only to the TOP of the screen (never near the Location/Filter bar), skip clickable elements, use real screen size,
+count only a visible popup and stop after 6 tries. With no popup nothing is tapped: home -> profile tab at once.
+
+## v2.10
+New "Codes" card in the app: **Host code** and **Mother code** boxes (Save codes / Paste to Mother). The floating tool has a new **MOTHER CODE** button
+(bottom row) that pastes the saved Mother code into the focused field, like PASTE MAIL / PASS.
+
+## v2.11
+After the profile page has been scrolled to the bottom, the service taps the "Bind Invitation Code" row (retries up to 3 times, 1.5 s apart, only while the row is still on screen).
+
+## v2.12
+When the "Bind Invitation Code" dialog opens (after the profile scroll + tap), the service taps its input box and pastes the saved Mother code into it
+(same effect as the floating MOTHER CODE button, retried up to 3 times until the text is really in the box). It does NOT press Confirm.
+
+## v2.13
+After the Mother code is really in the Bind dialog's box, the service taps **Confirm** (retries up to 3 times while the dialog is still open). If the paste failed, Confirm is not pressed.
