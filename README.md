@@ -86,3 +86,17 @@ Sign in screen is still showing).
 Google password screen (Welcome / Enter your password / Show password / FORGOT PASSWORD?), floating tool running: once per appearance the
 service opens the tool if hidden, presses COPY PASS, taps the password box, presses PASTE PASS (verified, retried up to 8 times), then NEXT
 (re-pressed up to 4 times while the screen is still showing). Same engine as the email step.
+
+## v2.14
+Fix: PLAY could tap a clone card instead of "+" in Multiple App when the list is full (cards at the bottom were matched as the "+").
+tapPlus now only accepts a small, roughly square, label-less clickable near the horizontal centre (cards carry a name), picks the one
+closest to the centre, and falls back to the coordinate tap at ~88.6 % of the screen height.
+
+## v2.15
+"I agree": the floating tool may cover the button, so before pressing it the tool is slid to the top of the screen (not saved as its position),
+then I agree is pressed 0.5 s later (re-tapped by coordinates after 1.2 s if still showing).
+
+## v2.16
+"I agree": if a small floating window (Mako's round bubble) overlaps the button, the service presses and holds it (0.6 s), drags it straight up
+to ~18 % of the screen height, then taps I agree. Repeats automatically (every ~4 s) while I agree is still showing. Our own tool is also
+slid to the top first.

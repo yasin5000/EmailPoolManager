@@ -618,6 +618,27 @@ public class OverlayService extends Service {
         root.post(root::clampAndApply);
     }
 
+    /** Slides the tool up to the top of the screen (like dragging it there) so it does not cover buttons such as
+     *  Google's "I agree". Not saved, so the user's own position is untouched. Returns true if it had to move. */
+    static boolean dragToTop() {
+        final OverlayService s = instance;
+        if (s == null || s.root == null || s.lp == null) return false;
+        if (s.lp.y <= s.dp(8)) return false;
+        s.main.post(() -> {
+            if (s.root == null) return;
+            final int from = s.lp.y, steps = 8;
+            for (int i = 1; i <= steps; i++) {
+                final int y = from - from * i / steps;
+                s.main.postDelayed(() -> {
+                    if (s.root == null) return;
+                    s.lp.y = y;
+                    s.root.clampAndApply();
+                }, i * 30L);
+            }
+        });
+        return true;
+    }
+
     /** Hide = shrink to a small round handle; show = full 4-button panel. */
     private void setCollapsed(boolean c) {
         if (root == null || collapsed == c) return;

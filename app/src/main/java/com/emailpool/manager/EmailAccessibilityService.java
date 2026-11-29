@@ -130,17 +130,36 @@ public class EmailAccessibilityService extends AccessibilityService {
         tapAt(r.centerX(), r.centerY());
     }
 
-    /** The round "+" button at the bottom centre of Multiple App's main screen. */
+    private static boolean hasLabelInside(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 6) return false;
+        CharSequence a = n.getText(), d = n.getContentDescription();
+        if ((a != null && a.toString().trim().length() > 0) || (d != null && d.toString().trim().length() > 0
+                && !d.toString().toLowerCase().contains("add") && !d.toString().contains("+"))) return true;
+        for (int i = 0; i < n.getChildCount(); i++) if (hasLabelInside(n.getChild(i), depth + 1)) return true;
+        return false;
+    }
+
+    /** The round "+" button at the bottom centre of Multiple App's main screen. Clone cards also sit down there,
+     *  so only a small, roughly square, label-less clickable counts; the one nearest the horizontal centre wins. */
     private void tapPlus(java.util.List<AccessibilityNodeInfo> all) {
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         android.graphics.Rect r = new android.graphics.Rect();
+        AccessibilityNodeInfo best = null;
+        float bestDist = Float.MAX_VALUE;
         for (AccessibilityNodeInfo n : all) {
             if (!n.isClickable() || !n.isVisibleToUser()) continue;
             n.getBoundsInScreen(r);
-            if (r.centerY() > dm.heightPixels * 0.75f && Math.abs(r.centerX() - dm.widthPixels / 2f) < dm.widthPixels * 0.2f
-                    && r.width() < dm.widthPixels * 0.35f) { n.performAction(AccessibilityNodeInfo.ACTION_CLICK); return; }
+            if (r.centerY() < dm.heightPixels * 0.70f || r.width() <= 0 || r.height() <= 0) continue;
+            if (r.width() > dm.widthPixels * 0.25f || r.height() > dm.widthPixels * 0.25f) continue;
+            if (Math.abs(r.width() - r.height()) > r.width() * 0.35f) continue;           // roughly round / square
+            if (hasLabelInside(n, 0)) continue;                                            // clone cards carry a name
+            float dist = Math.abs(r.centerX() - dm.widthPixels / 2f);
+            if (dist > dm.widthPixels * 0.25f) continue;
+            if (dist < bestDist) { bestDist = dist; best = n; }
         }
-        tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.89f);   // fallback: where the + sits on screen
+        if (best != null && best.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        if (best != null) { best.getBoundsInScreen(r); tapAt(r.centerX(), r.centerY()); return; }
+        tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.886f);   // fallback: where the + sits on screen
     }
 
     /** Clone icons in the main list: matching labels that sit inside a clickable card (not the section header). */
@@ -514,26 +533,95 @@ public class EmailAccessibilityService extends AccessibilityService {
         return l;
     }
 
-    /** Google "Welcome" terms screen: tap "I agree"; if it is still there ~1.2 s later, tap its coordinates. */
+    private long agreeBusyUntil;
+
+    /** A small window (e.g. Mako's floating bubble) that sits on top of {@code target}; its screen rect, or null. */
+    private android.graphics.Rect findBlocker(android.graphics.Rect target) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        long screenArea = (long) dm.widthPixels * dm.heightPixels;
+        android.graphics.Rect wb = new android.graphics.Rect(), best = null;
+        long bestArea = Long.MAX_VALUE;
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r != null && getPackageName().equals(String.valueOf(r.getPackageName()))) continue;   // our own tool
+                w.getBoundsInScreen(wb);
+                if (wb.width() <= 0 || wb.height() <= 0) continue;
+                if (wb.width() > dm.widthPixels * 0.6f || (long) wb.width() * wb.height() > screenArea * 0.25f) continue;   // real app windows / bars are big
+                if (!android.graphics.Rect.intersects(wb, target)) continue;
+                long area = (long) wb.width() * wb.height();
+                if (area < bestArea) { bestArea = area; best = new android.graphics.Rect(wb); }
+            }
+        } catch (Exception ignored) { }
+        return best;
+    }
+
+    /** Press-and-hold the blocker, then drag it straight up the screen, and run {@code after} when the drag is over. */
+    private void dragAway(android.graphics.Rect b, final Runnable after) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final float sx = b.centerX(), sy = b.centerY(), ty = dm.heightPixels * 0.18f;
+        final android.graphics.Path hold = new android.graphics.Path(), move = new android.graphics.Path();
+        hold.moveTo(sx, sy);
+        move.moveTo(sx, sy);
+        move.lineTo(sx, ty);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s1 =
+                new android.accessibilityservice.GestureDescription.StrokeDescription(hold, 0, 600, true);   // press and hold
+        boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
+                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(move, 0, 700, false);   // ...then drag up
+                        boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                                new GestureResultCallback() {
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { h.postDelayed(after, 300); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { h.postDelayed(after, 300); }
+                                }, null);
+                        if (!ok2) after.run();
+                    }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { after.run(); }
+                }, null);
+        if (!ok) after.run();
+    }
+
+    private void pressAgree() {
+        try {
+            java.util.List<AccessibilityNodeInfo> a1 = byLabel(allWindowNodes(), "I agree", true);
+            if (a1.isEmpty()) return;
+            clickNode(a1.get(0));
+            toast("Tapped I agree");
+            h.postDelayed(() -> {
+                try {
+                    java.util.List<AccessibilityNodeInfo> a2 = byLabel(allWindowNodes(), "I agree", true);
+                    if (a2.isEmpty()) return;                              // gone: the click worked
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    a2.get(0).getBoundsInScreen(r);
+                    if (r.width() > 0) tapAt(r.centerX(), r.centerY());   // still there: real tap on the button
+                } catch (Exception ignored) { }
+            }, 1200);
+        } catch (Exception ignored) { }
+    }
+
+    /** Google "Welcome" terms screen: slide our tool up, drag Mako's floating bubble off the button, then tap "I agree". */
     private boolean handleAgree(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 2) return false;
         java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
         if (agree.isEmpty()) return false;
         if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
-        if (now - lastAgreeDone < 1500) return true;
-        lastAgreeDone = now;
-        clickNode(agree.get(0));
-        toast("Tapped I agree");
+        if (now < agreeBusyUntil) return true;
+        final android.graphics.Rect ar = new android.graphics.Rect();
+        agree.get(0).getBoundsInScreen(ar);
+        final long wait = OverlayService.dragToTop() ? 500 : 0;
+        agreeBusyUntil = now + wait + 4000;                                   // one sequence at a time; if it failed, it runs again
         h.postDelayed(() -> {
             try {
-                java.util.List<AccessibilityNodeInfo> a2 = byLabel(allWindowNodes(), "I agree", true);
-                if (a2.isEmpty()) return;                                  // gone: the click worked
-                android.graphics.Rect r = new android.graphics.Rect();
-                a2.get(0).getBoundsInScreen(r);
-                if (r.width() > 0) tapAt(r.centerX(), r.centerY());       // still there: real tap on the button
-            } catch (Exception ignored) { }
-        }, 1200);
+                final android.graphics.Rect blocker = findBlocker(ar);
+                if (blocker == null) { pressAgree(); return; }
+                toast("Dragging the floating bubble away");
+                dragAway(blocker, this::pressAgree);
+            } catch (Exception e) { pressAgree(); }
+        }, wait);
         return true;
     }
 
