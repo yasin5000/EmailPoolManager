@@ -585,47 +585,164 @@ public class EmailAccessibilityService extends AccessibilityService {
         return true;
     }
 
-    private boolean rewardPending;
-    private int rewardTry;
+    // ---- Mako home screen: (optional) Newbie Reward popup -> tap EMPTY area -> then ALWAYS the profile icon (bottom-right)
+    private boolean rewardSeen;            // popup was shown during this visit of the home screen
+    private int rewardTry, profileTries;
+    private long popupGoneAt, lastProfileTap;
 
-    /** "7 Days Newbie Reward" popup: tap the X (never Start), and once it is gone tap the profile icon. */
+    /** Home screen ("Start Random Call"):
+     *  - "7 Days Newbie Reward" popup shown  -> tap an EMPTY spot outside the popup until it is gone, then tap the profile icon.
+     *  - no popup -> no waiting, tap NOTHING else, just the profile icon at once.
+     *  The profile icon is tapped once per visit of the home screen (retried only if the home screen is still there). */
     private boolean handleReward(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return false;
-        java.util.List<AccessibilityNodeInfo> title = byLabel(all, "Newbie Reward", false);
-        if (!title.isEmpty()) {
-            rewardPending = true;
+        boolean popup = !byLabel(all, "Newbie Reward", false).isEmpty();
+        boolean home = !byLabel(all, "Start Random Call", false).isEmpty();
+        if (profileBusy) return true;                          // scrolling the profile page: nothing else touches the screen
+        if (!popup && !home && !profileScrolled && isProfileScreen(all)) {
+            startProfileScroll();                              // profile page just opened -> scroll all the way down
+            return true;
+        }
+        if (popup) {
+            rewardSeen = true; popupGoneAt = 0; profileTries = 0;
             if (now - lastRewardTap < 1500) return true;
             lastRewardTap = now;
-            closeRewardPopup(all, title.get(0), rewardTry++);
-            toast("Tapped X on reward popup");
+            closeRewardPopup(all, rewardTry++);
+            toast("Reward popup: tapped empty area");
             return true;
         }
-        if (rewardPending) {                                   // popup is gone -> open the profile tab
-            rewardPending = false;
-            rewardTry = 0;
-            h.postDelayed(this::openProfileTab, 600);
-            return true;
+        if (!home) {                                           // not on the home screen (profile page, other screens): reset
+            rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0;
+            return false;
         }
-        return false;
+        // home screen, no popup on screen right now
+        profileScrolled = false;                               // a new visit of the home screen -> profile page will be scrolled again
+        if (rewardSeen) {                                      // popup has just closed -> tiny pause for its close animation
+            if (popupGoneAt == 0) popupGoneAt = now;
+            if (now - popupGoneAt < 400) return true;
+        }                                                      // no popup: NO waiting, profile is tapped at once
+        if (profileTries >= 3) return true;                    // tried enough; leave the screen alone
+        if (now - lastProfileTap < 1500) return true;          // give the last tap time to open the profile page
+        lastProfileTap = now;
+        tapProfile(all, profileTries++);
+        return true;
     }
 
-    /** The X sits at the popup's top-right corner, level with the title. Try a node click first, then a real tap. */
-    private void closeRewardPopup(java.util.List<AccessibilityNodeInfo> all, AccessibilityNodeInfo title, int attempt) {
+    /** Taps a blank spot OUTSIDE the popup (the dimmed area above it, level with nothing clickable). That closes the popup.
+     *  Every 4th try falls back to the X button in case this popup does not close on an outside tap. */
+    private void closeRewardPopup(java.util.List<AccessibilityNodeInfo> all, int attempt) {
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        android.graphics.Rect tr = new android.graphics.Rect(), r = new android.graphics.Rect();
-        title.getBoundsInScreen(tr);
-        float fx = tr.centerX() + dm.widthPixels * 0.33f, fy = tr.centerY() - dm.heightPixels * 0.027f;
-        if (attempt % 2 == 0) {
-            for (AccessibilityNodeInfo n : all) {
-                if (!n.isClickable() || !n.isVisibleToUser()) continue;
-                n.getBoundsInScreen(r);
-                if (r.width() > dm.widthPixels * 0.2f || r.height() > dm.widthPixels * 0.2f) continue;
-                if (Math.abs(r.centerX() - fx) < dm.widthPixels * 0.08f && Math.abs(r.centerY() - fy) < dm.heightPixels * 0.05f
-                        && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        if (attempt % 4 == 3) {                                // fallback: the X at the popup's top-right corner
+            java.util.List<AccessibilityNodeInfo> title = byLabel(all, "Newbie Reward", false);
+            if (!title.isEmpty()) {
+                android.graphics.Rect tr = new android.graphics.Rect();
+                title.get(0).getBoundsInScreen(tr);
+                tapAt(tr.centerX() + dm.widthPixels * 0.33f, tr.centerY() - dm.heightPixels * 0.027f);
+                return;
             }
         }
-        tapAt(fx, fy);
+        float[] ys = {0.12f, 0.09f, 0.15f};                    // blank band between the top icons and the "Start Random Call" title
+        tapAt(dm.widthPixels * 0.5f, dm.heightPixels * ys[attempt % 3]);
+    }
+
+    // ---- Profile page: scroll all the way down (once per visit)
+
+    private boolean profileScrolled, profileBusy;
+    private int pSwipes, pSame;
+    private String pSig = "";
+
+    /** Mako profile page: "Sign in & Tasks", "My Settings", "Get Tokens" ... (no home-screen label, no popup). */
+    private boolean isProfileScreen(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "My Settings", false).isEmpty() || !byLabel(all, "Sign in & Tasks", false).isEmpty()
+                || !byLabel(all, "Get Tokens", false).isEmpty();
+    }
+
+    /** What is on screen now (every visible text + its vertical position). Unchanged after a swipe = bottom reached. */
+    private String screenSig() {
+        StringBuilder sb = new StringBuilder();
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : allWindowNodes()) {
+            if (!n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t == null || t.toString().trim().isEmpty()) continue;
+            n.getBoundsInScreen(r);
+            sb.append(t).append('@').append(r.top).append(';');
+        }
+        return sb.toString();
+    }
+
+    private void startProfileScroll() {
+        profileBusy = true; pSwipes = 0; pSame = 0;
+        toast("Profile opened - scrolling down");
+        h.postDelayed(() -> { pSig = screenSig(); profileSwipeStep(); }, 600);   // let the page finish loading
+    }
+
+    private void profileSwipeStep() {
+        try {
+            if (pSwipes++ >= 15) { finishProfileScroll(); return; }
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.78f);       // start on the vertical list (not the sideways Sign-in row)
+            path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.25f);
+            final Runnable check = this::profileSwipeCheck;
+            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 350)).build(),
+                    new GestureResultCallback() {
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { h.postDelayed(check, 600); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { h.postDelayed(check, 600); }
+                    }, null);
+            if (!ok) h.postDelayed(check, 600);
+        } catch (Exception e) { finishProfileScroll(); }
+    }
+
+    private void profileSwipeCheck() {
+        try {
+            String sig = screenSig();
+            pSame = sig.equals(pSig) ? pSame + 1 : 0;                           // same twice in a row = at the very bottom
+            pSig = sig;
+            if (pSame >= 2) finishProfileScroll(); else profileSwipeStep();
+        } catch (Exception e) { finishProfileScroll(); }
+    }
+
+    private void finishProfileScroll() {
+        profileBusy = false;
+        profileScrolled = true;
+        toast("Profile page: scrolled to the bottom");
+    }
+
+    /** Finds the profile tab: the RIGHT-MOST item of Mako's bottom tab bar (video / heart / chat / profile).
+     *  It is found by position, never by its letter or colour, so it works for every account (T, A, M ...).
+     *  The gift/offer badge (higher up) and the phone's own navigation bar (lowest strip) are ignored. */
+    private AccessibilityNodeInfo findProfileTab(java.util.List<AccessibilityNodeInfo> all) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        android.graphics.Rect r = new android.graphics.Rect();
+        AccessibilityNodeInfo best = null;
+        int bestX = -1;
+        for (AccessibilityNodeInfo n : all) {
+            if (!n.isClickable() || !n.isVisibleToUser()) continue;
+            if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+            n.getBoundsInScreen(r);
+            if (r.centerY() < dm.heightPixels * 0.85f || r.centerY() > dm.heightPixels * 0.95f) continue;   // tab bar band only
+            if (r.width() <= 0 || r.width() > dm.widthPixels * 0.30f) continue;
+            if (r.centerX() > bestX) { bestX = r.centerX(); best = n; }
+        }
+        return (best != null && bestX > dm.widthPixels * 0.70f) ? best : null;                              // must really be on the right
+    }
+
+    /** Taps the profile tab: try 1 = node click, then real taps on its centre (or the usual spot if it is not in the node tree). */
+    private void tapProfile(java.util.List<AccessibilityNodeInfo> all, int attempt) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        AccessibilityNodeInfo tab = findProfileTab(all);
+        if (tab != null) {
+            if (attempt == 0 && tab.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { toast("Tapped profile"); return; }
+            android.graphics.Rect r = new android.graphics.Rect();
+            tab.getBoundsInScreen(r);
+            tapAt(r.centerX(), r.centerY());
+        } else {
+            tapAt(dm.widthPixels * 0.87f, dm.heightPixels * 0.91f);   // where the profile icon sits
+        }
+        toast("Tapped profile");
     }
 
     /** Mako "Gender" screen: Male/Female are shown first (no Continue yet); after Male is picked Continue appears. */
@@ -766,31 +883,6 @@ public class EmailAccessibilityService extends AccessibilityService {
             h.postDelayed(this, 900);
         }
     };
-
-    /** Taps the round profile icon (bottom-right of Mako's tab bar), but only if the reward popup is gone. */
-    private void openProfileTab() {
-        try {
-            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
-            if (!byLabel(all, "Newbie Reward", false).isEmpty()) return;      // popup still open: handleReward closes it first
-            final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            android.graphics.Rect r = new android.graphics.Rect();
-            boolean done = false;
-            for (AccessibilityNodeInfo n : all) {
-                if (!n.isClickable() || !n.isVisibleToUser()) continue;
-                n.getBoundsInScreen(r);
-                if (r.centerY() > dm.heightPixels * 0.85f && r.centerX() > dm.widthPixels * 0.78f
-                        && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { done = true; break; }
-            }
-            if (!done) tapAt(dm.widthPixels * 0.87f, dm.heightPixels * 0.91f);   // where the profile icon sits
-            toast("Tapped profile");
-            h.postDelayed(() -> {                                              // still on the home screen? real tap
-                try {
-                    if (!byLabel(allWindowNodes(), "Start Random Call", false).isEmpty())
-                        tapAt(dm.widthPixels * 0.87f, dm.heightPixels * 0.91f);
-                } catch (Exception ignored) { }
-            }, 1500);
-        } catch (Exception ignored) { }
-    }
 
     @Override protected void onServiceConnected() { instance = this; h.removeCallbacks(ticker); h.post(ticker); }
 
