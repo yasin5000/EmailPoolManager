@@ -67,3 +67,7 @@ Removed the automatic profile-screen scrolling (v2.5). After the reward popup is
 ## v2.8 (server)
 Added `server/YesHandler.gs`: Apps Script `yes` handler that writes `email | yes | password | name` to the sheet
 (skips duplicates in column A). App code is unchanged; it already sends `e`, `p`, `n`. Redeploy the script as a new version.
+
+## v2.10
+Google "Sign in" screen (Email or phone / Forgot email? / Create account), floating tool running: once per appearance the service
+(1) opens the tool if it is hidden, (2) presses COPY MAIL, (3) taps the "Email or phone" box, (4) presses PASTE MAIL.

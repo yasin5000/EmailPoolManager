@@ -41,6 +41,7 @@ import java.util.concurrent.Executors;
 public class OverlayService extends Service {
     static final String ACTION_STOP = "com.emailpool.manager.STOP";
     static volatile boolean running;
+    static volatile OverlayService instance;
 
     private static final String CHANNEL = "overlay";
     private static final int NOTIF_ID = 1;
@@ -101,6 +102,7 @@ public class OverlayService extends Service {
             return START_NOT_STICKY;
         }
         if (root == null) createOverlay();
+        instance = this;
         uploadYes(false);                                       // retry YES emails that could not be saved earlier
         QueueBus.register(onQueueChanged);
         running = true;
@@ -117,6 +119,7 @@ public class OverlayService extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        if (instance == this) instance = null;
         main.removeCallbacks(ticker);
         main.removeCallbacks(findRetry);
         if (LicenseServer.configured()) {                       // tell the server the tool is no longer running
@@ -227,6 +230,32 @@ public class OverlayService extends Service {
         ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                 .setPrimaryClip(ClipData.newPlainText("email", p.email));
         flash(copyMailBtn, "COPIED", "COPY\nMAIL");
+    }
+
+    /** Called by the accessibility service when Google's "Sign in" screen appears:
+     *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, then presses PASTE MAIL (once each). */
+    static void autoCopyMail() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::runAutoCopyMail);
+    }
+
+    private void runAutoCopyMail() {
+        if (root == null || copyMailBtn == null) return;
+        final boolean wasHidden = collapsed;
+        if (wasHidden) setCollapsed(false);                      // tool was off/hidden -> open it first
+        main.postDelayed(() -> {
+            if (root == null) return;
+            doCopyMail();                                        // 1) COPY MAIL
+            main.postDelayed(() -> {
+                if (root == null) return;
+                EmailAccessibilityService a = EmailAccessibilityService.instance;
+                if (a != null) a.focusEmailField();              // 2) tap the "Email or phone" box
+                main.postDelayed(() -> {
+                    if (root == null) return;
+                    doPaste(QueueStore.lastEmail, "Copy an email first", pasteMailBtn, "PASTED", "PASTE\nMAIL");   // 3) PASTE MAIL
+                }, 600);
+            }, 400);
+        }, wasHidden ? 400 : 0);
     }
 
     private void doCopyPass() {

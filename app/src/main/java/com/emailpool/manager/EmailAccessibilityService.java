@@ -323,10 +323,42 @@ public class EmailAccessibilityService extends AccessibilityService {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastGenderCheck < 400) return;                                  // throttle
         lastGenderCheck = now;
+        handleSignIn();                                                           // Google Sign in: COPY MAIL once
         if (handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
         if (handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (handleReward(now)) return;                                            // Newbie Reward popup
         handleGender(now);                                                        // Gender: Male -> Continue
+    }
+
+    private boolean signinShown;
+
+    /** Taps the "Email or phone" box so it has input focus (PASTE MAIL needs a focused field). */
+    void focusEmailField() {
+        try {
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                if (!isField(n) || !n.isVisibleToUser()) continue;
+                n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    n.getBoundsInScreen(r);
+                    tapAt(r.centerX(), r.centerY());
+                }
+                return;
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /** Google "Sign in" screen (Email or phone / Forgot email? / Create account): press COPY MAIL once per appearance. */
+    private void handleSignIn() {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return;                                               // nothing readable: keep the state
+        boolean on = !byLabel(all, "Forgot email", false).isEmpty()
+                && !byLabel(all, "Create account", false).isEmpty();
+        if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
+        if (signinShown) return;                                                  // already clicked for this screen
+        signinShown = true;
+        OverlayService.autoCopyMail();
+        toast("Sign-in screen: COPY MAIL, then PASTE");
     }
 
     /** Attempt 0: click the node (or its clickable parent); 1: real tap on its centre; 2: real tap {@code up} px above it. */
