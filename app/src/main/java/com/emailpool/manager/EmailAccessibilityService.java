@@ -79,11 +79,17 @@ public class EmailAccessibilityService extends AccessibilityService {
         return n.isEditable() || String.valueOf(n.getClassName()).contains("EditText");
     }
 
+    private static String norm(CharSequence c) {
+        if (c == null) return "";
+        return c.toString().replace('\u00a0', ' ').replace('\u200b', ' ').replace('\u2019', '\'')
+                .replaceAll("\\s+", " ").trim().toLowerCase();
+    }
+
     private static boolean labelIs(AccessibilityNodeInfo n, String label, boolean exact) {
-        String l = label.toLowerCase();
+        String l = norm(label);
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
-            if (c == null) continue;
-            String t = c.toString().trim().toLowerCase();
+            String t = norm(c);
+            if (t.isEmpty()) continue;
             if (exact ? t.equals(l) : t.contains(l)) return true;
         }
         return false;
@@ -308,75 +314,130 @@ public class EmailAccessibilityService extends AccessibilityService {
     private long lastGenderCheck, lastGenderDone, lastAgreeDone, lastServicesTap, lastRewardTap;
     private boolean genderBusy;
 
-    /** Floating tool running: on Google's "Welcome" terms screen tap "I agree"; on Mako's "Gender" screen tap Male, then Continue. */
+    private long lastGenderTap;
+    private int servicesTry, genderTry;
+
+    /** Floating tool running: handles Google terms, Google services, reward popup and Mako's Gender screen. */
     private void maybeHandleGender() {
-        if (genderBusy || !OverlayService.running) return;
+        if (!OverlayService.running) return;
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastGenderCheck < 700) return;                                  // throttle
+        if (now - lastGenderCheck < 400) return;                                  // throttle
         lastGenderCheck = now;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null || getPackageName().equals(String.valueOf(root.getPackageName()))) return;
-        java.util.List<AccessibilityNodeInfo> all = new java.util.ArrayList<>();
-        walk(root, all, 0);
-        if (all.size() < 3) return;
-        // Google "Welcome" terms screen (any time it shows up): press "I agree"
-        java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
-        if (!agree.isEmpty() && !byLabel(all, "Terms of Service", false).isEmpty()) {
-            if (now - lastAgreeDone >= 3000) {
-                lastAgreeDone = now;
-                clickNode(agree.get(0));
-                toast("Tapped I agree");
-            }
-            return;
-        }
-        // Google services screen: press MORE (scrolls down), then ACCEPT once it appears
-        if (!byLabel(all, "Google services", false).isEmpty()
-                && (!byLabel(all, "Back up device data", false).isEmpty() || !byLabel(all, "Tap \u201cAccept\u201d", false).isEmpty()
-                    || !byLabel(all, "Tap \"Accept\"", false).isEmpty())) {
-            java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
-            java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
-            if (now - lastServicesTap >= 1200) {
-                if (!acc.isEmpty()) { lastServicesTap = now; clickNode(acc.get(0)); toast("Tapped ACCEPT"); return; }
-                if (!more.isEmpty()) { lastServicesTap = now; clickNode(more.get(0)); toast("Tapped MORE"); return; }
-            }
-            return;
-        }
-        // "7 Days Newbie Reward" popup: tap an empty area to close it (nothing is claimed), then open the profile tab
-        if (!byLabel(all, "Newbie Reward", false).isEmpty()) {
-            if (now - lastRewardTap >= 5000) {
-                lastRewardTap = now;
-                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                tapAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.12f);     // dimmed area above the popup
-                toast("Closed reward popup");
-                h.postDelayed(this::openProfileTab, 1000);
-            }
-            return;
-        }
-        if (byLabel(all, "Gender cannot be changed", false).isEmpty()) return;   // not the Gender screen
-        if (now - lastGenderDone < 6000) return;                                  // don't repeat right away
-        java.util.List<AccessibilityNodeInfo> male = byLabel(all, "Male", true);  // exact: never matches "Female"
-        if (male.isEmpty()) return;
-        genderBusy = true;
-        clickNode(male.get(0));
-        toast("Gender screen: Male selected");
-        final int[] n = {0};
-        h.postDelayed(new Runnable() {
-            @Override public void run() {
-                try {
-                    java.util.List<AccessibilityNodeInfo> a2 = allNodes();
-                    java.util.List<AccessibilityNodeInfo> c = byLabel(a2, "Continue", true);
-                    if (!c.isEmpty()) {
-                        clickNode(c.get(0));
-                    } else if (++n[0] < 6) {
-                        h.postDelayed(this, 500);
-                        return;
-                    }
-                } catch (Exception ignored) { }
-                lastGenderDone = android.os.SystemClock.uptimeMillis();
-                genderBusy = false;
-            }
-        }, 600);
+        if (handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
+        if (handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
+        if (handleReward(now)) return;                                            // Newbie Reward popup
+        handleGender(now);                                                        // Gender: Male -> Continue
     }
+
+    /** Attempt 0: click the node (or its clickable parent); 1: real tap on its centre; 2: real tap {@code up} px above it. */
+    private void press(AccessibilityNodeInfo n, int attempt, int up) {
+        int m = attempt % 3;
+        if (m == 0) { clickNode(n); return; }
+        android.graphics.Rect r = new android.graphics.Rect();
+        n.getBoundsInScreen(r);
+        tapAt(r.centerX(), r.centerY() - (m == 2 ? up : 0));
+    }
+
+    /** Google services screen: press MORE (scrolls down), then ACCEPT once it appears. */
+    private boolean handleServices(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return false;
+        if (byLabel(all, "Google services", false).isEmpty()) return false;
+        if (byLabel(all, "Back up device data", false).isEmpty() && byLabel(all, "Accept", false).isEmpty()) return false;
+        if (now - lastServicesTap < 1200) return true;
+        java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
+        java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
+        AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
+        if (t == null) return true;
+        lastServicesTap = now;
+        press(t, servicesTry++, 0);
+        toast(!acc.isEmpty() ? "Tapped ACCEPT" : "Tapped MORE");
+        return true;
+    }
+
+    /** "7 Days Newbie Reward" popup: tap an empty area to close it (nothing is claimed), then open the profile tab. */
+    private boolean handleReward(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3 || byLabel(all, "Newbie Reward", false).isEmpty()) return false;
+        if (now - lastRewardTap >= 5000) {
+            lastRewardTap = now;
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            tapAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.12f);     // dimmed area above the popup
+            toast("Closed reward popup");
+            h.postDelayed(this::openProfileTab, 1000);
+        }
+        return true;
+    }
+
+    /** Mako "Gender" screen: Male/Female are shown first (no Continue yet); after Male is picked Continue appears. */
+    private boolean handleGender(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return false;
+        java.util.List<AccessibilityNodeInfo> male = byLabel(all, "Male", true);     // exact: never matches "Female"
+        java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
+        if (male.isEmpty() || female.isEmpty()) return false;
+        if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
+        if (now - lastGenderTap < 1500) return true;
+        lastGenderTap = now;
+        java.util.List<AccessibilityNodeInfo> cont = byLabel(all, "Continue", true);
+        if (!cont.isEmpty()) {
+            press(cont.get(0), genderTry++, 0);
+            toast("Gender screen: Continue");
+        } else {
+            press(male.get(0), genderTry++, 110);                      // 3rd try taps the avatar above the label
+            toast("Gender screen: Male selected");
+        }
+        return true;
+    }
+
+    /** Nodes of every app window except our own (the active-window root alone can miss the terms screen). */
+    private java.util.List<AccessibilityNodeInfo> allWindowNodes() {
+        java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
+                walk(r, l, 0);
+            }
+        } catch (Exception ignored) { }
+        if (l.isEmpty()) {
+            AccessibilityNodeInfo r = getRootInActiveWindow();
+            if (r != null && !getPackageName().equals(String.valueOf(r.getPackageName()))) walk(r, l, 0);
+        }
+        return l;
+    }
+
+    /** Google "Welcome" terms screen: tap "I agree"; if it is still there ~1.2 s later, tap its coordinates. */
+    private boolean handleAgree(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
+        if (agree.isEmpty()) return false;
+        if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
+        if (now - lastAgreeDone < 1500) return true;
+        lastAgreeDone = now;
+        clickNode(agree.get(0));
+        toast("Tapped I agree");
+        h.postDelayed(() -> {
+            try {
+                java.util.List<AccessibilityNodeInfo> a2 = byLabel(allWindowNodes(), "I agree", true);
+                if (a2.isEmpty()) return;                                  // gone: the click worked
+                android.graphics.Rect r = new android.graphics.Rect();
+                a2.get(0).getBoundsInScreen(r);
+                if (r.width() > 0) tapAt(r.centerX(), r.centerY());       // still there: real tap on the button
+            } catch (Exception ignored) { }
+        }, 1200);
+        return true;
+    }
+
+    /** Re-checks the screen every ~0.9 s so a screen that loads late is never missed (events alone can be throttled away). */
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            try { maybeHandleGender(); } catch (Exception ignored) { }
+            h.postDelayed(this, 900);
+        }
+    };
 
     /** Taps the round profile icon (bottom-right of Mako's tab bar), but only if the reward popup is gone. */
     private void openProfileTab() {
@@ -397,7 +458,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception ignored) { }
     }
 
-    @Override protected void onServiceConnected() { instance = this; }
+    @Override protected void onServiceConnected() { instance = this; h.removeCallbacks(ticker); h.post(ticker); }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
@@ -413,9 +474,9 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     @Override public void onInterrupt() { }
 
-    @Override public boolean onUnbind(android.content.Intent i) { instance = null; lastEditable = null; return super.onUnbind(i); }
+    @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacks(ticker); instance = null; lastEditable = null; return super.onUnbind(i); }
 
-    @Override public void onDestroy() { instance = null; super.onDestroy(); }
+    @Override public void onDestroy() { h.removeCallbacks(ticker); instance = null; super.onDestroy(); }
 
     /**
      * Pastes {@code text} into the currently focused editable field. The caller must already

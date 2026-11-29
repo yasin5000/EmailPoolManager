@@ -36,3 +36,13 @@ While the floating tool is running, on Google's "Google services" (Back up devic
 
 ## Reward popup (v2.1)
 While the floating tool is running, if the "7 Days Newbie Reward" popup appears the service taps an empty area to close it (it does not press Start / claim) and then taps the profile icon at the bottom right.
+
+## I agree fix (v2.2)
+The "I agree" tap no longer depends only on accessibility events: the service re-checks every ~0.9 s while the floating tool runs,
+scans all app windows (not just the active one), ignores non-breaking spaces/curly quotes in labels, and if "I agree" is still on
+screen 1.2 s after the click it taps its coordinates.
+
+## v2.3
+Google services (MORE -> ACCEPT), Newbie Reward popup and Gender (Male -> Continue) now use the same engine as "I agree":
+0.9 s polling, all-window scan, and retry with a real coordinate tap. Gender screen is now detected by the Male + Female
+labels (the "Gender cannot be changed" text only appears after Male is picked, so it could not be used to detect the screen).
