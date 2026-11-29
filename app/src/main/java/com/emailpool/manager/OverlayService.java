@@ -234,29 +234,62 @@ public class OverlayService extends Service {
 
     /** Called by the accessibility service when Google's "Sign in" screen appears:
      *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
-    static void autoCopyMail(final boolean reuse) {
+    static void autoCopyMail() {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.runAuto(false, reuse));
+        if (s != null) s.main.post(() -> s.runAuto(false));
     }
 
     /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
-    static void autoCopyPass(final boolean reuse) {
+    static void autoCopyPass() {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.runAuto(true, reuse));
+        if (s != null) s.main.post(() -> s.runAuto(true));
     }
 
-    /** reuse = a retry after a stuck "Getting account info" screen: keep the SAME pair (COPY would take the next one,
-     *  because COPY PASS already removed this pair from the queue). */
-    private void runAuto(final boolean pass, final boolean reuse) {
+    /** The tool's personal stock: the pair being worked on. It is taken from the pool WITHOUT removing it and is kept
+     *  (also across app restarts) until the sign-in is finished, so a retry (Back, stuck loading, ...) pastes the SAME pair. */
+    private QueueStore.Pair stockPair() {
+        String e = prefs.getString("stock_e", null), p = prefs.getString("stock_p", null);
+        if (e != null && p != null) return new QueueStore.Pair(e, p);
+        QueueStore.Pair n = QueueStore.get(this).peek();
+        if (n == null) { Toast.makeText(this, "Queue is empty", Toast.LENGTH_SHORT).show(); return null; }
+        prefs.edit().putString("stock_e", n.email).putString("stock_p", n.password).apply();
+        return n;
+    }
+
+    /** Called when the whole sign-in succeeded: now the pair leaves the pool and becomes "Pending" (YES / NO). */
+    static void finishStock() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::finishPairNow);
+    }
+
+    private void finishPairNow() {
+        String e = prefs.getString("stock_e", null), p = prefs.getString("stock_p", null);
+        if (e == null || p == null) return;
+        prefs.edit().remove("stock_e").remove("stock_p").apply();
+        QueueStore.get(this).remove(e);
+        String old = Tally.pending(this);
+        Tally.setPending(this, e, p);
+        if (old != null && !old.equals(e))
+            Toast.makeText(this, "Previous pending (" + old + ") was skipped", Toast.LENGTH_SHORT).show();
+        QueueBus.changed();
+    }
+
+    private void runAuto(final boolean pass) {
         if (root == null || copyMailBtn == null) return;
         final boolean wasHidden = collapsed;
         if (wasHidden) setCollapsed(false);                      // tool was off/hidden -> open it first
         main.postDelayed(() -> {
             if (root == null) return;
             lastTap = 0;                                         // never let the debounce swallow the auto COPY
-            boolean haveOld = pass ? QueueStore.lastPassword != null : QueueStore.lastEmail != null;
-            if (reuse && haveOld) { /* same pair as before */ }
-            else if (pass) doCopyPass(); else doCopyMail();      // 1) COPY MAIL / COPY PASS
+            QueueStore.Pair sp = stockPair();                    // 1) COPY MAIL / COPY PASS from the stock (pool is not touched)
+            if (sp == null) return;
+            QueueStore.lastEmail = sp.email;
+            QueueStore.lastPassword = sp.password;
+            try {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                        .setPrimaryClip(ClipData.newPlainText(pass ? "password" : "email", pass ? sp.password : sp.email));
+            } catch (Exception ignored) { }
+            if (pass) flash(copyPassBtn, "COPIED", "COPY\nPASS"); else flash(copyMailBtn, "COPIED", "COPY\nMAIL");
             main.postDelayed(() -> {
                 if (root == null) return;
                 EmailAccessibilityService a = EmailAccessibilityService.instance;
@@ -314,6 +347,7 @@ public class OverlayService extends Service {
                 .setPrimaryClip(ClipData.newPlainText("password", p.password));
         flash(copyPassBtn, "COPIED", "COPY\nPASS");
         QueueStore.get(this).remove(p.email);   // pair is done once its password has been taken
+        if (p.email.equals(prefs.getString("stock_e", null))) prefs.edit().remove("stock_e").remove("stock_p").apply();
         String old = Tally.pending(this);
         Tally.setPending(this, p.email, p.password);   // now waiting for YES / NO (password kept for the sheet)
         if (old != null && !old.equals(p.email))

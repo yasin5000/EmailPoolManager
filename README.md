@@ -104,3 +104,9 @@ slid to the top first.
 ## v2.17
 "Getting account info…" stuck: after 20 s the service presses Back; the password (or sign-in) screen then reappears and is filled again with the
 SAME pair (no new COPY, so the queue is not advanced), then NEXT. Max 3 retries per hang, then a toast.
+
+## v2.18 (replaces the v2.17 "reuse" flag)
+Personal stock: the automatic COPY MAIL / COPY PASS now take the pair from the pool WITHOUT removing it and keep it in the tool's own stock
+(saved on the phone, survives app restarts). Back/retry/stuck loading always paste the same pair from the stock. Only when the sign-in is
+finished (password screen shown, then gone for good: I agree / Google services / Gender / reward screen appears, or 6 s with no sign-in screen)
+is the pair removed from the pool and set as Pending (YES / NO). Manual COPY PASS still works as before.

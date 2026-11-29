@@ -342,6 +342,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastGenderCheck < 400) return;                                  // throttle
         lastGenderCheck = now;
+        handleFinish(now);                                                        // sign-in done -> pair leaves the pool
         handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
         handleSignIn();                                                           // Google Sign in: COPY MAIL once
         if (handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
@@ -350,9 +351,33 @@ public class EmailAccessibilityService extends AccessibilityService {
         handleGender(now);                                                        // Gender: Male -> Continue
     }
 
+    private boolean sawPass;
+    private long clearSince;
+
+    /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
+     *  went away for good (a later screen such as I agree / Google services / Gender appeared, or 6 s with no sign-in screen). */
+    private void handleFinish(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return;
+        boolean pass = !byLabel(all, "Show password", false).isEmpty() && !byLabel(all, "Forgot password", false).isEmpty();
+        if (pass) { sawPass = true; clearSince = 0; return; }
+        if (!sawPass) return;
+        boolean busy = (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty())
+                || !byLabel(all, "Getting account info", false).isEmpty();
+        if (busy) { clearSince = 0; return; }
+        boolean next = !byLabel(all, "I agree", true).isEmpty() || !byLabel(all, "Google services", false).isEmpty()
+                || !byLabel(all, "Newbie Reward", false).isEmpty() || !byLabel(all, "Start Random Call", false).isEmpty()
+                || (!byLabel(all, "Male", true).isEmpty() && !byLabel(all, "Female", true).isEmpty());
+        if (clearSince == 0) clearSince = now;
+        if (next || now - clearSince > 6000) {
+            sawPass = false; clearSince = 0;
+            OverlayService.finishStock();
+            toast("Sign-in done - pair removed from the pool");
+        }
+    }
+
     private long stuckSince, stuckSeen;
     private int stuckRetries;
-    private boolean reuseCreds;
 
     /** "Getting account info…" can hang. After 20 s press Back (the password screen returns and is filled again with the
      *  SAME pair); at most 3 retries per hang, then it stops and shows a toast. */
@@ -371,7 +396,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         stuckSince = now;
         if (stuckRetries >= 3) { toast("Still stuck on 'Getting account info' after 3 retries - check the internet"); return; }
         stuckRetries++;
-        reuseCreds = true;
+        sawPass = false;                                   // not finished: the pair stays in the tool's stock
         performGlobalAction(GLOBAL_ACTION_BACK);
         toast("Stuck loading - Back and retry (" + stuckRetries + "/3)");
     }
@@ -439,7 +464,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!onPass) passShown = false;
         else if (!passShown) {                                                    // password screen: COPY PASS, paste, NEXT once
             passShown = true;
-            OverlayService.autoCopyPass(reuseCreds); reuseCreds = false;
+            OverlayService.autoCopyPass();
             toast("Password screen: COPY PASS, then PASTE");
             return;
         }
@@ -448,7 +473,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
         if (signinShown) return;                                                  // already clicked for this screen
         signinShown = true;
-        OverlayService.autoCopyMail(reuseCreds); reuseCreds = false;
+        OverlayService.autoCopyMail();
         toast("Sign-in screen: COPY MAIL, then PASTE");
     }
 
