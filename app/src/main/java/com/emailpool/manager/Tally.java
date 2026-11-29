@@ -58,16 +58,19 @@ final class Tally {
         return s.isEmpty() ? null : s;
     }
 
-    static void setPending(Context c, String email) {
-        p(c).edit().putString("pending", email == null ? "" : email).apply();
+    static void setPending(Context c, String email, String password) {
+        p(c).edit().putString("pending", email == null ? "" : email)
+                .putString("pendingPass", password == null ? "" : password).apply();
     }
 
     /** YES: counts it, closes the pending item and queues the email for the Google Sheet. */
     static synchronized void decideYes(Context c, String email) {
         SharedPreferences sp = p(c);
         JSONArray a = unsent(sp);
-        a.put(email);
-        sp.edit().putInt("yes", sp.getInt("yes", 0) + 1).putString("pending", "")
+        try {   // one record per YES: whose account (name), the email and its password
+            a.put(new JSONObject().put("e", email).put("p", sp.getString("pendingPass", "")).put("n", name(c)));
+        } catch (Exception e) { a.put(email); }
+        sp.edit().putInt("yes", sp.getInt("yes", 0) + 1).putString("pending", "").putString("pendingPass", "")
                 .putString("unsent", a.toString()).apply();
     }
 
@@ -108,9 +111,14 @@ final class Tally {
 
     static synchronized int unsentCount(Context c) { return unsent(p(c)).length(); }
 
-    private static synchronized String firstUnsent(Context c) {
+    /** Oldest waiting record {e,p,n}. Older versions stored just the email string; those are upgraded on the fly. */
+    private static synchronized JSONObject firstUnsent(Context c) {
         JSONArray a = unsent(p(c));
-        return a.length() == 0 ? null : a.optString(0);
+        if (a.length() == 0) return null;
+        Object o = a.opt(0);
+        if (o instanceof JSONObject) return (JSONObject) o;
+        try { return new JSONObject().put("e", String.valueOf(o)).put("p", "").put("n", name(c)); }
+        catch (Exception e) { return null; }
     }
 
     private static synchronized void dropFirst(Context c) {
@@ -125,7 +133,7 @@ final class Tally {
     }
 
     /**
-     * Uploads every waiting YES email to the sheet (email in column A, "yes" in column B).
+     * Uploads every waiting YES email to the sheet (name, email and password; the server decides the columns).
      * Blocking: call from a background thread. Stops at the first problem and keeps the rest
      * queued, so nothing is lost when the phone is offline or the sheet link is wrong.
      * The server skips emails that are already in column A, so a retry never makes duplicates.
@@ -134,8 +142,9 @@ final class Tally {
         final Context c = ctx.getApplicationContext();
         synchronized (FLUSH_LOCK) {
             while (true) {
-                String email = firstUnsent(c);
-                if (email == null) { setError(c, ""); return; }
+                JSONObject item = firstUnsent(c);
+                if (item == null) { setError(c, ""); return; }
+                String email = item.optString("e");
                 if (!LicenseServer.configured()) { setError(c, "Server is not set in the app"); return; }
                 String sid = sheetId(c);
                 if (sid.isEmpty()) { setError(c, "Add your Google Sheet link first"); return; }
@@ -145,6 +154,7 @@ final class Tally {
                 Map<String, String> q = new LinkedHashMap<>();
                 q.put("a", "yes"); q.put("k", ids); q.put("d", LicenseManager.deviceId(c));
                 q.put("s", sid); q.put("t", sheetTab(c)); q.put("e", email);
+                q.put("n", item.optString("n")); q.put("p", item.optString("p"));
                 JSONObject r;
                 try {
                     r = LicenseServer.get(q);

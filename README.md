@@ -46,3 +46,20 @@ screen 1.2 s after the click it taps its coordinates.
 Google services (MORE -> ACCEPT), Newbie Reward popup and Gender (Male -> Continue) now use the same engine as "I agree":
 0.9 s polling, all-window scan, and retry with a real coordinate tap. Gender screen is now detected by the Male + Female
 labels (the "Gender cannot be changed" text only appears after Male is picked, so it could not be used to detect the screen).
+
+## v2.4
+Newbie Reward popup: the service now taps the X at the popup's top-right (never Start), retrying with a real tap, and once the popup
+is gone it taps the profile icon (bottom-right), re-tapping by coordinates if the home screen is still showing.
+
+## v2.5
+Profile tab: once the profile screen is showing (My Settings / Sign in Rewards / My Level), the service scrolls down (swipe, alternating with
+the list's own scroll action) until the "Bind Invitation Code" row is visible, at most 6 tries per visit. It only scrolls; it taps nothing else.
+
+## v2.6
+YES now uploads name + email + password. The password is kept with the pending email (COPY PASS removes the pair from the queue, so it
+used to be lost), and the name is the one set in the app (Save sheet also saves it). The upload sends extra GET params `n` (name) and
+`p` (password) next to `e`; the Apps Script `yes` action must write them to the sheet. YES is refused (with a toast) when a sheet is
+connected but no name is set.
+
+## v2.7
+Removed the automatic profile-screen scrolling (v2.5). After the reward popup is closed the service only taps the profile icon.

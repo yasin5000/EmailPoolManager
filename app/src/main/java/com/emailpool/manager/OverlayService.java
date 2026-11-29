@@ -240,7 +240,7 @@ public class OverlayService extends Service {
         flash(copyPassBtn, "COPIED", "COPY\nPASS");
         QueueStore.get(this).remove(p.email);   // pair is done once its password has been taken
         String old = Tally.pending(this);
-        Tally.setPending(this, p.email);        // now waiting for YES / NO
+        Tally.setPending(this, p.email, p.password);   // now waiting for YES / NO (password kept for the sheet)
         if (old != null && !old.equals(p.email))
             Toast.makeText(this, "Previous pending (" + old + ") was skipped", Toast.LENGTH_SHORT).show();
         QueueBus.changed();
@@ -251,6 +251,10 @@ public class OverlayService extends Service {
         if (!licensed() || debounced()) return;
         String pend = Tally.pending(this);
         if (pend == null) { Toast.makeText(this, "Nothing pending — copy a password first", Toast.LENGTH_SHORT).show(); return; }
+        if (yes && !Tally.sheetId(this).isEmpty() && Tally.name(this).isEmpty()) {
+            Toast.makeText(this, "Set a name in the app first (the sheet row needs it)", Toast.LENGTH_LONG).show();
+            return;
+        }
         if (yes) {
             Tally.decideYes(this, pend);
             if (Tally.sheetId(this).isEmpty())

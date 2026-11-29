@@ -115,12 +115,12 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 <div class="card" id="tally">
   <h2>YES / NO counter &amp; Google Sheet</h2>
   <div class="tcount"><div><b id="t-yes">0</b><small>YES</small></div><div><b id="t-no">0</b><small>NO</small></div><div><b id="t-pend">–</b><small>Pending</small></div></div>
-  <input class="key" id="t-name" placeholder="Name (counts below belong to this name)" maxlength="30" autocomplete="off">
+  <input class="key" id="t-name" placeholder="Name (whose account this is — saved to the sheet with every YES)" maxlength="30" autocomplete="off">
   <div class="actions"><button class="primary" id="t-setname">Set / replace name</button><button class="ghost" id="t-reset">Reset counter</button></div>
   <input class="key" id="t-sheet" placeholder="Google Sheet link" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:12px">
   <input class="key" id="t-tab" placeholder="Tab name (optional, default = first tab)" spellcheck="false" autocomplete="off" style="margin-top:8px">
   <div class="actions"><button class="primary" id="t-save">Save sheet</button><button class="ghost" id="t-paste">Paste</button></div>
-  <div class="hint">After COPY PASS the email becomes <b>pending</b>. Tap <b>YES</b> in the floating tool to save it to column A of the sheet (column B = yes); <b>NO</b> is only counted. Share the sheet with the Google account that owns your Apps Script (Editor).</div>
+  <div class="hint">After COPY PASS the email becomes <b>pending</b>. Tap <b>YES</b> in the floating tool to save <b>name + email + password</b> to the sheet; <b>NO</b> is only counted. Share the sheet with the Google account that owns your Apps Script (Editor).</div>
   <div id="t-msg" class="hint"></div>
 </div>
 
@@ -249,6 +249,7 @@ function renderTally(){
 $('t-setname').onclick=()=>{ N.setName($('t-name').value); renderTally(); };
 $('t-reset').onclick=()=>{ if(confirm('Reset YES and NO counters to 0?')){ N.resetTally(); renderTally(); } };
 $('t-save').onclick=()=>{
+  N.setName($('t-name').value);
   const r=JSON.parse(N.setSheet($('t-sheet').value,$('t-tab').value));
   if(!r.ok){ $('t-msg').style.color='#f87171'; $('t-msg').textContent=r.msg; return; }
   renderTally();
