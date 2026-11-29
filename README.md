@@ -22,4 +22,17 @@ Bottom row of the floating tool. PLAY finds the launcher app named "Multiple App
 (fallback: Home + tap the icon via Accessibility). STOP cancels a search in progress.
 
 After Multiple App opens, PLAY also clones **Mako** (tap +, search "mako", tick it, "Clone Apps") and opens
-the newly created clone (never an existing one). Needs Accessibility on.
+the newly created clone (never an existing one). Then taps "Google" on the Mako login screen and waits up to 8 s for the "Sign in with your work account" screen, then types the next email from the pool into "Work email". Needs Accessibility on.
+
+
+## Gender screen (v1.8)
+While the floating tool is running, if Mako shows the "Gender" screen (text "Gender cannot be changed once chosen."), the Accessibility service taps **Male** and then **Continue** automatically.
+
+## Google terms screen (v1.9)
+While the floating tool is running, whenever Google's "Welcome" terms screen appears (it has an **I agree** button and the Terms of Service text), the Accessibility service taps **I agree**. Works at any point of the flow.
+
+## Google services screen (v2.0)
+While the floating tool is running, on Google's "Google services" (Back up device data) screen the service taps **MORE**, and when the button turns into **ACCEPT** it taps **ACCEPT**.
+
+## Reward popup (v2.1)
+While the floating tool is running, if the "7 Days Newbie Reward" popup appears the service taps an empty area to close it (it does not press Start / claim) and then taps the profile icon at the bottom right.

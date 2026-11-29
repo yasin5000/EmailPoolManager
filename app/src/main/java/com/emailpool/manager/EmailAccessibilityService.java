@@ -57,6 +57,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ------------------------------------------------------------------ clone "Mako" in Multiple App
 
     private int step, tries, plusTaps;
+    private long deadlineAt, signinBy;
+    private static final long SIGNIN_WAIT_MS = 8_000;   // how long to wait for the sign-in screen after tapping Google
     private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
 
     private void toast(String m) { h.post(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_SHORT).show()); }
@@ -164,25 +166,63 @@ public class EmailAccessibilityService extends AccessibilityService {
     void cloneAndOpen(final String label, final String pkg, final Done done) {
         final int token = ++findToken;
         step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
-        final long deadline = android.os.SystemClock.uptimeMillis() + 75_000;
+        deadlineAt = android.os.SystemClock.uptimeMillis() + 75_000;
         h.postDelayed(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
-                if (android.os.SystemClock.uptimeMillis() > deadline) { toast("Timed out at step " + step); done.run(false); return; }
+                if (android.os.SystemClock.uptimeMillis() > deadlineAt) { toast("Timed out at step " + step); done.run(false); return; }
                 try { if (poll(label, pkg, done)) return; } catch (Exception e) { toast("Error: " + e.getMessage()); }
                 h.postDelayed(this, 600);
             }
         }, 2500);
     }
 
+    /** Takes the next email from the pool and types it into the "Work email" field. The pair stays in the pool
+     *  (COPY PASS removes it later, as usual); lastEmail is set so PASTE MAIL also works. */
+    private void fillEmail(java.util.List<AccessibilityNodeInfo> all, final Done done) {
+        QueueStore.Pair p = QueueStore.get(this).peek();
+        if (p == null) { toast("Queue is empty - no email to paste"); done.run(false); return; }
+        final String email = p.email;
+        QueueStore.lastEmail = email;
+        try {
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("email", email));
+        } catch (Exception ignored) { }
+        AccessibilityNodeInfo f = null;
+        for (AccessibilityNodeInfo n : all) if (isField(n)) { f = n; break; }
+        if (f == null) { toast("Email field not found"); done.run(false); return; }
+        final AccessibilityNodeInfo field = f;
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        h.postDelayed(() -> {
+            Bundle a = new Bundle();
+            a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, email);
+            boolean ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a)
+                    || field.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            toast(ok ? "Email pasted" : "Could not paste the email");
+            done.run(ok);
+        }, 400);
+    }
+
+    private void startSigninWait() {
+        tries = 0; step = 6;
+        signinBy = android.os.SystemClock.uptimeMillis() + SIGNIN_WAIT_MS;
+        deadlineAt = signinBy + 2000;
+    }
+
     /** One polling tick. Returns true when the whole flow is finished. */
     private boolean poll(String label, String pkg, Done done) {
+        if (step == 6 && android.os.SystemClock.uptimeMillis() > signinBy) {
+            toast("Sign-in screen did not appear within " + (SIGNIN_WAIT_MS / 1000) + " s");
+            done.run(false);
+            return true;
+        }
         java.util.List<AccessibilityNodeInfo> all = allNodes();
         if (all.size() < 3) return false;
         AccessibilityNodeInfo rt = all.get(0);
         String cur = String.valueOf(rt.getPackageName());
         if (cur.equals(getPackageName())) return false;
-        if (pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
+        if (step < 5 && pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
         boolean onSearch = !cloneButtons(all).isEmpty();
         switch (step) {
             case 0:                                             // main screen: remember existing clones, press +
@@ -220,7 +260,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 tries = 0; step = 4;
                 return false;
             }
-            default: {                                          // wait for the new clone, open it
+            case 4: {                                           // wait for the new clone, open it
                 if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
                 java.util.List<AccessibilityNodeInfo> now = cloneItems(all, label);
                 if (now.size() <= beforeRects.size()) return false;
@@ -236,15 +276,135 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (pick < 0) pick = now.size() - 1;
                 clickNode(now.get(pick));
                 toast("Opened new " + label + " clone");
-                done.run(true);
-                return true;
+                deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
+                tries = 0; step = 5;
+                return false;
             }
+            case 5: {                                           // Mako login screen: press "Google"
+                java.util.List<AccessibilityNodeInfo> g = byLabel(all, "Google", true);
+                if (!g.isEmpty()) { clickNode(g.get(0)); toast("Tapped Google"); startSigninWait(); return false; }
+                if (++tries >= 15 && byLabel(all, "Multiple", false).isEmpty()) {   // screen exposes no text: tap where the button is
+                    android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                    tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.70f);
+                    toast("Tapped Google (by position)");
+                    startSigninWait();
+                }
+                return false;
+            }
+            case 6: {                                           // "Checking info…" -> wait for the work-account sign-in screen
+                if (!byLabel(all, "Sign in with your work account", false).isEmpty()
+                        || !byLabel(all, "Work email", false).isEmpty()) {
+                    fillEmail(all, done);
+                    return true;
+                }
+                return false;
+            }
+            default: return false;
         }
+    }
+
+    // ------------------------------------------------------------------ Gender screen: pick Male, press Continue
+
+    private long lastGenderCheck, lastGenderDone, lastAgreeDone, lastServicesTap, lastRewardTap;
+    private boolean genderBusy;
+
+    /** Floating tool running: on Google's "Welcome" terms screen tap "I agree"; on Mako's "Gender" screen tap Male, then Continue. */
+    private void maybeHandleGender() {
+        if (genderBusy || !OverlayService.running) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastGenderCheck < 700) return;                                  // throttle
+        lastGenderCheck = now;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || getPackageName().equals(String.valueOf(root.getPackageName()))) return;
+        java.util.List<AccessibilityNodeInfo> all = new java.util.ArrayList<>();
+        walk(root, all, 0);
+        if (all.size() < 3) return;
+        // Google "Welcome" terms screen (any time it shows up): press "I agree"
+        java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
+        if (!agree.isEmpty() && !byLabel(all, "Terms of Service", false).isEmpty()) {
+            if (now - lastAgreeDone >= 3000) {
+                lastAgreeDone = now;
+                clickNode(agree.get(0));
+                toast("Tapped I agree");
+            }
+            return;
+        }
+        // Google services screen: press MORE (scrolls down), then ACCEPT once it appears
+        if (!byLabel(all, "Google services", false).isEmpty()
+                && (!byLabel(all, "Back up device data", false).isEmpty() || !byLabel(all, "Tap \u201cAccept\u201d", false).isEmpty()
+                    || !byLabel(all, "Tap \"Accept\"", false).isEmpty())) {
+            java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
+            java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
+            if (now - lastServicesTap >= 1200) {
+                if (!acc.isEmpty()) { lastServicesTap = now; clickNode(acc.get(0)); toast("Tapped ACCEPT"); return; }
+                if (!more.isEmpty()) { lastServicesTap = now; clickNode(more.get(0)); toast("Tapped MORE"); return; }
+            }
+            return;
+        }
+        // "7 Days Newbie Reward" popup: tap an empty area to close it (nothing is claimed), then open the profile tab
+        if (!byLabel(all, "Newbie Reward", false).isEmpty()) {
+            if (now - lastRewardTap >= 5000) {
+                lastRewardTap = now;
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                tapAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.12f);     // dimmed area above the popup
+                toast("Closed reward popup");
+                h.postDelayed(this::openProfileTab, 1000);
+            }
+            return;
+        }
+        if (byLabel(all, "Gender cannot be changed", false).isEmpty()) return;   // not the Gender screen
+        if (now - lastGenderDone < 6000) return;                                  // don't repeat right away
+        java.util.List<AccessibilityNodeInfo> male = byLabel(all, "Male", true);  // exact: never matches "Female"
+        if (male.isEmpty()) return;
+        genderBusy = true;
+        clickNode(male.get(0));
+        toast("Gender screen: Male selected");
+        final int[] n = {0};
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.util.List<AccessibilityNodeInfo> a2 = allNodes();
+                    java.util.List<AccessibilityNodeInfo> c = byLabel(a2, "Continue", true);
+                    if (!c.isEmpty()) {
+                        clickNode(c.get(0));
+                    } else if (++n[0] < 6) {
+                        h.postDelayed(this, 500);
+                        return;
+                    }
+                } catch (Exception ignored) { }
+                lastGenderDone = android.os.SystemClock.uptimeMillis();
+                genderBusy = false;
+            }
+        }, 600);
+    }
+
+    /** Taps the round profile icon (bottom-right of Mako's tab bar), but only if the reward popup is gone. */
+    private void openProfileTab() {
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allNodes();
+            if (!byLabel(all, "Newbie Reward", false).isEmpty()) return;      // popup still open: try again on the next event
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            android.graphics.Rect r = new android.graphics.Rect();
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isClickable() || !n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(r);
+                if (r.centerY() > dm.heightPixels * 0.85f && r.centerX() > dm.widthPixels * 0.78f) {
+                    if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { toast("Opened profile"); return; }
+                }
+            }
+            tapAt(dm.widthPixels * 0.87f, dm.heightPixels * 0.91f);            // fallback: where the profile icon sits
+            toast("Tapped profile");
+        } catch (Exception ignored) { }
     }
 
     @Override protected void onServiceConnected() { instance = this; }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        int type = e.getEventType();
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            maybeHandleGender();
+            return;
+        }
         AccessibilityNodeInfo src = e.getSource();
         if (src != null && src.isEditable() && !getPackageName().equals(String.valueOf(src.getPackageName()))) {
             lastEditable = src;   // remember the last field the user focused
