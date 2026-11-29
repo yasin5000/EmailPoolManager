@@ -63,3 +63,7 @@ connected but no name is set.
 
 ## v2.7
 Removed the automatic profile-screen scrolling (v2.5). After the reward popup is closed the service only taps the profile icon.
+
+## v2.8 (server)
+Added `server/YesHandler.gs`: Apps Script `yes` handler that writes `email | yes | password | name` to the sheet
+(skips duplicates in column A). App code is unchanged; it already sends `e`, `p`, `n`. Redeploy the script as a new version.
