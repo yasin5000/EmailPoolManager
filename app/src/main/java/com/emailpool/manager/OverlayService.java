@@ -256,6 +256,31 @@ public class OverlayService extends Service {
         return n;
     }
 
+    /** Google keeps showing "Something went wrong": close the app (Recents), reopen Multiple App, new clone, same pair. */
+    static void onGoogleError() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::restartAfterError);
+    }
+
+    /** The tool's stock pair (taken from the pool on first use, then kept until the sign-in is finished). */
+    static QueueStore.Pair stock(Context c) {
+        OverlayService s = instance;
+        return s != null ? s.stockPair() : QueueStore.get(c).peek();
+    }
+
+    private void restartAfterError() {
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) return;
+        if (!licensed()) { a.errorResetFinished(); return; }
+        // The pair stays in the stock (saved on the phone): the new clone signs in with the SAME mail/pass.
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        a.closeAppViaRecents(ok -> main.post(() -> {
+            if (playing) findAndOpen();                          // Multiple App -> new clone -> open -> Google -> same pair
+        }));
+    }
+
     /** Called when the whole sign-in succeeded: now the pair leaves the pool and becomes "Pending" (YES / NO). */
     static void finishStock() {
         final OverlayService s = instance;

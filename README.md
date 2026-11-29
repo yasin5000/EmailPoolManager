@@ -110,3 +110,11 @@ Personal stock: the automatic COPY MAIL / COPY PASS now take the pair from the p
 (saved on the phone, survives app restarts). Back/retry/stuck loading always paste the same pair from the stock. Only when the sign-in is
 finished (password screen shown, then gone for good: I agree / Google services / Gender / reward screen appears, or 6 s with no sign-in screen)
 is the pair removed from the pool and set as Pending (YES / NO). Manual COPY PASS still works as before.
+
+## v2.19
+Google "Something went wrong / There was a problem communicating with Google servers" screen, floating tool running (after 1.5 s):
+1. Back, then the sign-in screens are filled again with the SAME mail/pass from the tool's stock (up to 3 times, 8 s apart).
+2. Still failing: Recents -> swipe the current app's card away -> Home -> Multiple App -> NEW clone -> open -> Google, signing in with the
+   same pair from the stock (up to 3 such restarts in a row; STOP cancels).
+The pair stays in the stock (saved on the phone) until the sign-in is finished; the automatic clone sign-in now also takes it from the stock.
+The retry budget is refilled after every finished sign-in.

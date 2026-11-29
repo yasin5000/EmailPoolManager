@@ -205,7 +205,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Takes the next email from the pool and types it into the "Work email" field. The pair stays in the pool
      *  (COPY PASS removes it later, as usual); lastEmail is set so PASTE MAIL also works. */
     private void fillEmail(java.util.List<AccessibilityNodeInfo> all, final Done done) {
-        QueueStore.Pair p = QueueStore.get(this).peek();
+        QueueStore.Pair p = OverlayService.stock(this);                         // the tool's own stock: the SAME pair on every retry
         if (p == null) { toast("Queue is empty - no email to paste"); done.run(false); return; }
         final String email = p.email;
         QueueStore.lastEmail = email;
@@ -342,6 +342,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastGenderCheck < 400) return;                                  // throttle
         lastGenderCheck = now;
+        if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
+        if (handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
         handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
         handleSignIn();                                                           // Google Sign in: COPY MAIL once
@@ -363,17 +365,97 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (pass) { sawPass = true; clearSince = 0; return; }
         if (!sawPass) return;
         boolean busy = (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty())
-                || !byLabel(all, "Getting account info", false).isEmpty();
+                || !byLabel(all, "Getting account info", false).isEmpty()
+                || googleErrorVisible(all);                                       // error screen is NOT a finished sign-in
         if (busy) { clearSince = 0; return; }
         boolean next = !byLabel(all, "I agree", true).isEmpty() || !byLabel(all, "Google services", false).isEmpty()
                 || !byLabel(all, "Newbie Reward", false).isEmpty() || !byLabel(all, "Start Random Call", false).isEmpty()
                 || (!byLabel(all, "Male", true).isEmpty() && !byLabel(all, "Female", true).isEmpty());
         if (clearSince == 0) clearSince = now;
         if (next || now - clearSince > 6000) {
-            sawPass = false; clearSince = 0;
+            sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;     // a sign-in worked: the error-retry budget is full again
             OverlayService.finishStock();
             toast("Sign-in done - pair removed from the pool");
         }
+    }
+
+    // ------------------------------------------------------------------ Google "Something went wrong": Back + retry, then close app + new clone
+
+    private static final int MAX_BACK_RETRIES = 3;               // Back + same mail/pass, this many times
+    private static final int MAX_APP_RESTARTS = 3;               // then: close app (Recents) + Multiple App + new clone, this many times in a row
+
+    private volatile boolean resetBusy;
+    private long errSince, lastErrAct, lastErrSeen;
+    private int errBacks, errRestarts;
+
+    /** "Something went wrong - There was a problem communicating with Google servers - Try again later." */
+    private boolean googleErrorVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "communicating with Google servers", false).isEmpty()
+                || (!byLabel(all, "Something went wrong", false).isEmpty() && !byLabel(all, "Try again later", false).isEmpty());
+    }
+
+    /** Error screen on for 1.5 s. The pair stays in the tool's stock the whole time.
+     *  1-3: press Back, the sign-in screens are filled again with the SAME mail/pass.
+     *  After that: close the app from Recents, open Multiple App, make a NEW clone and sign in again with the same pair. */
+    private boolean handleGoogleError(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        if (!googleErrorVisible(all)) {
+            errSince = 0;
+            if (lastErrSeen != 0 && now - lastErrSeen > 90_000) { errBacks = 0; lastErrSeen = 0; }   // it moved on: fresh budget
+            return false;
+        }
+        lastErrSeen = now;
+        if (errSince == 0) errSince = now;
+        if (now - errSince < 1500) return true;                                   // could be a flash while loading
+        if (now - lastErrAct < 8000) return true;                                 // give the last action time to work
+        lastErrAct = now;
+        errSince = 0;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;  // not finished: refill from the stock
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+        if (errBacks < MAX_BACK_RETRIES) {
+            errBacks++;
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            toast("Google error - Back, same mail/pass again (" + errBacks + "/" + MAX_BACK_RETRIES + ")");
+            return true;
+        }
+        if (errRestarts >= MAX_APP_RESTARTS) {
+            toast("Google error again after " + MAX_APP_RESTARTS + " app restarts - stopped. Check the internet, then press PLAY.");
+            return true;
+        }
+        errRestarts++;
+        errBacks = 0;
+        resetBusy = true;
+        toast("Still failing - closing the app, new clone (" + errRestarts + "/" + MAX_APP_RESTARTS + ")");
+        OverlayService.onGoogleError();
+        return true;
+    }
+
+    /** Called by OverlayService when it could not start the restart (so the other handlers may run again). */
+    void errorResetFinished() { resetBusy = false; }
+
+    /** Opens Recents, swipes the current app's card away (that is what "minimize and remove" does), goes Home. */
+    void closeAppViaRecents(final Done done) {
+        final int token = ++findToken;
+        performGlobalAction(GLOBAL_ACTION_RECENTS);
+        h.postDelayed(() -> {
+            if (token != findToken) { resetBusy = false; return; }                // STOP pressed
+            final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            android.graphics.Path p = new android.graphics.Path();
+            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.60f);
+            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.10f);
+            final Runnable home = () -> {
+                performGlobalAction(GLOBAL_ACTION_HOME);
+                h.postDelayed(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
+            };
+            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 220)).build(),
+                    new GestureResultCallback() {
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { h.postDelayed(home, 700); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { h.postDelayed(home, 700); }
+                    }, null);
+            if (!ok) home.run();
+        }, 1500);
     }
 
     private long stuckSince, stuckSeen;
