@@ -94,6 +94,18 @@ public class EmailAccessibilityService extends AccessibilityService {
         return r;
     }
 
+    /** The blue bottom button: "Clone Apps" before ticking, "Clone (1)" / "Clone (2)"… after. */
+    private java.util.List<AccessibilityNodeInfo> cloneButtons(java.util.List<AccessibilityNodeInfo> all) {
+        java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) {
+            if (isField(n)) continue;
+            for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+                if (c != null && c.toString().trim().toLowerCase().matches("clone( apps| ?\\(\\d+\\))")) { r.add(n); break; }
+            }
+        }
+        return r;
+    }
+
     private void tapAt(float x, float y) {
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
@@ -129,7 +141,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         for (AccessibilityNodeInfo n : byLabel(all, label, false)) {
             AccessibilityNodeInfo x = n;
             while (x != null && !x.isClickable()) x = x.getParent();
-            if (x != null) r.add(x);
+            if (x == null) continue;
+            android.graphics.Rect a = new android.graphics.Rect(), b = new android.graphics.Rect();
+            x.getBoundsInScreen(a);
+            boolean dup = false;
+            for (AccessibilityNodeInfo y : r) { y.getBoundsInScreen(b); if (a.equals(b)) { dup = true; break; } }
+            if (!dup) r.add(x);                                  // "Mako" + "2" in one card -> one entry
         }
         return r;
     }
@@ -166,7 +183,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         String cur = String.valueOf(rt.getPackageName());
         if (cur.equals(getPackageName())) return false;
         if (pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
-        boolean onSearch = !byLabel(all, "Clone Apps", true).isEmpty();
+        boolean onSearch = !cloneButtons(all).isEmpty();
         switch (step) {
             case 0:                                             // main screen: remember existing clones, press +
                 if (onSearch) { step = 1; return false; }
@@ -197,7 +214,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             }
             case 3: {                                           // press Clone Apps
-                java.util.List<AccessibilityNodeInfo> b = byLabel(all, "Clone Apps", true);
+                java.util.List<AccessibilityNodeInfo> b = cloneButtons(all);
                 if (b.isEmpty()) return false;
                 clickNode(b.get(0));
                 tries = 0; step = 4;
