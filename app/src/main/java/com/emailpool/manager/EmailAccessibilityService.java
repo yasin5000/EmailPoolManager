@@ -14,6 +14,44 @@ public class EmailAccessibilityService extends AccessibilityService {
     static volatile EmailAccessibilityService instance;
 
     private AccessibilityNodeInfo lastEditable;
+    private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int findToken;
+
+    interface Done { void run(boolean ok); }
+
+    void cancelFind() { findToken++; }
+
+    /** Goes to the home screen, then looks for an icon/label with this text and taps it. */
+    void openAppByLabel(final String label, final Done done) {
+        final int token = ++findToken;
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        final int[] tries = {0};
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (token != findToken) return;
+                if (tapLabel(label)) { done.run(true); return; }
+                if (++tries[0] >= 8) { done.run(false); return; }
+                h.postDelayed(this, 600);
+            }
+        }, 900);
+    }
+
+    private boolean tapLabel(String label) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        java.util.List<AccessibilityNodeInfo> hits = root.findAccessibilityNodeInfosByText(label);
+        for (AccessibilityNodeInfo n : hits) {
+            CharSequence t = n.getText(), d = n.getContentDescription();
+            boolean match = (t != null && t.toString().trim().equalsIgnoreCase(label))
+                    || (d != null && d.toString().trim().equalsIgnoreCase(label));
+            if (!match) continue;
+            AccessibilityNodeInfo x = n;
+            while (x != null && !x.isClickable()) x = x.getParent();
+            if (x != null && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        }
+        return false;
+    }
+
 
     @Override protected void onServiceConnected() { instance = this; }
 

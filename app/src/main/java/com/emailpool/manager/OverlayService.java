@@ -57,7 +57,10 @@ public class OverlayService extends Service {
     private LinearLayout counterBox, gridBox;
     private GradientDrawable rootBg;
     private boolean collapsed;
-    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn;
+    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn;
+    private boolean playing;
+    private int findTries;
+    private static final String TARGET_APP = "Multiple App";
     private TextView statsView, pendView;
     private long lastTap;
     private SharedPreferences prefs;
@@ -115,6 +118,7 @@ public class OverlayService extends Service {
     @Override public void onDestroy() {
         running = false;
         main.removeCallbacks(ticker);
+        main.removeCallbacks(findRetry);
         if (LicenseServer.configured()) {                       // tell the server the tool is no longer running
             final android.content.Context app = getApplicationContext();
             io.execute(() -> LicenseManager.sync(app, false));
@@ -299,6 +303,81 @@ public class OverlayService extends Service {
         }
     }
 
+    // ---------------------------------------------------------------- PLAY / STOP (opens "Multiple App")
+
+    private final Runnable findRetry = this::findAndOpen;
+
+    private void doPlay() {
+        if (!licensed() || debounced()) return;
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        findAndOpen();
+    }
+
+    private void doStop() {
+        if (debounced()) return;
+        playing = false;
+        main.removeCallbacks(findRetry);
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s != null) s.cancelFind();
+        updatePlayState();
+        Toast.makeText(this, "Stopped", Toast.LENGTH_SHORT).show();
+    }
+
+    private void updatePlayState() {
+        if (playBtn == null) return;
+        playBtn.setText(playing ? "RUNNING" : "PLAY");
+        playBtn.setAlpha(playing ? 0.6f : 1f);
+        stopBtn.setAlpha(playing ? 1f : 0.45f);
+    }
+
+    /** Finds the launcher app labelled "Multiple App" and opens it. */
+    private void findAndOpen() {
+        if (!playing) return;
+        Intent launch = findAppLauncher();
+        if (launch != null) {
+            try {
+                startActivity(launch);
+                Toast.makeText(this, "Opening " + TARGET_APP, Toast.LENGTH_SHORT).show();
+                playing = false;
+                updatePlayState();
+                return;
+            } catch (Exception ignored) { }
+        }
+        // Not in the launcher list: go Home and tap the "Multiple App" icon on screen via Accessibility.
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s != null) {
+            Toast.makeText(this, "Searching home screen for " + TARGET_APP + "…", Toast.LENGTH_SHORT).show();
+            s.openAppByLabel(TARGET_APP, ok -> main.post(() -> {
+                if (!ok) Toast.makeText(this, TARGET_APP + " not found", Toast.LENGTH_LONG).show();
+                playing = false;
+                updatePlayState();
+            }));
+        } else {
+            Toast.makeText(this, TARGET_APP + " not found. Turn on Email Pool in Accessibility to search the screen.",
+                    Toast.LENGTH_LONG).show();
+            playing = false;
+            updatePlayState();
+        }
+    }
+
+    private Intent findAppLauncher() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        android.content.pm.ResolveInfo best = null;
+        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+            if (getPackageName().equals(ri.activityInfo.packageName)) continue;
+            String label = String.valueOf(ri.loadLabel(pm)).trim();
+            if (label.equalsIgnoreCase(TARGET_APP)) { best = ri; break; }
+            if (best == null && label.toLowerCase().contains(TARGET_APP.toLowerCase())) best = ri;
+        }
+        if (best == null) return null;
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(best.activityInfo.packageName, best.activityInfo.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    }
+
     private void flash(Button b, String temp, String normal) {
         b.setText(temp);
         main.postDelayed(() -> b.setText(normal), 700);
@@ -395,6 +474,13 @@ public class OverlayService extends Service {
         row3.addView(yesBtn);
         row3.addView(noBtn);
 
+        LinearLayout row4 = new LinearLayout(this);
+        row4.setOrientation(LinearLayout.HORIZONTAL);
+        playBtn = makeButton("PLAY", 0xFF0284C7, 0xFF0369A1, v -> doPlay());
+        stopBtn = makeButton("STOP", 0xFFF59E0B, 0xFFD97706, v -> doStop());
+        row4.addView(playBtn);
+        row4.addView(stopBtn);
+
         statsView = new TextView(this);
         statsView.setTextColor(0xFFFFFFFF);
         statsView.setTextSize(10f);
@@ -416,6 +502,8 @@ public class OverlayService extends Service {
         grid.addView(row2);
         grid.addView(pendView);
         grid.addView(row3);
+        grid.addView(row4);
+        updatePlayState();
         root.addView(grid);
 
         // Small round handle shown while the tool is hidden; tap it to bring the buttons back.

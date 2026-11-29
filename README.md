@@ -16,3 +16,7 @@ inserting text into another app's focused field.
 2. Tap **Enable** for Accessibility -> turn on "Email Pool".
    Android 13+ sideloaded apps: App info > ⋮ > "Allow restricted settings" first.
 3. Add emails, tap **Start floating tool**, switch to any app.
+
+## PLAY / STOP (v1.1)
+Bottom row of the floating tool. PLAY finds the launcher app named "Multiple App" and opens it
+(fallback: Home + tap the icon via Accessibility). STOP cancels a search in progress.
