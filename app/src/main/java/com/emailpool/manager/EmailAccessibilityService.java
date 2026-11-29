@@ -53,6 +53,178 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
 
+
+    // ------------------------------------------------------------------ clone "Mako" in Multiple App
+
+    private int step, tries, plusTaps;
+    private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
+
+    private void toast(String m) { h.post(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_SHORT).show()); }
+
+    private void walk(AccessibilityNodeInfo n, java.util.List<AccessibilityNodeInfo> out, int depth) {
+        if (n == null || depth > 40) return;
+        out.add(n);
+        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), out, depth + 1);
+    }
+
+    private java.util.List<AccessibilityNodeInfo> allNodes() {
+        java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
+        walk(getRootInActiveWindow(), l, 0);
+        return l;
+    }
+
+    private static boolean isField(AccessibilityNodeInfo n) {
+        return n.isEditable() || String.valueOf(n.getClassName()).contains("EditText");
+    }
+
+    private static boolean labelIs(AccessibilityNodeInfo n, String label, boolean exact) {
+        String l = label.toLowerCase();
+        for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            if (c == null) continue;
+            String t = c.toString().trim().toLowerCase();
+            if (exact ? t.equals(l) : t.contains(l)) return true;
+        }
+        return false;
+    }
+
+    /** Non-field nodes whose label matches. */
+    private java.util.List<AccessibilityNodeInfo> byLabel(java.util.List<AccessibilityNodeInfo> all, String label, boolean exact) {
+        java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) if (!isField(n) && labelIs(n, label, exact)) r.add(n);
+        return r;
+    }
+
+    private void tapAt(float x, float y) {
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, y);
+        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 70)).build(), null, null);
+    }
+
+    private void clickNode(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo x = n;
+        while (x != null && !x.isClickable()) x = x.getParent();
+        if (x != null && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        android.graphics.Rect r = new android.graphics.Rect();
+        n.getBoundsInScreen(r);
+        tapAt(r.centerX(), r.centerY());
+    }
+
+    /** The round "+" button at the bottom centre of Multiple App's main screen. */
+    private void tapPlus(java.util.List<AccessibilityNodeInfo> all) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : all) {
+            if (!n.isClickable() || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            if (r.centerY() > dm.heightPixels * 0.75f && Math.abs(r.centerX() - dm.widthPixels / 2f) < dm.widthPixels * 0.2f
+                    && r.width() < dm.widthPixels * 0.35f) { n.performAction(AccessibilityNodeInfo.ACTION_CLICK); return; }
+        }
+        tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.89f);   // fallback: where the + sits on screen
+    }
+
+    /** Clone icons in the main list: matching labels that sit inside a clickable card (not the section header). */
+    private java.util.List<AccessibilityNodeInfo> cloneItems(java.util.List<AccessibilityNodeInfo> all, String label) {
+        java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : byLabel(all, label, false)) {
+            AccessibilityNodeInfo x = n;
+            while (x != null && !x.isClickable()) x = x.getParent();
+            if (x != null) r.add(x);
+        }
+        return r;
+    }
+
+    private java.util.List<android.graphics.Rect> rectsOf(java.util.List<AccessibilityNodeInfo> l) {
+        java.util.List<android.graphics.Rect> out = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : l) { android.graphics.Rect r = new android.graphics.Rect(); n.getBoundsInScreen(r); out.add(r); }
+        return out;
+    }
+
+    /**
+     * In Multiple App: tap +, search the app, tick it, press "Clone Apps", then open the NEW clone
+     * (the "Mako" entry that was not on the list before). Existing clones are never reused.
+     */
+    void cloneAndOpen(final String label, final String pkg, final Done done) {
+        final int token = ++findToken;
+        step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
+        final long deadline = android.os.SystemClock.uptimeMillis() + 75_000;
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (token != findToken) return;
+                if (android.os.SystemClock.uptimeMillis() > deadline) { toast("Timed out at step " + step); done.run(false); return; }
+                try { if (poll(label, pkg, done)) return; } catch (Exception e) { toast("Error: " + e.getMessage()); }
+                h.postDelayed(this, 600);
+            }
+        }, 2500);
+    }
+
+    /** One polling tick. Returns true when the whole flow is finished. */
+    private boolean poll(String label, String pkg, Done done) {
+        java.util.List<AccessibilityNodeInfo> all = allNodes();
+        if (all.size() < 3) return false;
+        AccessibilityNodeInfo rt = all.get(0);
+        String cur = String.valueOf(rt.getPackageName());
+        if (cur.equals(getPackageName())) return false;
+        if (pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
+        boolean onSearch = !byLabel(all, "Clone Apps", true).isEmpty();
+        switch (step) {
+            case 0:                                             // main screen: remember existing clones, press +
+                if (onSearch) { step = 1; return false; }
+                java.util.List<android.graphics.Rect> cur0 = rectsOf(cloneItems(all, label));
+                if (!cur0.equals(lastRects)) { lastRects = cur0; return false; }   // wait until the list stops changing
+                beforeRects = cur0;
+                tapPlus(all);
+                plusTaps++; tries = 0; step = 1;
+                return false;
+            case 1:                                             // wait for the add-apps screen, type the name
+                if (!onSearch) {
+                    if (++tries > 5) { tries = 0; if (plusTaps >= 3) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
+                    return false;
+                }
+                for (AccessibilityNodeInfo n : all) if (isField(n)) {
+                    Bundle a = new Bundle();
+                    a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, label.toLowerCase());
+                    n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a);
+                    break;
+                }
+                tries = 0; step = 2;
+                return false;
+            case 2: {                                           // tick the app in the filtered list
+                java.util.List<AccessibilityNodeInfo> hit = byLabel(all, label, true);
+                if (hit.isEmpty()) { if (++tries > 10) { toast(label + " not found in the list"); done.run(false); return true; } return false; }
+                clickNode(hit.get(0));
+                tries = 0; step = 3;
+                return false;
+            }
+            case 3: {                                           // press Clone Apps
+                java.util.List<AccessibilityNodeInfo> b = byLabel(all, "Clone Apps", true);
+                if (b.isEmpty()) return false;
+                clickNode(b.get(0));
+                tries = 0; step = 4;
+                return false;
+            }
+            default: {                                          // wait for the new clone, open it
+                if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
+                java.util.List<AccessibilityNodeInfo> now = cloneItems(all, label);
+                if (now.size() <= beforeRects.size()) return false;
+                int pick = -1;
+                android.graphics.Rect best = null, r = new android.graphics.Rect();
+                for (int i = 0; i < now.size(); i++) {           // newest = last in reading order among the unseen ones
+                    now.get(i).getBoundsInScreen(r);
+                    if (beforeRects.contains(r)) continue;
+                    if (best == null || r.top > best.top + 10 || (Math.abs(r.top - best.top) <= 10 && r.left > best.left)) {
+                        best = new android.graphics.Rect(r); pick = i;
+                    }
+                }
+                if (pick < 0) pick = now.size() - 1;
+                clickNode(now.get(pick));
+                toast("Opened new " + label + " clone");
+                done.run(true);
+                return true;
+            }
+        }
+    }
+
     @Override protected void onServiceConnected() { instance = this; }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {

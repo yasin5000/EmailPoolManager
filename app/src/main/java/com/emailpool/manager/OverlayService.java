@@ -60,7 +60,7 @@ public class OverlayService extends Service {
     private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn;
     private boolean playing;
     private int findTries;
-    private static final String TARGET_APP = "Multiple App";
+    private static final String TARGET_APP = "Multiple App", CLONE_APP = "Mako";
     private TextView statsView, pendView;
     private long lastTap;
     private SharedPreferences prefs;
@@ -340,8 +340,7 @@ public class OverlayService extends Service {
             try {
                 startActivity(launch);
                 Toast.makeText(this, "Opening " + TARGET_APP, Toast.LENGTH_SHORT).show();
-                playing = false;
-                updatePlayState();
+                startClone(launch.getComponent() == null ? null : launch.getComponent().getPackageName());
                 return;
             } catch (Exception ignored) { }
         }
@@ -350,7 +349,8 @@ public class OverlayService extends Service {
         if (s != null) {
             Toast.makeText(this, "Searching home screen for " + TARGET_APP + "…", Toast.LENGTH_SHORT).show();
             s.openAppByLabel(TARGET_APP, ok -> main.post(() -> {
-                if (!ok) Toast.makeText(this, TARGET_APP + " not found", Toast.LENGTH_LONG).show();
+                if (ok) { startClone(null); return; }
+                Toast.makeText(this, TARGET_APP + " not found", Toast.LENGTH_LONG).show();
                 playing = false;
                 updatePlayState();
             }));
@@ -360,6 +360,18 @@ public class OverlayService extends Service {
             playing = false;
             updatePlayState();
         }
+    }
+
+    /** Inside Multiple App: clone "Mako" and open the new clone. */
+    private void startClone(String pkg) {
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null) {
+            Toast.makeText(this, "Turn on Email Pool in Accessibility to clone " + CLONE_APP, Toast.LENGTH_LONG).show();
+            playing = false;
+            updatePlayState();
+            return;
+        }
+        s.cloneAndOpen(CLONE_APP, pkg, ok -> main.post(() -> { playing = false; updatePlayState(); }));
     }
 
     private Intent findAppLauncher() {

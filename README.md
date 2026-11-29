@@ -20,3 +20,6 @@ inserting text into another app's focused field.
 ## PLAY / STOP (v1.1)
 Bottom row of the floating tool. PLAY finds the launcher app named "Multiple App" and opens it
 (fallback: Home + tap the icon via Accessibility). STOP cancels a search in progress.
+
+After Multiple App opens, PLAY also clones **Mako** (tap +, search "mako", tick it, "Clone Apps") and opens
+the newly created clone (never an existing one). Needs Accessibility on.
