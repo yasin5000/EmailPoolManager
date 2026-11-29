@@ -330,28 +330,73 @@ public class EmailAccessibilityService extends AccessibilityService {
         handleGender(now);                                                        // Gender: Male -> Continue
     }
 
-    private boolean signinShown;
+    private boolean signinShown, passShown;
 
     /** Taps the "Email or phone" box so it has input focus (PASTE MAIL needs a focused field). */
-    void focusEmailField() {
+    boolean focusEmailField() {
         try {
             for (AccessibilityNodeInfo n : allWindowNodes()) {
                 if (!isField(n) || !n.isVisibleToUser()) continue;
                 n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-                if (!n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                boolean clicked = n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                if (!clicked || !n.isFocused()) {                       // web fields: a node click is not always enough -> real tap too
                     android.graphics.Rect r = new android.graphics.Rect();
                     n.getBoundsInScreen(r);
                     tapAt(r.centerX(), r.centerY());
                 }
-                return;
+                return true;
             }
         } catch (Exception ignored) { }
+        return false;
+    }
+
+    /** True when the focused / only text field on screen now contains {@code text} (i.e. the paste really landed). */
+    boolean fieldHasText(String text) {
+        try {
+            AccessibilityNodeInfo t = findInputTarget();
+            if (t == null || text == null) return false;
+            t.refresh();
+            String got = norm(t.getText());
+            if (t.isPassword()) return got.length() == norm(text).length() && !got.contains("enter your password");
+            return got.contains(norm(text));
+        } catch (Exception e) { return false; }
+    }
+
+    /** Google Sign in screen still showing (Forgot email? + Create account)? */
+    boolean signinVisible() {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        return !byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty();
+    }
+
+    /** Google password screen (Show password / Forgot password?) showing? */
+    boolean passwordVisible() {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        return !byLabel(all, "Show password", false).isEmpty() && !byLabel(all, "Forgot password", false).isEmpty();
+    }
+
+    /** Presses the NEXT button (attempt 0: node click, 1: real tap, 2: real tap again). False if no NEXT on screen. */
+    boolean tapNext(int attempt) {
+        try {
+            java.util.List<AccessibilityNodeInfo> nx = byLabel(allWindowNodes(), "Next", true);
+            if (nx.isEmpty()) return false;
+            press(nx.get(0), attempt, 0);
+            return true;
+        } catch (Exception e) { return false; }
     }
 
     /** Google "Sign in" screen (Email or phone / Forgot email? / Create account): press COPY MAIL once per appearance. */
     private void handleSignIn() {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return;                                               // nothing readable: keep the state
+        boolean onPass = !byLabel(all, "Show password", false).isEmpty()
+                && !byLabel(all, "Forgot password", false).isEmpty();
+        if (!onPass) passShown = false;
+        else if (!passShown) {                                                    // password screen: COPY PASS, paste, NEXT once
+            passShown = true;
+            OverlayService.autoCopyPass();
+            toast("Password screen: COPY PASS, then PASTE");
+            return;
+        }
         boolean on = !byLabel(all, "Forgot email", false).isEmpty()
                 && !byLabel(all, "Create account", false).isEmpty();
         if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
@@ -551,23 +596,42 @@ public class EmailAccessibilityService extends AccessibilityService {
      * if the field refuses paste, this falls back to setting the text directly.
      */
     int pasteIntoFocused(String text) {
-        AccessibilityNodeInfo target = null;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root != null) {
-            AccessibilityNodeInfo f = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-            if (f != null && f.isEditable()) target = f;
-        }
-        if (target == null && lastEditable != null && lastEditable.refresh() && lastEditable.isVisibleToUser()) {
-            target = lastEditable;
-        }
+        AccessibilityNodeInfo target = findInputTarget();
         if (target == null) return NO_FIELD;
 
-        if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return OK;
+        // SET_TEXT first: it works in Chrome/WebView pages (Google sign-in) where ACTION_PASTE often returns false.
         if (text != null) {
             Bundle args = new Bundle();
             args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
             if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return OK;
         }
+        if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return OK;
         return FAILED;
+    }
+
+    /** Finds the field to type into: focused input in ANY app window, then the last field the user focused,
+     *  then the only visible text field on screen. (The old code only looked at the active window, which is
+     *  often not the one holding the focus, so PASTE MAIL did nothing.) */
+    private AccessibilityNodeInfo findInputTarget() {
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
+                AccessibilityNodeInfo f = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && isField(f)) return f;
+            }
+        } catch (Exception ignored) { }
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        java.util.List<AccessibilityNodeInfo> visible = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) {
+            if (!isField(n) || !n.isVisibleToUser()) continue;
+            if (n.isFocused()) return n;
+            visible.add(n);
+        }
+        try {
+            if (lastEditable != null && lastEditable.refresh() && lastEditable.isVisibleToUser()) return lastEditable;
+        } catch (Exception ignored) { }
+        return visible.size() == 1 ? visible.get(0) : null;
     }
 }

@@ -71,3 +71,18 @@ Added `server/YesHandler.gs`: Apps Script `yes` handler that writes `email | yes
 ## v2.10
 Google "Sign in" screen (Email or phone / Forgot email? / Create account), floating tool running: once per appearance the service
 (1) opens the tool if it is hidden, (2) presses COPY MAIL, (3) taps the "Email or phone" box, (4) presses PASTE MAIL.
+
+## v2.11
+Fix: auto PASTE MAIL did nothing on the Google Sign in screen. Paste now looks for the focused field in every window (not just the
+active one), uses SET_TEXT first (works in Chrome/WebView), waits 1 s after tapping the "Email or phone" box and retries up to 6 times
+(re-tapping the box on every second try).
+
+## v2.12
+Sign in automation now verifies the paste: after PASTE MAIL it checks that the mail is really in the box and, if not, presses PASTE MAIL
+again (up to 8 tries, re-tapping the box every 2nd). Once the mail is in the box it presses NEXT (re-pressing up to 4 times while the
+Sign in screen is still showing).
+
+## v2.13
+Google password screen (Welcome / Enter your password / Show password / FORGOT PASSWORD?), floating tool running: once per appearance the
+service opens the tool if hidden, presses COPY PASS, taps the password box, presses PASTE PASS (verified, retried up to 8 times), then NEXT
+(re-pressed up to 4 times while the screen is still showing). Same engine as the email step.

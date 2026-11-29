@@ -233,29 +233,71 @@ public class OverlayService extends Service {
     }
 
     /** Called by the accessibility service when Google's "Sign in" screen appears:
-     *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, then presses PASTE MAIL (once each). */
+     *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
     static void autoCopyMail() {
         final OverlayService s = instance;
-        if (s != null) s.main.post(s::runAutoCopyMail);
+        if (s != null) s.main.post(() -> s.runAuto(false));
     }
 
-    private void runAutoCopyMail() {
+    /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
+    static void autoCopyPass() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(() -> s.runAuto(true));
+    }
+
+    private void runAuto(final boolean pass) {
         if (root == null || copyMailBtn == null) return;
         final boolean wasHidden = collapsed;
         if (wasHidden) setCollapsed(false);                      // tool was off/hidden -> open it first
         main.postDelayed(() -> {
             if (root == null) return;
-            doCopyMail();                                        // 1) COPY MAIL
+            lastTap = 0;                                         // never let the debounce swallow the auto COPY
+            if (pass) doCopyPass(); else doCopyMail();           // 1) COPY MAIL / COPY PASS
             main.postDelayed(() -> {
                 if (root == null) return;
                 EmailAccessibilityService a = EmailAccessibilityService.instance;
-                if (a != null) a.focusEmailField();              // 2) tap the "Email or phone" box
-                main.postDelayed(() -> {
-                    if (root == null) return;
-                    doPaste(QueueStore.lastEmail, "Copy an email first", pasteMailBtn, "PASTED", "PASTE\nMAIL");   // 3) PASTE MAIL
-                }, 600);
-            }, 400);
+                if (a != null) a.focusEmailField();              // 2) tap the text box
+                main.postDelayed(() -> autoPasteTry(pass, 0), 1000);   // 3) wait until the box has focus, then PASTE
+            }, 600);
         }, wasHidden ? 400 : 0);
+    }
+
+    /** PASTE MAIL / PASTE PASS with verification: if the text is not in the box afterwards, paste again (max 8 tries). */
+    private void autoPasteTry(final boolean pass, final int attempt) {
+        if (root == null) return;
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        final String text = pass ? QueueStore.lastPassword : QueueStore.lastEmail;
+        if (s == null || text == null) return;
+        try {
+            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(ClipData.newPlainText("value", text));
+        } catch (Exception ignored) { }
+        final boolean ok = s.pasteIntoFocused(text) == EmailAccessibilityService.OK;
+        if (ok) { if (pass) flash(pastePassBtn, "PASTED", "PASTE\nPASS"); else flash(pasteMailBtn, "PASTED", "PASTE\nMAIL"); }
+        main.postDelayed(() -> {
+            if (root == null) return;
+            EmailAccessibilityService sv = EmailAccessibilityService.instance;
+            if (sv == null) return;
+            // password boxes may hide their text from accessibility, so after 3 accepted pastes trust the result
+            if (ok && (sv.fieldHasText(text) || (pass && attempt >= 2))) { autoNextTry(pass, 0); return; }
+            if (attempt >= 7) {
+                Toast.makeText(this, "Auto paste failed - tap the box, then press PASTE", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (attempt % 2 == 1) sv.focusEmailField();                         // tap the box again every second retry
+            autoPasteTry(pass, attempt + 1);
+        }, ok ? 500 : 700);
+    }
+
+    /** After a verified paste: press NEXT; if the same screen is still showing afterwards, press it again (max 4 times). */
+    private void autoNextTry(final boolean pass, final int attempt) {
+        if (root == null) return;
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null) return;
+        if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
+        if (attempt >= 4) return;
+        if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
+        main.postDelayed(() -> autoNextTry(pass, attempt + 1), 1200);
     }
 
     private void doCopyPass() {
