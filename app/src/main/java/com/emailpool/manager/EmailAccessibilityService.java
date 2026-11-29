@@ -342,11 +342,38 @@ public class EmailAccessibilityService extends AccessibilityService {
         long now = android.os.SystemClock.uptimeMillis();
         if (now - lastGenderCheck < 400) return;                                  // throttle
         lastGenderCheck = now;
+        handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
         handleSignIn();                                                           // Google Sign in: COPY MAIL once
         if (handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
         if (handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (handleReward(now)) return;                                            // Newbie Reward popup
         handleGender(now);                                                        // Gender: Male -> Continue
+    }
+
+    private long stuckSince, stuckSeen;
+    private int stuckRetries;
+    private boolean reuseCreds;
+
+    /** "Getting account info…" can hang. After 20 s press Back (the password screen returns and is filled again with the
+     *  SAME pair); at most 3 retries per hang, then it stops and shows a toast. */
+    private void handleStuck(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return;
+        boolean on = !byLabel(all, "Getting account info", false).isEmpty();
+        if (!on) {
+            stuckSince = 0;
+            if (stuckSeen != 0 && now - stuckSeen > 60_000) { stuckRetries = 0; stuckSeen = 0; }   // moved on for good
+            return;
+        }
+        stuckSeen = now;
+        if (stuckSince == 0) { stuckSince = now; return; }
+        if (now - stuckSince < 20_000) return;
+        stuckSince = now;
+        if (stuckRetries >= 3) { toast("Still stuck on 'Getting account info' after 3 retries - check the internet"); return; }
+        stuckRetries++;
+        reuseCreds = true;
+        performGlobalAction(GLOBAL_ACTION_BACK);
+        toast("Stuck loading - Back and retry (" + stuckRetries + "/3)");
     }
 
     private boolean signinShown, passShown;
@@ -412,7 +439,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!onPass) passShown = false;
         else if (!passShown) {                                                    // password screen: COPY PASS, paste, NEXT once
             passShown = true;
-            OverlayService.autoCopyPass();
+            OverlayService.autoCopyPass(reuseCreds); reuseCreds = false;
             toast("Password screen: COPY PASS, then PASTE");
             return;
         }
@@ -421,7 +448,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
         if (signinShown) return;                                                  // already clicked for this screen
         signinShown = true;
-        OverlayService.autoCopyMail();
+        OverlayService.autoCopyMail(reuseCreds); reuseCreds = false;
         toast("Sign-in screen: COPY MAIL, then PASTE");
     }
 

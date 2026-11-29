@@ -234,25 +234,29 @@ public class OverlayService extends Service {
 
     /** Called by the accessibility service when Google's "Sign in" screen appears:
      *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
-    static void autoCopyMail() {
+    static void autoCopyMail(final boolean reuse) {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.runAuto(false));
+        if (s != null) s.main.post(() -> s.runAuto(false, reuse));
     }
 
     /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
-    static void autoCopyPass() {
+    static void autoCopyPass(final boolean reuse) {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.runAuto(true));
+        if (s != null) s.main.post(() -> s.runAuto(true, reuse));
     }
 
-    private void runAuto(final boolean pass) {
+    /** reuse = a retry after a stuck "Getting account info" screen: keep the SAME pair (COPY would take the next one,
+     *  because COPY PASS already removed this pair from the queue). */
+    private void runAuto(final boolean pass, final boolean reuse) {
         if (root == null || copyMailBtn == null) return;
         final boolean wasHidden = collapsed;
         if (wasHidden) setCollapsed(false);                      // tool was off/hidden -> open it first
         main.postDelayed(() -> {
             if (root == null) return;
             lastTap = 0;                                         // never let the debounce swallow the auto COPY
-            if (pass) doCopyPass(); else doCopyMail();           // 1) COPY MAIL / COPY PASS
+            boolean haveOld = pass ? QueueStore.lastPassword != null : QueueStore.lastEmail != null;
+            if (reuse && haveOld) { /* same pair as before */ }
+            else if (pass) doCopyPass(); else doCopyMail();      // 1) COPY MAIL / COPY PASS
             main.postDelayed(() -> {
                 if (root == null) return;
                 EmailAccessibilityService a = EmailAccessibilityService.instance;

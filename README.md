@@ -100,3 +100,7 @@ then I agree is pressed 0.5 s later (re-tapped by coordinates after 1.2 s if sti
 "I agree": if a small floating window (Mako's round bubble) overlaps the button, the service presses and holds it (0.6 s), drags it straight up
 to ~18 % of the screen height, then taps I agree. Repeats automatically (every ~4 s) while I agree is still showing. Our own tool is also
 slid to the top first.
+
+## v2.17
+"Getting account info…" stuck: after 20 s the service presses Back; the password (or sign-in) screen then reappears and is filled again with the
+SAME pair (no new COPY, so the queue is not advanced), then NEXT. Max 3 retries per hang, then a toast.
