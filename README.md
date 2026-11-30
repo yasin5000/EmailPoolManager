@@ -266,3 +266,9 @@ taps and swipes stay recognisable. If clicks miss, lower the slider.
 REPEAT only started the next account after "code bound". If a step failed quietly (Mother code did not paste, Confirm did not work, a screen the tool could not handle) the tool stayed RUNNING and nothing repeated.
 * Those failures now call `OverlayService.missionFailed()` -> with REPEAT ON a fresh account starts after the REPEAT pause.
 * Watchdog: with REPEAT ON, if a mission neither finishes nor fails for 6 minutes it is abandoned and the next account starts (any screen). STOP cancels it.
+
+## v2.49 (Google is tapped once, then checked)
+Google could be tapped many times (the re-tap rules counted poll ticks, so a fast speed made them fire too early). Now:
+* Tap Google ONCE. The tap counts as worked as soon as the Mako login screen (More options + Google) is gone: loading screen, Google page or sign-in screen = no more taps.
+* Only if the login screen stays on screen WITHOUT a break for 5 real seconds after the tap, Google is tapped again (alternating node click / real touch, max 8 taps).
+* The "tap by position" fallback also waits real time (3 s) instead of counting ticks. These waits do not change with the Speed slider.

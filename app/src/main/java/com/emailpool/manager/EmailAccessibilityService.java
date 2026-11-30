@@ -58,6 +58,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private int step, tries, plusTaps;
     private long deadlineAt, signinBy, signinHard, lastGoogleTap;
+    private long loginSince, step5Since;                    // real-time clocks (NOT scaled by the speed): Google is re-tapped only if the tap clearly did nothing
     private int googleTaps;
     private static long signinWait() { return Cfg.i("signin_s") * 1000L; }   // wait for the sign-in screen after tapping Google
     private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
@@ -295,7 +296,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void startSigninWait() {
-        tries = 0; step = 6; lastGoogleTap = android.os.SystemClock.uptimeMillis();
+        tries = 0; step = 6; lastGoogleTap = android.os.SystemClock.uptimeMillis(); loginSince = 0; step5Since = 0;
         signinBy = android.os.SystemClock.uptimeMillis() + signinWait();
         signinHard = android.os.SystemClock.uptimeMillis() + 180_000;      // Google may be slow, but not for more than 3 minutes
         deadlineAt = signinBy + 2000;
@@ -397,11 +398,13 @@ public class EmailAccessibilityService extends AccessibilityService {
                 }
                 tries++;
                 // screen is the Mako login but exposes no "Google" text: tap by position after 3 ticks (otherwise after 15)
-                boolean byPos = loginScreen ? tries >= 3 : (tries >= 15 && byLabel(all, "Multiple", false).isEmpty());
+                long nowT = android.os.SystemClock.uptimeMillis();
+                if (step5Since == 0) step5Since = nowT;
+                boolean byPos = loginScreen ? nowT - step5Since >= 3000 : (nowT - step5Since >= 12000 && byLabel(all, "Multiple", false).isEmpty());
                 if (byPos) {
                     android.util.DisplayMetrics dm = realDm();
                     tapAt(dm.widthPixels * Cfg.pct("google_x"), dm.heightPixels * Cfg.pct("google_y"));
-                    googleTaps++;
+                    googleTaps++; step5Since = 0;
                     toast("Tapped Google (by position)");
                     startSigninWait();
                 }
@@ -413,11 +416,13 @@ public class EmailAccessibilityService extends AccessibilityService {
                     done.run(true);                              // handleSignIn() now pastes the mail (verified) and presses NEXT
                     return true;
                 }
-                // still on the Mako login screen 3 s after the tap: the tap did nothing -> tap Google again (max 8 taps)
-                if (!byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty()
-                        && android.os.SystemClock.uptimeMillis() - lastGoogleTap > 3000 && googleTaps < 8) {
-                    tries = 0; step = 5;
-                }
+                // Tap once, then CHECK: the tap worked as soon as the Mako login screen is gone (loading / Google page / sign-in).
+                // Only if the login screen stays on screen, without a break, for 5 s after the tap, the tap did nothing -> tap again (max 8).
+                long nowL = android.os.SystemClock.uptimeMillis();
+                boolean loginOn = !byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty();
+                if (!loginOn) { loginSince = 0; return false; }                         // tap worked: never tap again
+                if (loginSince == 0) loginSince = Math.max(nowL, lastGoogleTap);
+                if (nowL - loginSince > 5000 && googleTaps < 8) { loginSince = 0; step5Since = 0; tries = 0; step = 5; }
                 return false;
             }
             default: return false;
