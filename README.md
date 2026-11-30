@@ -197,3 +197,11 @@ Note: turning "Scroll the profile page" OFF also skips the bind steps (they star
 Default values on the Settings page are now the slow preset: Global speed 65 %, Screen check 1500 ms, Tap 110 ms, Swipe 450 ms, REPEAT pause 8 s,
 Hold before drag 850 ms, Drag time 1000 ms, Stuck loading wait 35 s, Sign-in screen wait 18 s. Everything else is unchanged.
 Phones that already have saved values keep them: open the app > gear > "Reset all" (tap twice) to load the new defaults.
+
+## v2.38 (Settings page = 2 speed sliders)
+The Settings page now has only two controls, both in % (higher = faster):
+* **Speed (everything)**: every wait, tap press time, swipe time, drag/hold time, screen-check interval and the REPEAT pause scale with it.
+* **Mail / password paste speed**: only the COPY -> PASTE -> NEXT steps of the Google mail and password screens (`Cfg.msp`).
+Default for both is 65 % (the v2.37 slow preset). All other options (tap positions, swipe paths, ON/OFF toggles, retry counts, stuck/sign-in wait) were removed
+from the page and are fixed in `Cfg.java` (all automatic steps always ON). "Reset all" sets both sliders back to 65 %.
+Note: the "stuck loading" (35 s) and "sign-in screen" (18 s) timeouts are network waits, so they do not change with speed.
