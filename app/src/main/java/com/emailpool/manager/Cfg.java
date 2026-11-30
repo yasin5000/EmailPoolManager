@@ -15,7 +15,7 @@ import org.json.JSONObject;
 final class Cfg {
     private Cfg() { }
 
-    static final float SPEED_MIN = 25f, SPEED_MAX = 300f, SPEED_STEP = 5f, SPEED_DEF = 65f;
+    static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 5f, SPEED_DEF = 65f;
 
     private static SharedPreferences sp;
 
@@ -82,7 +82,7 @@ final class Cfg {
     /** A wait scaled by the global speed (higher speed -> shorter wait). */
     static long ms(long base) {
         if (base <= 0) return base;
-        return Math.max(1L, Math.round(base * 100f / speedPct()));
+        return Math.max(15L, Math.round(base * 100f / speedPct()));   // floor 15 ms so 1000 % never turns a wait into 0
     }
 
     /** A wait of the mail / password paste steps, scaled by the paste speed. */

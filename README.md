@@ -245,3 +245,19 @@ The stock is kept until the sign-in is finished and PLAY always uses it first, s
 * Queue card: shows "Mail in use" and a **Skip this mail** button (2 taps): removes it from the queue and from the stock, the next PLAY uses the next mail.
 * The x on a queue row and "Clear all" now also drop the saved stock if it is that mail.
 * A stock whose mail is not in the queue any more is dropped automatically.
+
+## v2.45 (slow Google: no more "Sign-in screen did not appear")
+* After "Tapped Google" the flow waits while Google shows "Checking info" / "Getting account info" (up to 3 minutes, re-checked every 5 s). The toast and the stop are gone.
+  If the Mako login (Google / More options) is still on screen, Google is tapped again (max 8 taps). Any other screen: the flow hands over silently to the screen handlers.
+* The tool now stays **RUNNING** after the clone is open and Google is reached (it used to fall back to PLAY / dim STOP), until the mission is finished (REPEAT starts the next account),
+  STOP is pressed, or a real error stops it.
+
+## v2.46 (optional turbo: speed up to 1000 %)
+Speed sliders (Speed + Mail/password paste) range is now 25-1000 % again, default still 65 %. The safe floors from v2.41 stay (tap >= 70 ms, swipe >= 150 ms, hold >= 300 ms,
+drag >= 350 ms, screen check >= 250 ms, paste steps >= 120 ms), and every other wait is at least 15 ms. So above ~300 % only the waits/pauses keep shrinking (e.g. REPEAT pause 1 s at 500 %+),
+taps and swipes stay recognisable. If clicks miss, lower the slider.
+
+## v2.47 (never stop on slow Google)
+* Step 6 keeps waiting (up to 3 min) while Google's page is on screen even if its "Checking info" text is not readable: it only hands over when the Mako login screen is gone AND the wait is over.
+* If an attempt still fails (timeout etc.) and REPEAT is ON, the tool no longer stays stopped: it starts a fresh account after the REPEAT pause (STOP cancels).
+* The old toast "Sign-in screen did not appear within 18 s" no longer exists in the code: if you still see it, the installed APK is older than v2.45, install the new build.

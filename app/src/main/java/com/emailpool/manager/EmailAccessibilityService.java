@@ -57,7 +57,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ------------------------------------------------------------------ clone "Mako" in Multiple App
 
     private int step, tries, plusTaps;
-    private long deadlineAt, signinBy, lastGoogleTap;
+    private long deadlineAt, signinBy, signinHard, lastGoogleTap;
     private int googleTaps;
     private static long signinWait() { return Cfg.i("signin_s") * 1000L; }   // wait for the sign-in screen after tapping Google
     private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
@@ -297,14 +297,20 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void startSigninWait() {
         tries = 0; step = 6; lastGoogleTap = android.os.SystemClock.uptimeMillis();
         signinBy = android.os.SystemClock.uptimeMillis() + signinWait();
+        signinHard = android.os.SystemClock.uptimeMillis() + 180_000;      // Google may be slow, but not for more than 3 minutes
         deadlineAt = signinBy + 2000;
     }
 
     /** One polling tick. Returns true when the whole flow is finished. */
     private boolean poll(String label, String pkg, Done done) {
         if (step == 6 && android.os.SystemClock.uptimeMillis() > signinBy) {
-            toast("Sign-in screen did not appear within " + (Cfg.i("signin_s")) + " s");
-            done.run(false);
+            long t = android.os.SystemClock.uptimeMillis();
+            java.util.List<AccessibilityNodeInfo> a2 = allNodes();
+            boolean loading = !byLabel(a2, "Checking info", false).isEmpty() || !byLabel(a2, "Getting account info", false).isEmpty();
+            boolean mako = !byLabel(a2, "More options", false).isEmpty() && !byLabel(a2, "Google", true).isEmpty();
+            if (mako && googleTaps < 8) { signinBy = t + 5000; deadlineAt = signinBy + 2000; return false; }   // login screen still there: the re-tap above keeps trying
+            if ((loading || !mako) && t < signinHard) { signinBy = t + 5000; deadlineAt = signinBy + 2000; return false; } // Google is only slow ("Checking info"): keep waiting, no message
+            done.run(true);                                  // hand over: the screen handlers (sign-in, stuck, finish ...) carry on by themselves
             return true;
         }
         java.util.List<AccessibilityNodeInfo> all = allNodes();

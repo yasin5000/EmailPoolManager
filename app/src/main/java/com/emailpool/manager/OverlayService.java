@@ -591,7 +591,17 @@ public class OverlayService extends Service {
             updatePlayState();
             return;
         }
-        s.cloneAndOpen(CLONE_APP, pkg, ok -> main.post(() -> { playing = false; updatePlayState(); }));
+        s.cloneAndOpen(CLONE_APP, pkg, ok -> main.post(() -> {
+            if (!ok) {
+                playing = false; autoOn = false;
+                if (repeatOn && !nextPending) {                  // failed attempt with REPEAT on: do not stay stopped, start a fresh account
+                    nextPending = true;
+                    Toast.makeText(this, "Attempt failed - retrying in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                    main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
+                }
+            }
+            updatePlayState();
+        }));   // ok: stays RUNNING until the mission ends, STOP or an error
     }
 
     private Intent findAppLauncher() {
