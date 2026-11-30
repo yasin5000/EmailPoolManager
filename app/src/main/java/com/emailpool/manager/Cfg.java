@@ -62,7 +62,7 @@ final class Cfg {
             case "prof_to":      return 25f;
             case "rec_from":     return 60f;
             case "rec_to":       return 10f;
-            case "stuck_s":      return 35f;
+            case "stuck_s":      return 240f;   // "Getting account info" may take long: 4 min before Back
             case "signin_s":     return 18f;
             case "back_retries": return 3f;
             case "app_restarts": return 3f;

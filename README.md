@@ -272,3 +272,26 @@ Google could be tapped many times (the re-tap rules counted poll ticks, so a fas
 * Tap Google ONCE. The tap counts as worked as soon as the Mako login screen (More options + Google) is gone: loading screen, Google page or sign-in screen = no more taps.
 * Only if the login screen stays on screen WITHOUT a break for 5 real seconds after the tap, Google is tapped again (alternating node click / real touch, max 8 taps).
 * The "tap by position" fallback also waits real time (3 s) instead of counting ticks. These waits do not change with the Speed slider.
+
+## v2.50 (wait on "Checking info" / "Getting account info")
+Slow Google loading no longer restarts the account:
+* "Checking info" and "Getting account info" are only waited on. The REPEAT watchdog (6 min) is pushed back for as long as either text is on screen (`OverlayService.loadingAlive()`).
+* "Getting account info" waits 240 s (was 35 s) before the Back + retry (`stuck_s` in `Cfg.java`); step 6 waits up to 10 min (was 3) after tapping Google.
+* "Checking info" now counts as busy in `handleFinish`, so the pair is not removed from the pool while Google is still checking.
+* "I agree" is not re-pressed / the Mako bubble is not dragged again while Google is loading after the tap.
+The "Something went wrong" error handling (Back, then new clone) is unchanged.
+
+## v2.51 (Recents / restart on the "Google services" spinner)
+The REPEAT watchdog ran 6 min from the START of an account, so on a slow net it fired while Google was still on the "Google services" spinner (no "Checking info" text there) and the tool closed the app via Recents.
+* Watchdog is now 10 min and is pushed back every time "Checking info", "Getting account info" or "Google services" is on screen.
+* The toast of a restart always names the reason ("Stuck for 10 min", "Confirm did not work", ...).
+
+## v2.52 (HOST CODE button)
+New **HOST CODE** button at the bottom of the floating tool (under MOTHER CODE / REPEAT). It pastes the Host code saved in the app's "Codes" card into the focused field,
+exactly like MOTHER CODE does with the Mother code (toast "Save a Host code in the app first" if none is saved).
+
+## v2.9
+REPEAT fix: before the next account the tool now looks in Recents for the "Multiple App" / "Mako" card by its title and swipes only that card away (it scrolls Recents if the card is not on screen). If the card is not there it closes nothing and goes Home, so the card of another app in front is never removed.
+
+## v2.10
+Profile tap on the Mako home screen is now ONE real tap (the extra node click that doubled the first tap is gone). It is sent at once; a retry is sent only if the home screen is still visible after ~0.9 s, and never when the first tap already opened the profile page. Reward popup waits shortened (retap 1.5 s -> 0.7 s, close pause 0.4 s -> 0.12 s).

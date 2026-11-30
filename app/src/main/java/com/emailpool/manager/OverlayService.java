@@ -68,8 +68,8 @@ public class OverlayService extends Service {
     private boolean nextPending;                                // waiting the 4 s pause before the next account
     private final Runnable nextCycle = this::startNextCycle;
     /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
-    private static final long WATCHDOG_MS = 6 * 60_000L;
-    private final Runnable watchdog = () -> restartCycle("Stuck for 6 min");
+    private static final long WATCHDOG_MS = 10 * 60_000L;
+    private final Runnable watchdog = () -> restartCycle("Stuck for 10 min");
     private int findTries;
     private static final String TARGET_APP = "Multiple App", CLONE_APP = "Mako";
     private TextView statsView, pendView;
@@ -327,6 +327,19 @@ public class OverlayService extends Service {
     }
 
     /** A mission step failed for good (code did not paste, Confirm did not work ...): with REPEAT ON start a fresh account instead of idling. */
+    /** Google is on a slow loading screen ("Checking info" / "Getting account info"): push the REPEAT watchdog back so it does not
+     *  abandon the account and start a new one while Google is only slow. */
+    static void loadingAlive() {
+        final OverlayService s = instance;
+        if (s == null) return;
+        s.main.post(() -> {
+            if (s.repeatOn && s.playing && !s.nextPending) {
+                s.main.removeCallbacks(s.watchdog);
+                s.main.postDelayed(s.watchdog, WATCHDOG_MS);
+            }
+        });
+    }
+
     static void missionFailed(String why) {
         final OverlayService s = instance;
         if (s != null) s.main.post(() -> s.restartCycle(why));
@@ -773,6 +786,16 @@ public class OverlayService extends Service {
         repeatBtn = makeButton("REPEAT\nOFF", 0xFF64748B, 0xFF475569, v -> doRepeatToggle());
         row5.addView(repeatBtn);
 
+        LinearLayout row6 = new LinearLayout(this);
+        row6.setOrientation(LinearLayout.HORIZONTAL);
+        Button hostBtn = makeButton("HOST CODE", 0xFF14B8A6, 0xFF0F766E, null);
+        hostBtn.setOnClickListener(v -> doPaste(Codes.host(this).isEmpty() ? null : Codes.host(this),
+                "Save a Host code in the app first", hostBtn, "PASTED", "HOST CODE"));
+        LinearLayout.LayoutParams hp = (LinearLayout.LayoutParams) hostBtn.getLayoutParams();
+        hp.width = dp(134);                                   // same width as two buttons
+        hostBtn.setLayoutParams(hp);
+        row6.addView(hostBtn);
+
         grid.addView(statsView);
         grid.addView(row1);
         grid.addView(row2);
@@ -780,6 +803,7 @@ public class OverlayService extends Service {
         grid.addView(row3);
         grid.addView(row4);
         grid.addView(row5);
+        grid.addView(row6);
         updatePlayState();
         updateRepeatState();
         root.addView(grid);

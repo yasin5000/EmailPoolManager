@@ -298,7 +298,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void startSigninWait() {
         tries = 0; step = 6; lastGoogleTap = android.os.SystemClock.uptimeMillis(); loginSince = 0; step5Since = 0;
         signinBy = android.os.SystemClock.uptimeMillis() + signinWait();
-        signinHard = android.os.SystemClock.uptimeMillis() + 180_000;      // Google may be slow, but not for more than 3 minutes
+        signinHard = android.os.SystemClock.uptimeMillis() + 600_000;      // Google may be slow ("Checking info" / "Getting account info"): wait up to 10 minutes
         deadlineAt = signinBy + 2000;
     }
 
@@ -451,6 +451,8 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
+        java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
+        if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
         if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
         handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
@@ -459,6 +461,11 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (handleReward(now)) return;                                            // Newbie Reward popup
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
+    }
+
+    /** Google's slow-loading screens: "Checking info" and "Getting account info". The tool just waits on them. */
+    private boolean loadingVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "Checking info", false).isEmpty() || !byLabel(all, "Getting account info", false).isEmpty();
     }
 
     private boolean sawPass;
@@ -479,7 +486,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (pass) { sawPass = true; clearSince = 0; return; }
         if (!sawPass) return;
         boolean busy = (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty())
-                || !byLabel(all, "Getting account info", false).isEmpty()
+                || loadingVisible(all)
                 || googleErrorVisible(all);                                       // error screen is NOT a finished sign-in
         if (busy) { clearSince = 0; return; }
         boolean next = !byLabel(all, "I agree", true).isEmpty() || !byLabel(all, "Google services", false).isEmpty()
@@ -548,34 +555,105 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Called by OverlayService when it could not start the restart (so the other handlers may run again). */
     void errorResetFinished() { resetBusy = false; }
 
-    /** Opens Recents, swipes the current app's card away (that is what "minimize and remove" does), goes Home. */
+    /** Opens Recents, FINDS the card of "Multiple App" / "Mako" (by its title) and swipes exactly that card away, then goes Home.
+     *  It never swipes a blind spot: if the card is not on screen it scrolls Recents to look for it, and if it is really not
+     *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
     void closeAppViaRecents(final Done done) {
         final int token = ++findToken;
         performGlobalAction(GLOBAL_ACTION_RECENTS);
-        postS(() -> {
-            if (token != findToken) { resetBusy = false; return; }                // STOP pressed
-            final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        postS(() -> recentsStep(token, 0, 0, 0, done), 1500);
+    }
+
+    private void recentsGoHome(final int token, final Done done) {
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        postS(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
+    }
+
+    /** One step of the Recents clean-up: find the card -> swipe it; not visible -> scroll / wait; give up -> Home. */
+    private void recentsStep(final int token, final int looks, final int scrolls, final int closed, final Done done) {
+        if (token != findToken) { resetBusy = false; return; }                    // STOP pressed
+        scanAt = 0;                                                               // force a fresh scan of the Recents screen
+        final android.graphics.Rect card = findRecentCard();
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (card != null) {
+            if (closed >= 3) { recentsGoHome(token, done); return; }              // safety: never loop forever
             android.graphics.Path p = new android.graphics.Path();
-            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("rec_from"));
-            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("rec_to"));
-            final Runnable home = () -> {
-                performGlobalAction(GLOBAL_ACTION_HOME);
-                postS(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
-            };
+            float x = card.centerX(), y = card.centerY();
+            p.moveTo(x, y);
+            p.lineTo(x, Math.max(1f, y - dm.heightPixels * 0.55f));
+            final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // maybe a 2nd card (Multiple App + Mako)
             boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(220))).build(),
                     new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(home, 700); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(home, 700); }
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 800); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 800); }
                     }, null);
-            if (!ok) home.run();
-        }, 1500);
+            if (!ok) recentsGoHome(token, done);
+            return;
+        }
+        if (looks < 3) {                                                          // Recents may still be animating in: look again
+            postS(() -> recentsStep(token, looks + 1, scrolls, closed, done), 500);
+            return;
+        }
+        if (scrolls < 4) {                                                        // card not on screen: scroll the Recents list and look again
+            android.graphics.Path p = new android.graphics.Path();
+            float y = dm.heightPixels * 0.45f;
+            boolean older = scrolls < 2;                                          // first 2 tries one way, then the other way
+            p.moveTo(dm.widthPixels * (older ? 0.2f : 0.8f), y);
+            p.lineTo(dm.widthPixels * (older ? 0.8f : 0.2f), y);
+            final Runnable next = () -> recentsStep(token, 2, scrolls + 1, closed, done);
+            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(),
+                    new GestureResultCallback() {
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
+                    }, null);
+            if (!ok) recentsGoHome(token, done);
+            return;
+        }
+        if (closed == 0) toast("Multiple App card not found in Recents - nothing closed");
+        recentsGoHome(token, done);                                               // already closed (or not shown): do not touch other apps
+    }
+
+    /** The Recents card (screen rect) of "Multiple App" / "Mako", or null. Prefers the card nearest the screen centre. */
+    private android.graphics.Rect findRecentCard() {
+        try {
+            final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            final long screenArea = (long) dm.widthPixels * dm.heightPixels;
+            android.graphics.Rect best = null;
+            float bestDist = Float.MAX_VALUE;
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                if (isField(n)) continue;
+                if (!(labelIs(n, "Multiple App", false) || labelIs(n, "Mako", false))) continue;
+                android.graphics.Rect r = new android.graphics.Rect();
+                n.getBoundsInScreen(r);
+                if (r.isEmpty() || r.centerX() < 0 || r.centerX() > dm.widthPixels
+                        || r.centerY() < 0 || r.centerY() > dm.heightPixels) continue;      // off screen
+                // the title is only a small label: climb to the whole card (but never the full-screen container)
+                android.graphics.Rect card = new android.graphics.Rect(r);
+                AccessibilityNodeInfo x = n.getParent();
+                for (int i = 0; x != null && i < 6; i++, x = x.getParent()) {
+                    android.graphics.Rect pr = new android.graphics.Rect();
+                    x.getBoundsInScreen(pr);
+                    long area = (long) pr.width() * pr.height();
+                    if (area > screenArea * 0.85 || pr.width() > dm.widthPixels * 0.95) break;
+                    card.set(pr);
+                }
+                if (card.height() < dm.heightPixels * 0.15) {                         // no card container exposed: aim below the title
+                    int cy = Math.min(dm.heightPixels - 5, r.bottom + (int) (dm.heightPixels * 0.15f));
+                    card = new android.graphics.Rect(r.centerX() - 5, cy - 5, r.centerX() + 5, cy + 5);
+                }
+                float dist = Math.abs(card.centerX() - dm.widthPixels / 2f);
+                if (dist < bestDist) { bestDist = dist; best = card; }
+            }
+            return best;
+        } catch (Exception e) { return null; }
     }
 
     private long stuckSince, stuckSeen;
     private int stuckRetries;
 
-    /** "Getting account info…" can hang. After 20 s press Back (the password screen returns and is filled again with the
+    /** "Getting account info…" can hang. After the stuck wait (4 min) press Back (the password screen returns and is filled again with the
      *  SAME pair); at most 3 retries per hang, then it stops and shows a toast. */
     private void handleStuck(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
@@ -719,7 +797,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         for (AccessibilityNodeInfo pn : byLabel(all, "Newbie Reward", false)) if (pn.isVisibleToUser()) { popup = true; break; }
         if (popup && !Cfg.on("t_reward")) return true;         // reward-popup closing switched OFF in Settings: touch nothing
         if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
-        boolean home = !byLabel(all, "Start Random Call", false).isEmpty();
+        boolean home = false;                                  // only a VISIBLE home label counts: a stale node while the profile page opens must not cause another tap
+        for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
         if (profileBusy) return true;                          // scrolling the profile page: nothing else touches the screen
         // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
         if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
@@ -737,7 +816,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (popup) {
             rewardSeen = true; popupGoneAt = 0; profileTries = 0;
-            if (now - lastRewardTap < Cfg.ms(1500L)) return true;
+            if (now - lastRewardTap < Cfg.ms(700L)) return true;
             lastRewardTap = now;
             closeRewardPopup(all, rewardTry++);
             toast("Reward popup: tapped empty area");
@@ -751,13 +830,16 @@ public class EmailAccessibilityService extends AccessibilityService {
         profileScrolled = false;                               // a new visit of the home screen -> profile page will be scrolled again
         if (rewardSeen) {                                      // popup has just closed -> tiny pause for its close animation
             if (popupGoneAt == 0) popupGoneAt = now;
-            if (now - popupGoneAt < Cfg.ms(400L)) return true;
+            if (now - popupGoneAt < Cfg.ms(120L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
         if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
             if (now - lastProfileTap > 6000) profileTries = 0;
             return true;
         }
-        if (now - lastProfileTap < Cfg.ms(1500L)) return true;          // give the last tap time to open the profile page
+        // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
+        // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
+        if (now - lastProfileTap < Cfg.ms(400L)) return true;                    // never two taps back to back
+        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(900L)) return true;
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         tapProfile(all, profileTries++);
@@ -978,7 +1060,6 @@ public class EmailAccessibilityService extends AccessibilityService {
             android.graphics.Rect r = new android.graphics.Rect();
             tab.getBoundsInScreen(r);
             x = r.centerX(); y = r.centerY();
-            if (attempt == 0) { try { clickNode(tab); } catch (Exception ignored) { } }
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}};
@@ -1115,6 +1196,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (agree.isEmpty()) return false;
         if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
         if (now < agreeBusyUntil) return true;
+        if (loadingVisible(all)) { agreeBusyUntil = now + 2000; return true; }      // I agree was pressed, Google is loading: just wait
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
         final long wait = OverlayService.dragToTop() ? 500 : 0;
