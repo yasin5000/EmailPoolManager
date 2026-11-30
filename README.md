@@ -238,3 +238,10 @@ Fix: the flow could stop on the Mako login screen (Google / More options / Terms
 * **Phone no longer freezes**: the full-screen scan skipped nothing before, it also read every key of the keyboard, several times per check. Now: the keyboard window is skipped,
   a scan is reused for 100 ms, a screen check never overlaps another and the 250 ms pause counts from the END of a check. This keeps the floating tool clickable while Google's page is open.
 * The floating tool no longer folds itself away on "touch outside" while PLAY is running (the automation's own taps used to collapse it).
+
+## v2.44 (skip a mail that keeps failing)
+Where the retried mail lives: the pool (SQLite `pool.db`, shown in the Queue card) AND the floating tool's stock (`overlay` prefs: `stock_e` / `stock_p`).
+The stock is kept until the sign-in is finished and PLAY always uses it first, so deleting the mail from the queue did not stop the retries.
+* Queue card: shows "Mail in use" and a **Skip this mail** button (2 taps): removes it from the queue and from the stock, the next PLAY uses the next mail.
+* The x on a queue row and "Clear all" now also drop the saved stock if it is that mail.
+* A stock whose mail is not in the queue any more is dropped automatically.

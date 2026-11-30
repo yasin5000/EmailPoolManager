@@ -272,14 +272,41 @@ public class MainActivity extends Activity {
             return arr.toString();
         }
 
+        /** The mail the floating tool is working on (kept on the phone until its sign-in is finished). */
+        @JavascriptInterface public String stockEmail() {
+            String e = getSharedPreferences("overlay", MODE_PRIVATE).getString("stock_e", null);
+            return e == null ? "" : e;
+        }
+
+        private void dropStock(String onlyIfEmail) {
+            android.content.SharedPreferences sp = getSharedPreferences("overlay", MODE_PRIVATE);
+            String e = sp.getString("stock_e", null);
+            if (e != null && (onlyIfEmail == null || e.equals(onlyIfEmail))) sp.edit().remove("stock_e").remove("stock_p").apply();
+        }
+
         @JavascriptInterface public void remove(String email) {
             QueueStore.get(MainActivity.this).remove(email);
+            dropStock(email);
             QueueBus.changed();
         }
 
         @JavascriptInterface public void clear() {
             QueueStore.get(MainActivity.this).clear();
+            dropStock(null);
             QueueBus.changed();
+        }
+
+        /** Skip the mail that keeps failing: remove it from the queue AND from the tool's saved stock. Returns that mail ("" if none). */
+        @JavascriptInterface public String skipCurrent() {
+            String e = stockEmail();
+            if (e.isEmpty()) {
+                QueueStore.Pair h = QueueStore.get(MainActivity.this).peek();
+                if (h != null) e = h.email;
+            }
+            if (!e.isEmpty()) QueueStore.get(MainActivity.this).remove(e);
+            dropStock(null);
+            QueueBus.changed();
+            return e;
         }
 
         @JavascriptInterface public String status() {

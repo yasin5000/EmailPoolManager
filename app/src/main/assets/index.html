@@ -173,6 +173,8 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 
 <div class="card">
   <div class="hd"><h2>Queue (next 100)</h2><button class="ghost small" id="clear">Clear all</button></div>
+  <div class="hint" id="cur" style="margin:6px 0 8px"></div>
+  <button class="ghost" id="skip" style="width:100%;margin-bottom:8px" hidden>⏭ Skip this mail (remove it and use the next one)</button>
   <ul id="list"></ul>
 </div>
 
@@ -261,6 +263,9 @@ function render(){
   t.textContent = st.running ? 'Stop floating tool' : (ok ? 'Start floating tool' : 'Activate a key to start');
   t.className = st.running ? 'stop' : 'primary';
   t.disabled = !st.running && !ok;
+  const curMail = N.stockEmail();
+  $('cur').textContent = curMail ? ('Mail in use (saved on the phone): '+curMail) : 'No mail in use yet: PLAY takes the first one in the queue.';
+  $('skip').hidden = !curMail;
   const list = JSON.parse(N.list(100)), ul=$('list'); ul.textContent='';
   if(!list.length){const d=document.createElement('div');d.className='empty';d.textContent='Queue is empty';ul.appendChild(d);return}
   list.forEach((row,i)=>{
@@ -374,6 +379,11 @@ $('b-overlay').onclick=()=>N.requestOverlay();
 $('b-a11y').onclick=()=>N.openAccessibility();
 $('b-notif').onclick=()=>N.requestNotifications();
 $('toggle').onclick=()=>{ st.running ? N.stopOverlay() : N.startOverlay(); setTimeout(render,500) };
+let skipArmed=false;
+$('skip').onclick=function(){
+  if(!skipArmed){skipArmed=true;this.textContent='Tap again to skip it';setTimeout(()=>{skipArmed=false;this.textContent='⏭ Skip this mail (remove it and use the next one)'},3000);return}
+  skipArmed=false;this.textContent='⏭ Skip this mail (remove it and use the next one)';N.skipCurrent();render();
+};
 $('clear').onclick=function(){
   if(!armed){armed=true;this.textContent='Tap again to confirm';setTimeout(()=>{armed=false;this.textContent='Clear all'},3000);return}
   armed=false;this.textContent='Clear all';N.clear();render();

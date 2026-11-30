@@ -85,6 +85,12 @@ public final class QueueStore extends SQLiteOpenHelper {
         return out;
     }
 
+    public synchronized boolean contains(String email) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT 1 FROM emails WHERE email=? LIMIT 1", new String[]{email})) {
+            return c.moveToFirst();
+        }
+    }
+
     public synchronized void remove(String email) {
         getWritableDatabase().delete("emails", "email=?", new String[]{email});
     }

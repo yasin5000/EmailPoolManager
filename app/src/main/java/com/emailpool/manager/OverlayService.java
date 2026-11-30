@@ -265,6 +265,10 @@ public class OverlayService extends Service {
      *  (also across app restarts) until the sign-in is finished, so a retry (Back, stuck loading, ...) pastes the SAME pair. */
     private QueueStore.Pair stockPair() {
         String e = prefs.getString("stock_e", null), p = prefs.getString("stock_p", null);
+        if (e != null && p != null && !QueueStore.get(this).contains(e)) {     // removed from the queue meanwhile: never reuse it
+            prefs.edit().remove("stock_e").remove("stock_p").apply();
+            e = null; p = null;
+        }
         if (e != null && p != null) return new QueueStore.Pair(e, p);
         QueueStore.Pair n = QueueStore.get(this).peek();
         if (n == null) { Toast.makeText(this, "Queue is empty", Toast.LENGTH_SHORT).show(); return null; }
