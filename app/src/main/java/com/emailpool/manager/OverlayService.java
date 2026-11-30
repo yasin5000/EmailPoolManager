@@ -51,6 +51,7 @@ public class OverlayService extends Service {
     private final Runnable ticker = this::tick;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private long lastSyncAt;
+    private long lastPullAt;
     private WindowManager wm;
     private WindowManager.LayoutParams lp;
     private DragLayout root;
@@ -146,6 +147,11 @@ public class OverlayService extends Service {
             lastSyncAt = nowMs;                                  // heartbeat: shows 'running' in keygen.html, applies disable/move
             final android.content.Context app = getApplicationContext();
             io.execute(() -> LicenseManager.sync(app, true));
+        }
+        if (LicenseServer.configured() && (lastPullAt == 0 || nowMs - lastPullAt >= 30_000L)) {
+            lastPullAt = nowMs;                                  // files the admin sent to this phone
+            final android.content.Context app2 = getApplicationContext();
+            io.execute(() -> Remote.pull(app2));
         }
         refresh();
         long next = s.lifetime ? 60_000L : Math.min(15_000L, s.remainingMs + 50);

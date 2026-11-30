@@ -147,3 +147,11 @@ When the "Bind Invitation Code" dialog opens (after the profile scroll + tap), t
 
 ## v2.13
 After the Mother code is really in the Bind dialog's box, the service taps **Confirm** (retries up to 3 times while the dialog is still open). If the paste failed, Confirm is not pressed.
+
+## v2.30 — Admin sends a .txt to another phone
+New card **"Admin: send .txt to users"** + `server/RemoteInbox.gs`.
+* Every phone (while the app is open or the floating tool runs) contacts the Apps Script every ~30 s, registers itself and downloads any
+  `email|password` lines the admin sent to it, adds them to its own queue, then tells the server to delete them (`r_pull` / `r_ack`).
+* On the admin phone: type the Admin key, tap **Save & load users**. Each phone is listed with its queue size, pending parts and last seen.
+  Tap **Upload .txt** next to a phone, pick the file, done (`r_users` / `r_push`, 900-character chunks).
+* Server setup: see the header of `server/RemoteInbox.gs` (paste file, add 1 line to `doGet`, set `ADMIN_KEY` script property, run `rSetup`, redeploy as New version).

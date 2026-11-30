@@ -143,6 +143,14 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="msg"></div>
 </div>
 
+<div class="card" id="admin">
+  <h2>Admin: send .txt to users</h2>
+  <input class="key" id="ad-key" placeholder="Admin key (leave empty on normal user phones)" spellcheck="false" autocapitalize="off" autocomplete="off">
+  <div class="actions"><button class="primary" id="ad-load">Save &amp; load users</button></div>
+  <div id="ad-list"></div>
+  <div id="ad-msg" class="hint"></div>
+</div>
+
 <div class="card">
   <div class="hd"><h2>Queue (next 100)</h2><button class="ghost small" id="clear">Clear all</button></div>
   <ul id="list"></ul>
@@ -263,6 +271,35 @@ $('t-save').onclick=()=>{
   renderTally();
 };
 $('t-paste').onclick=()=>{ const c=N.clipboard(); if(c) $('t-sheet').value=c.trim(); };
+
+// ---- Admin: send .txt to another phone ----
+(function(){
+  if(!N.adminKey){ $('admin').style.display='none'; return; }
+  $('ad-key').value=N.adminKey()||'';
+  const msg=(t,c)=>{ $('ad-msg').style.color=c||'var(--mut)'; $('ad-msg').textContent=t; };
+  $('ad-load').onclick=()=>{ N.saveAdminKey($('ad-key').value.trim()); msg('Loading…'); N.loadUsers(); };
+  function ago(ms){ const s=Math.max(0,Math.round(ms/1000)); if(s<90) return 'online'; if(s<3600) return Math.round(s/60)+' min ago'; if(s<86400) return Math.round(s/3600)+' h ago'; return Math.round(s/86400)+' d ago'; }
+  window.onUsers=r=>{
+    const box=$('ad-list'); box.textContent='';
+    if(!r.ok){ msg(r.msg||'Error','#f87171'); return; }
+    msg(r.users.length+' phone(s)');
+    r.users.forEach(u=>{
+      const row=document.createElement('div'); row.className='row';
+      const dot=document.createElement('i'); dot.className='dot'+((r.now-u.seen)<180000?' ok':'');
+      const t=document.createElement('div'); t.className='t';
+      const b=document.createElement('b'); b.textContent=(u.name||'Phone')+' • '+u.id.slice(-6);
+      const sp=document.createElement('span'); sp.textContent='queue '+u.queue+(u.pending?' • '+u.pending+' part(s) waiting':'')+' • '+ago(r.now-u.seen);
+      t.append(b,sp);
+      const btn=document.createElement('button'); btn.className='ghost small'; btn.textContent='Upload .txt';
+      btn.onclick=()=>{ msg('Choose a file…'); N.pickForUser(u.id); };
+      row.append(dot,t,btn); box.appendChild(row);
+    });
+  };
+  window.onPushed=r=>{
+    if(r.ok){ msg('Sent '+r.lines+' line(s). The phone gets it within ~30 s.','var(--ok)'); N.loadUsers(); }
+    else msg(r.msg||'Failed','#f87171');
+  };
+})();
 
 $('upload').onclick=()=>$('file').click();
 $('file').onchange=()=>{ $('file').value=''; /* native side reads & imports the picked file */ setTimeout(render,600) };

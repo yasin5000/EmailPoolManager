@@ -1,0 +1,156 @@
+package com.emailpool.manager;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * Admin -> user remote inbox (talks to server/RemoteInbox.gs through the same Apps Script URL).
+ *  - every phone calls pull() every ~30 s: registers itself and downloads any email|password lines the admin sent
+ *  - the admin phone calls users() / push() to list phones and send a .txt to one of them
+ */
+final class Remote {
+    private static final String PREFS = "remote";
+    private static final String VER = "r1";
+    private static final int CHUNK = 900;     // characters per upload request (keeps the URL short)
+    private static final Pattern EMAIL = Pattern.compile(
+            "^[a-z0-9._%+'\\-]+@[a-z0-9\\-]+(\\.[a-z0-9\\-]+)*\\.[a-z]{2,}$");
+
+    private Remote() { }
+
+    private static SharedPreferences sp(Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static String adminKey(Context c) { return sp(c).getString("ak", ""); }
+
+    static void saveAdminKey(Context c, String k) {
+        sp(c).edit().putString("ak", k == null ? "" : k.trim()).apply();
+    }
+
+    // ------------------------------------------------------------------ user side
+
+    /** Downloads everything waiting for this phone and adds it to the queue. Returns emails added, or -1 on error. */
+    static synchronized int pull(Context c) {
+        if (!LicenseServer.configured()) return -1;
+        Context app = c.getApplicationContext();
+        int total = 0;
+        try {
+            for (int round = 0; round < 20; round++) {
+                Map<String, String> q = new LinkedHashMap<>();
+                q.put("a", "r_pull");
+                q.put("d", LicenseManager.deviceId(app));
+                q.put("n", LicenseManager.deviceName());
+                q.put("q", String.valueOf(QueueStore.get(app).count()));
+                q.put("v", VER);
+                JSONObject r = LicenseServer.get(q);
+                if (!r.optBoolean("ok")) return -1;
+                JSONArray items = r.optJSONArray("items");
+                if (items == null || items.length() == 0) break;
+
+                List<QueueStore.Pair> pairs = new ArrayList<>();
+                StringBuilder ids = new StringBuilder();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject o = items.getJSONObject(i);
+                    for (String line : o.optString("t").split("\\r?\\n")) {
+                        QueueStore.Pair p = parse(line);
+                        if (p != null) pairs.add(p);
+                    }
+                    if (ids.length() > 0) ids.append(',');
+                    ids.append(o.getString("id"));
+                }
+                int added = QueueStore.get(app).addAll(pairs);   // saved on the phone first ...
+                total += added;
+                QueueBus.changed();
+
+                Map<String, String> ack = new LinkedHashMap<>();   // ... then removed from the server
+                ack.put("a", "r_ack");
+                ack.put("d", LicenseManager.deviceId(app));
+                ack.put("ids", ids.toString());
+                LicenseServer.get(ack);
+                if (items.length() < 20) break;
+            }
+        } catch (Exception e) {
+            return total > 0 ? total : -1;
+        } finally {
+            if (total > 0) toast(app, "Admin sent " + total + " new email(s)");
+        }
+        return total;
+    }
+
+    private static void toast(final Context c, final String msg) {
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, msg, Toast.LENGTH_LONG).show());
+    }
+
+    /** One "email|password" line -> pair, or null if there is no valid email. */
+    static QueueStore.Pair parse(String line) {
+        String t = line.trim();
+        if (t.isEmpty()) return null;
+        String email, password = "";
+        int bar = t.indexOf('|');
+        if (bar >= 0) {
+            email = t.substring(0, bar).trim().toLowerCase();
+            password = t.substring(bar + 1).trim();
+        } else {
+            email = t.replaceAll("[,;\\s].*$", "").trim().toLowerCase();
+        }
+        email = email.replaceAll("^[<\"'(]+|[>\"')]+$", "");
+        if (!EMAIL.matcher(email).matches()) return null;
+        return new QueueStore.Pair(email, password);
+    }
+
+    // ------------------------------------------------------------------ admin side
+
+    /** {"ok":true,"now":ms,"users":[{id,name,seen,queue,pending}]} or {"ok":false,"msg":...} */
+    static JSONObject users(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_users");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Sends the text (lines) to one phone, in small chunks. Returns {"ok":..,"lines":n,"msg":..}. */
+    static JSONObject push(Context c, String deviceId, String text) throws Exception {
+        List<String> chunks = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        int lines = 0;
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            lines++;
+            if (sb.length() > 0 && sb.length() + line.length() + 1 > CHUNK) {
+                chunks.add(sb.toString());
+                sb.setLength(0);
+            }
+            sb.append(line).append('\n');
+        }
+        if (sb.length() > 0) chunks.add(sb.toString());
+        if (chunks.isEmpty()) return new JSONObject().put("ok", false).put("msg", "The file is empty");
+
+        for (int i = 0; i < chunks.size(); i++) {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_push");
+            q.put("ak", adminKey(c));
+            q.put("d", deviceId);
+            q.put("t", chunks.get(i));
+            JSONObject r = LicenseServer.get(q);
+            if (!r.optBoolean("ok")) {
+                if (!r.has("msg")) r.put("msg", "Server refused the upload");
+                r.put("msg", r.getString("msg") + " (part " + (i + 1) + "/" + chunks.size() + ")");
+                return r;
+            }
+        }
+        return new JSONObject().put("ok", true).put("lines", lines);
+    }
+}

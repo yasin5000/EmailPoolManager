@@ -10,6 +10,8 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
@@ -34,6 +36,16 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 1;
     private static final int REQ_FILE = 2;
+    private static final int REQ_PUSH = 3;
+    private String pushTarget;     // device id the admin is sending a file to
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Runnable remoteTick = new Runnable() {
+        @Override public void run() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> Remote.pull(app)).start();
+            h.postDelayed(this, 30_000);
+        }
+    };
 
     private WebView web;
     private final Runnable onQueueChanged = this::pushToWeb;
@@ -82,6 +94,14 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_PUSH) {
+            Uri u = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+            String target = pushTarget;
+            pushTarget = null;
+            if (u != null && target != null) pushFile(u, target);
+            else sendToWeb("onPushed", "{\"ok\":false,\"msg\":\"Cancelled\"}");
+            return;
+        }
         if (requestCode != REQ_FILE) return;
         Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
         if (filePickCallback != null) {
@@ -89,6 +109,33 @@ public class MainActivity extends Activity {
             filePickCallback = null;
         }
         if (uri != null) importFile(uri);
+    }
+
+    /** Admin: reads the picked .txt and uploads it to the chosen phone's inbox (background thread). */
+    private void pushFile(final Uri uri, final String target) {
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            String json;
+            try {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader r = new BufferedReader(
+                        new InputStreamReader(getContentResolver().openInputStream(uri), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = r.readLine()) != null) sb.append(line).append('\n');
+                }
+                json = Remote.push(app, target, sb.toString()).toString();
+            } catch (Exception e) {
+                json = "{\"ok\":false,\"msg\":\"Could not read or send the file\"}";
+            }
+            sendToWeb("onPushed", json);
+        }).start();
+    }
+
+    /** Calls window.<fn>(<json>) in the page (any thread). */
+    private void sendToWeb(final String fn, final String json) {
+        runOnUiThread(() -> {
+            if (web != null) web.evaluateJavascript("window." + fn + "&&window." + fn + "(" + json + ")", null);
+        });
     }
 
     /** Reads a text file of "email|password" lines (one pair per line) and queues them. */
@@ -136,6 +183,8 @@ public class MainActivity extends Activity {
         web.onResume();
         syncInBackground();
         flushYes();
+        h.removeCallbacks(remoteTick);
+        h.post(remoteTick);
     }
 
     /** Retries YES emails that could not be written to the Google Sheet yet. */
@@ -147,6 +196,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         QueueBus.unregister(onQueueChanged);
+        h.removeCallbacks(remoteTick);
         web.onPause();   // the overlay service keeps running independently
         super.onPause();
     }
@@ -320,6 +370,40 @@ public class MainActivity extends Activity {
                 CharSequence t = d.getItemAt(0).coerceToText(MainActivity.this);
                 return t == null ? "" : t.toString();
             } catch (Exception e) { return ""; }
+        }
+
+        // ---- Admin: send a .txt to another phone ----
+
+        @JavascriptInterface public String adminKey() { return Remote.adminKey(MainActivity.this); }
+
+        @JavascriptInterface public void saveAdminKey(String k) { Remote.saveAdminKey(MainActivity.this, k); }
+
+        /** Answer arrives in window.onUsers(json). */
+        @JavascriptInterface public void loadUsers() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.users(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onUsers", json);
+            }).start();
+        }
+
+        /** Opens the file picker; the result is uploaded to that phone and reported in window.onPushed(json). */
+        @JavascriptInterface public void pickForUser(final String deviceId) {
+            runOnUiThread(() -> {
+                pushTarget = deviceId;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("text/plain");
+                try {
+                    startActivityForResult(Intent.createChooser(i, "Select the .txt to send"), REQ_PUSH);
+                } catch (Exception e) {
+                    pushTarget = null;
+                    Toast.makeText(MainActivity.this, "No file picker app found", Toast.LENGTH_SHORT).show();
+                    sendToWeb("onPushed", "{\"ok\":false,\"msg\":\"No file picker app found\"}");
+                }
+            });
         }
 
         @JavascriptInterface public void requestOverlay() { runOnUiThread(MainActivity.this::openOverlaySettings); }
