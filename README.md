@@ -216,3 +216,10 @@ Mail and password steps (COPY -> focus box -> PASTE -> verify -> NEXT) now use m
 were 600 / 1000 / 500 / 700 / 1200 ms) and are scaled by the **paste speed** slider (floor 60 ms per step). Because the waits are shorter the retry budget was raised
 (paste 8 -> 20 tries, NEXT 4 -> 8 presses) so a slow screen still gets the same total time. The Sign in / password screen check now runs first in each screen check, so
 COPY MAIL / COPY PASS start as soon as the screen is seen (how fast it is seen is the global **Speed** slider).
+
+## v2.41 (safe speed range)
+v2.39 / v2.40 allowed up to 1000 %: taps of 25 ms and swipes of 60 ms are not recognised as clicks / scrolls by many phones, and the screen was scanned every 40-80 ms,
+which overloads the accessibility service (everything gets slower, clicks are missed). Now:
+* Speed sliders: 25-300 % (saved higher values are clamped to 300 %).
+* Floors: tap >= 70 ms, swipe >= 150 ms, hold >= 300 ms, drag >= 350 ms, screen check >= 250 ms, handler throttle >= 150 ms, paste steps >= 120 ms.
+* NEXT is not pressed again for at least 1.5 s (max 4 presses): pressing NEXT again while Google is still loading the next screen only delays it.

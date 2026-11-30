@@ -394,9 +394,9 @@ public class OverlayService extends Service {
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
         if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
-        if (attempt >= 8) return;
+        if (attempt >= 4) return;
         if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
-        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Cfg.msp(500));
+        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Math.max(1500L, Cfg.msp(1200)));
     }
 
     private void doCopyPass() {

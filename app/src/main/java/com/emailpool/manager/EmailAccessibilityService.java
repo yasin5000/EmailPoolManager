@@ -408,7 +408,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastGenderCheck < Cfg.ms(400L)) return;                                  // throttle
+        if (now - lastGenderCheck < Math.max(150L, Cfg.ms(400L))) return;                                  // throttle
         lastGenderCheck = now;
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
