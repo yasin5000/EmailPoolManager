@@ -41,6 +41,8 @@ import java.util.concurrent.Executors;
 public class OverlayService extends Service {
     static final String ACTION_STOP = "com.emailpool.manager.STOP";
     static volatile boolean running;
+    /** Automation (I agree / Gender / Sign in / ...) works ONLY between PLAY and STOP, not merely while the floating tool is shown. */
+    static volatile boolean autoOn;
     static volatile OverlayService instance;
 
     private static final String CHANNEL = "overlay";
@@ -61,6 +63,10 @@ public class OverlayService extends Service {
     private boolean collapsed;
     private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn;
     private boolean playing;
+    private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
+    private Button repeatBtn;
+    private boolean nextPending;                                // waiting the 4 s pause before the next account
+    private final Runnable nextCycle = this::startNextCycle;
     private int findTries;
     private static final String TARGET_APP = "Multiple App", CLONE_APP = "Mako";
     private TextView statsView, pendView;
@@ -73,6 +79,8 @@ public class OverlayService extends Service {
         super.onCreate();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         prefs = getSharedPreferences("overlay", MODE_PRIVATE);
+        Cfg.init(this);
+        repeatOn = prefs.getBoolean("repeat", false);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Floating tool", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
@@ -102,7 +110,7 @@ public class OverlayService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if (root == null) createOverlay();
+        if (root == null) { createOverlay(); autoOn = false; }   // fresh start: the floating tool alone never auto-clicks, wait for PLAY
         instance = this;
         uploadYes(false);                                       // retry YES emails that could not be saved earlier
         QueueBus.register(onQueueChanged);
@@ -120,6 +128,8 @@ public class OverlayService extends Service {
 
     @Override public void onDestroy() {
         running = false;
+        autoOn = false;
+        nextPending = false; main.removeCallbacks(nextCycle);
         if (instance == this) instance = null;
         main.removeCallbacks(ticker);
         main.removeCallbacks(findRetry);
@@ -287,6 +297,27 @@ public class OverlayService extends Service {
         }));
     }
 
+    /** Mother code bound (Confirm worked): the mission is over, same as pressing STOP. */
+    static void missionDone() {
+        final OverlayService s = instance;
+        if (s == null) { autoOn = false; return; }
+        s.main.post(() -> {
+            EmailAccessibilityService a = EmailAccessibilityService.instance;
+            s.main.removeCallbacks(s.findRetry);
+            if (a != null) { a.cancelFind(); a.resetAuto(); }
+            autoOn = false;                                     // nothing is clicked during the pause
+            s.playing = false;
+            s.updatePlayState();
+            if (s.repeatOn) {                                   // REPEAT: begin the next account after a short pause
+                s.nextPending = true;
+                Toast.makeText(s, "Mission finished - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                s.main.postDelayed(s.nextCycle, Cfg.i("repeat_s") * 1000L);
+                return;
+            }
+            Toast.makeText(s, "Mission finished - code bound", Toast.LENGTH_LONG).show();
+        });
+    }
+
     /** Called when the whole sign-in succeeded: now the pair leaves the pool and becomes "Pending" (YES / NO). */
     static void finishStock() {
         final OverlayService s = instance;
@@ -325,9 +356,9 @@ public class OverlayService extends Service {
                 if (root == null) return;
                 EmailAccessibilityService a = EmailAccessibilityService.instance;
                 if (a != null) a.focusEmailField();              // 2) tap the text box
-                main.postDelayed(() -> autoPasteTry(pass, 0), 1000);   // 3) wait until the box has focus, then PASTE
-            }, 600);
-        }, wasHidden ? 400 : 0);
+                main.postDelayed(() -> autoPasteTry(pass, 0), Cfg.ms(1000));   // 3) wait until the box has focus, then PASTE
+            }, Cfg.ms(600));
+        }, Cfg.ms(wasHidden ? 400 : 0));
     }
 
     /** PASTE MAIL / PASTE PASS with verification: if the text is not in the box afterwards, paste again (max 8 tries). */
@@ -354,7 +385,7 @@ public class OverlayService extends Service {
             }
             if (attempt % 2 == 1) sv.focusEmailField();                         // tap the box again every second retry
             autoPasteTry(pass, attempt + 1);
-        }, ok ? 500 : 700);
+        }, Cfg.ms(ok ? 500 : 700));
     }
 
     /** After a verified paste: press NEXT; if the same screen is still showing afterwards, press it again (max 4 times). */
@@ -365,7 +396,7 @@ public class OverlayService extends Service {
         if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
         if (attempt >= 4) return;
         if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
-        main.postDelayed(() -> autoNextTry(pass, attempt + 1), 1200);
+        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Cfg.ms(1200));
     }
 
     private void doCopyPass() {
@@ -453,6 +484,8 @@ public class OverlayService extends Service {
 
     private void doPlay() {
         if (!licensed() || debounced()) return;
+        autoOn = true;                                          // from now on every screen handler is active
+        nextPending = false; main.removeCallbacks(nextCycle);
         playing = true;
         findTries = 0;
         updatePlayState();
@@ -461,12 +494,51 @@ public class OverlayService extends Service {
 
     private void doStop() {
         if (debounced()) return;
+        autoOn = false;                                         // every screen handler stops at once
+        nextPending = false; main.removeCallbacks(nextCycle);   // also cancels a REPEAT that is waiting
         playing = false;
         main.removeCallbacks(findRetry);
         EmailAccessibilityService s = EmailAccessibilityService.instance;
-        if (s != null) s.cancelFind();
+        if (s != null) { s.cancelFind(); s.resetAuto(); }
         updatePlayState();
         Toast.makeText(this, "Stopped", Toast.LENGTH_SHORT).show();
+    }
+
+    private void doRepeatToggle() {
+        if (debounced()) return;
+        repeatOn = !repeatOn;
+        prefs.edit().putBoolean("repeat", repeatOn).apply();
+        if (!repeatOn) { nextPending = false; main.removeCallbacks(nextCycle); }
+        updateRepeatState();
+        Toast.makeText(this, repeatOn ? "Repeat ON: after the code is bound the next account starts by itself" : "Repeat OFF", Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateRepeatState() {
+        if (repeatBtn == null) return;
+        repeatBtn.setText(repeatOn ? "REPEAT\nON" : "REPEAT\nOFF");
+        repeatBtn.setAlpha(repeatOn ? 1f : 0.6f);
+        repeatBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF),
+                repeatOn ? grad(0xFF22C55E, 0xFF16A34A, 14) : grad(0xFF64748B, 0xFF475569, 14), null));
+    }
+
+    /** Mission finished with REPEAT on: close the app, open Multiple App again and clone a NEW Mako (same flow as PLAY). */
+    private void startNextCycle() {
+        if (!nextPending || !repeatOn) return;                  // STOP / PLAY / repeat switched off while waiting
+        nextPending = false;
+        if (!licensed()) { autoOn = false; updatePlayState(); return; }
+        if (QueueStore.get(this).peek() == null) {
+            autoOn = false; playing = false; updatePlayState();
+            Toast.makeText(this, "Repeat stopped: the email pool is empty", Toast.LENGTH_LONG).show();
+            return;
+        }
+        autoOn = true;
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        Toast.makeText(this, "Repeat: starting the next account", Toast.LENGTH_SHORT).show();
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) { findAndOpen(); return; }
+        a.closeAppViaRecents(ok -> main.post(() -> { if (playing && autoOn) findAndOpen(); }));
     }
 
     private void updatePlayState() {
@@ -659,6 +731,8 @@ public class OverlayService extends Service {
         motherBtn.setOnClickListener(v -> doPaste(Codes.mother(this).isEmpty() ? null : Codes.mother(this),
                 "Save a Mother code in the app first", motherBtn, "PASTED", "MOTHER\nCODE"));
         row5.addView(motherBtn);
+        repeatBtn = makeButton("REPEAT\nOFF", 0xFF64748B, 0xFF475569, v -> doRepeatToggle());
+        row5.addView(repeatBtn);
 
         grid.addView(statsView);
         grid.addView(row1);
@@ -668,6 +742,7 @@ public class OverlayService extends Service {
         grid.addView(row4);
         grid.addView(row5);
         updatePlayState();
+        updateRepeatState();
         root.addView(grid);
 
         // Small round handle shown while the tool is hidden; tap it to bring the buttons back.

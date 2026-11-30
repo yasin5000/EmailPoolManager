@@ -82,12 +82,32 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 .chip.on{background:linear-gradient(90deg,var(--a),var(--b))}
 .hbtns{display:flex;gap:8px;align-items:center}
 .hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.hd h2{margin:0}
+
+.sbar{display:flex;gap:8px;align-items:center;justify-content:space-between;margin:2px 0 12px}
+.sbar b{font-size:16px}
+.si{padding:10px 0;border-bottom:1px solid var(--line)}
+.si:last-child{border-bottom:0}
+.si .top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.si .nm{font-weight:600}
+.si .hn{color:var(--mut);font-size:11.5px;margin-top:2px}
+.si .vl{font-variant-numeric:tabular-nums;color:#c4b5fd;font-weight:700;white-space:nowrap}
+.si .ctl{display:flex;align-items:center;gap:8px;margin-top:8px}
+.si input[type=range]{flex:1;min-width:0;accent-color:#8b5cf6}
+.si .st{padding:4px 11px;font-size:16px;line-height:1;border-radius:9px;background:#ffffff14}
+.sw{position:relative;width:46px;height:26px;flex:none}
+.sw input{opacity:0;width:100%;height:100%;margin:0;position:absolute;inset:0;z-index:2}
+.sw i{position:absolute;inset:0;border-radius:99px;background:#ffffff22;transition:.15s}
+.sw i::after{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+i{background:#22c55e}
+.sw input:checked+i::after{left:23px}
+.sdef{color:var(--mut);font-size:11px}
 </style></head><body>
 <div id="bgwrap"><div id="photo"></div><canvas id="fx"></canvas><div id="flick"></div><div id="sweep"></div><div id="scan"></div><div id="shade"></div></div>
 <header>
   <div><h1>Email Pool</h1><div class="sub">Queue • copy • paste</div></div>
-  <div class="hbtns"><button class="ghost small" id="bg-next" aria-label="Next background">🎨</button><span id="state" class="pill">Tool off</span></div>
+  <div class="hbtns"><button class="ghost small" id="set-open" aria-label="Settings">⚙</button><button class="ghost small" id="bg-next" aria-label="Next background">🎨</button><span id="state" class="pill">Tool off</span></div>
 </header>
+<div id="main">
 
 <div class="card" id="lic">
   <div class="lic-top"><h2>Activation</h2><span id="lic-pill" class="pill">Not activated</span></div>
@@ -161,6 +181,14 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="chips"></div>
   <button class="ghost" id="peek" style="width:100%;margin-top:12px">👁 Preview full screen</button>
   <div class="hint">Tap anywhere to come back. The 🎨 button on top jumps to the next background.</div>
+</div>
+
+</div><!-- /main -->
+
+<div id="settings" hidden>
+  <div class="sbar"><button class="ghost small" id="set-back">← Back</button><b>Click settings</b><button class="ghost small" id="set-reset">Reset all</button></div>
+  <div class="card"><div class="hint">Changes are saved at once and used by the very next click. Press <b>STOP</b> then <b>PLAY</b> in the floating tool if you want a running job to start fresh with them.</div></div>
+  <div id="set-body"></div>
 </div>
 
 <script>
@@ -629,4 +657,53 @@ function setBg(id){
   $('c-save').onclick=()=>{ N.saveCodes($('c-host').value.trim(), $('c-mother').value.trim()); $('c-msg').textContent='Saved. The floating MOTHER CODE button pastes the Mother code.'; };
   $('c-paste').onclick=()=>{ const t=(N.clipboard()||'').trim(); if(t) $('c-mother').value=t; else $('c-msg').textContent='Clipboard is empty.'; };
 })();
+
+/* ---------------- Settings page ---------------- */
+function fmtNum(v,step){ return step<1 ? (+v).toFixed(1) : String(Math.round(v)); }
+function buildSettings(){
+  const body=$('set-body'); body.textContent='';
+  let groups=[]; try{ groups=JSON.parse(N.cfg()); }catch(e){}
+  if(!groups.length){ body.innerHTML='<div class="card"><div class="empty">Settings are available inside the app.</div></div>'; return; }
+  groups.forEach(g=>{
+    const card=document.createElement('div'); card.className='card';
+    const h=document.createElement('h2'); h.textContent=g.title; card.appendChild(h);
+    g.items.forEach(it=>{
+      const row=document.createElement('div'); row.className='si';
+      const top=document.createElement('div'); top.className='top';
+      const l=document.createElement('div');
+      const nm=document.createElement('div'); nm.className='nm'; nm.textContent=it.label; l.appendChild(nm);
+      if(it.hint){ const hn=document.createElement('div'); hn.className='hn'; hn.textContent=it.hint; l.appendChild(hn); }
+      top.appendChild(l);
+      if(it.toggle){
+        const w=document.createElement('label'); w.className='sw';
+        const c=document.createElement('input'); c.type='checkbox'; c.checked=it.val>=0.5;
+        c.onchange=()=>{ N.setCfg(it.k, c.checked?1:0); };
+        const i=document.createElement('i'); w.append(c,i); top.appendChild(w); row.appendChild(top);
+      } else {
+        const vl=document.createElement('div'); vl.className='vl'; top.appendChild(vl); row.appendChild(top);
+        const ctl=document.createElement('div'); ctl.className='ctl';
+        const r=document.createElement('input'); r.type='range'; r.min=it.min; r.max=it.max; r.step=it.step; r.value=it.val;
+        const show=()=>{ vl.textContent=fmtNum(r.value,it.step)+(it.unit?' '+it.unit:''); };
+        const save=()=>{ show(); N.setCfg(it.k, parseFloat(r.value)); };
+        const nudge=d=>{ r.value=Math.min(it.max,Math.max(it.min,parseFloat(r.value)+d*it.step)); save(); };
+        const m=document.createElement('button'); m.className='st'; m.textContent='−'; m.onclick=()=>nudge(-1);
+        const p=document.createElement('button'); p.className='st'; p.textContent='+'; p.onclick=()=>nudge(1);
+        r.oninput=save; show();
+        ctl.append(m,r,p); row.appendChild(ctl);
+        const d=document.createElement('div'); d.className='sdef'; d.textContent='default '+fmtNum(it.def,it.step)+(it.unit?' '+it.unit:''); row.appendChild(d);
+      }
+      card.appendChild(row);
+    });
+    body.appendChild(card);
+  });
+}
+function showSettings(on){ $('main').hidden=on; $('settings').hidden=!on; if(on) buildSettings(); window.scrollTo(0,0); }
+$('set-open').onclick=()=>showSettings($('settings').hidden);
+$('set-back').onclick=()=>showSettings(false);
+let resetArm=0;
+$('set-reset').onclick=()=>{
+  const b=$('set-reset');
+  if(!resetArm){ resetArm=setTimeout(()=>{ resetArm=0; b.textContent='Reset all'; },3000); b.textContent='Tap again to reset'; return; }
+  clearTimeout(resetArm); resetArm=0; b.textContent='Reset all'; N.resetCfg(); buildSettings();
+};
 </script></body></html>

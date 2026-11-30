@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);          // file:///android_asset stays reachable
         s.setAllowContentAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        Cfg.init(getApplicationContext());
         web.addJavascriptInterface(new Bridge(), "Native");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -352,6 +353,10 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public void retryUpload() { flushYes(); }
+
+        @JavascriptInterface public String cfg() { return Cfg.json(); }
+        @JavascriptInterface public void setCfg(String key, double value) { Cfg.set(key, value); }
+        @JavascriptInterface public void resetCfg() { Cfg.reset(); }
 
         @JavascriptInterface public String codes() {
             try {

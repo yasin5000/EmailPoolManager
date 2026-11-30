@@ -26,12 +26,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         final int token = ++findToken;
         performGlobalAction(GLOBAL_ACTION_HOME);
         final int[] tries = {0};
-        h.postDelayed(new Runnable() {
+        postS(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
                 if (tapLabel(label)) { done.run(true); return; }
                 if (++tries[0] >= 8) { done.run(false); return; }
-                h.postDelayed(this, 600);
+                postS(this, 600);
             }
         }, 900);
     }
@@ -58,10 +58,13 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private int step, tries, plusTaps;
     private long deadlineAt, signinBy;
-    private static final long SIGNIN_WAIT_MS = 8_000;   // how long to wait for the sign-in screen after tapping Google
+    private static long signinWait() { return Cfg.i("signin_s") * 1000L; }   // wait for the sign-in screen after tapping Google
     private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
 
-    private void toast(String m) { h.post(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_SHORT).show()); }
+    /** Delayed post, scaled by the Settings page speed (higher speed = shorter wait). */
+    private void postS(Runnable r, long d) { h.postDelayed(r, Cfg.ms(d)); }
+
+    private void toast(String m) { if (!Cfg.on("t_toast")) return; h.post(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_SHORT).show()); }
 
     private void walk(AccessibilityNodeInfo n, java.util.List<AccessibilityNodeInfo> out, int depth) {
         if (n == null || depth > 40) return;
@@ -118,7 +121,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 70)).build(), null, null);
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms"))).build(), null, null);
     }
 
     private void clickNode(AccessibilityNodeInfo n) {
@@ -159,7 +162,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (best != null && best.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         if (best != null) { best.getBoundsInScreen(r); tapAt(r.centerX(), r.centerY()); return; }
-        tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.886f);   // fallback: where the + sits on screen
+        tapAt(dm.widthPixels * Cfg.pct("plus_x"), dm.heightPixels * Cfg.pct("plus_y"));   // fallback: where the + sits on screen
     }
 
     /** Clone icons in the main list: matching labels that sit inside a clickable card (not the section header). */
@@ -213,10 +216,10 @@ public class EmailAccessibilityService extends AccessibilityService {
             try {
                 android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
                 android.graphics.Path path = new android.graphics.Path();
-                path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.72f);
-                path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f);
+                path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_from"));
+                path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_to"));
                 dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                        new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 300)).build(), null, null);
+                        new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(300))).build(), null, null);
             } catch (Exception ignored) { }
         }
         return false;
@@ -253,12 +256,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
-        h.postDelayed(new Runnable() {
+        postS(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
                 if (android.os.SystemClock.uptimeMillis() > deadlineAt) { toast("Timed out at step " + step); done.run(false); return; }
                 try { if (poll(label, pkg, done)) return; } catch (Exception e) { toast("Error: " + e.getMessage()); }
-                h.postDelayed(this, 600);
+                postS(this, 600);
             }
         }, 2500);
     }
@@ -280,7 +283,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final AccessibilityNodeInfo field = f;
         field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         field.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-        h.postDelayed(() -> {
+        postS(() -> {
             Bundle a = new Bundle();
             a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, email);
             boolean ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a)
@@ -292,14 +295,14 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void startSigninWait() {
         tries = 0; step = 6;
-        signinBy = android.os.SystemClock.uptimeMillis() + SIGNIN_WAIT_MS;
+        signinBy = android.os.SystemClock.uptimeMillis() + signinWait();
         deadlineAt = signinBy + 2000;
     }
 
     /** One polling tick. Returns true when the whole flow is finished. */
     private boolean poll(String label, String pkg, Done done) {
         if (step == 6 && android.os.SystemClock.uptimeMillis() > signinBy) {
-            toast("Sign-in screen did not appear within " + (SIGNIN_WAIT_MS / 1000) + " s");
+            toast("Sign-in screen did not appear within " + (Cfg.i("signin_s")) + " s");
             done.run(false);
             return true;
         }
@@ -375,7 +378,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (!g.isEmpty()) { clickNode(g.get(0)); toast("Tapped Google"); startSigninWait(); return false; }
                 if (++tries >= 15 && byLabel(all, "Multiple", false).isEmpty()) {   // screen exposes no text: tap where the button is
                     android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-                    tapAt(dm.widthPixels / 2f, dm.heightPixels * 0.70f);
+                    tapAt(dm.widthPixels * Cfg.pct("google_x"), dm.heightPixels * Cfg.pct("google_y"));
                     toast("Tapped Google (by position)");
                     startSigninWait();
                 }
@@ -403,23 +406,29 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** Floating tool running: handles Google terms, Google services, reward popup and Mako's Gender screen. */
     private void maybeHandleGender() {
-        if (!OverlayService.running) return;
+        if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastGenderCheck < 400) return;                                  // throttle
+        if (now - lastGenderCheck < Cfg.ms(400L)) return;                                  // throttle
         lastGenderCheck = now;
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
-        if (handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
+        if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
-        handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
+        if (Cfg.on("t_stuck")) handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
         handleSignIn();                                                           // Google Sign in: COPY MAIL once
-        if (handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
-        if (handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
+        if (Cfg.on("t_agree") && handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
+        if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (handleReward(now)) return;                                            // Newbie Reward popup
-        handleGender(now);                                                        // Gender: Male -> Continue
+        if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
     }
 
     private boolean sawPass;
     private long clearSince;
+
+    /** STOP pressed: forget half-finished state so the next PLAY starts clean. */
+    void resetAuto() {
+        sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
+        genderBusy = false;
+    }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
      *  went away for good (a later screen such as I agree / Google services / Gender appeared, or 6 s with no sign-in screen). */
@@ -446,8 +455,8 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     // ------------------------------------------------------------------ Google "Something went wrong": Back + retry, then close app + new clone
 
-    private static final int MAX_BACK_RETRIES = 3;               // Back + same mail/pass, this many times
-    private static final int MAX_APP_RESTARTS = 3;               // then: close app (Recents) + Multiple App + new clone, this many times in a row
+    private static int maxBack() { return Cfg.i("back_retries"); }       // Back + same mail/pass, this many times
+    private static int maxRestarts() { return Cfg.i("app_restarts"); }   // then: close app + new clone, this many times in a row
 
     private volatile boolean resetBusy;
     private long errSince, lastErrAct, lastErrSeen;
@@ -472,26 +481,26 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         lastErrSeen = now;
         if (errSince == 0) errSince = now;
-        if (now - errSince < 1500) return true;                                   // could be a flash while loading
-        if (now - lastErrAct < 8000) return true;                                 // give the last action time to work
+        if (now - errSince < Cfg.ms(1500L)) return true;                                   // could be a flash while loading
+        if (now - lastErrAct < Cfg.ms(8000L)) return true;                                 // give the last action time to work
         lastErrAct = now;
         errSince = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;  // not finished: refill from the stock
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
-        if (errBacks < MAX_BACK_RETRIES) {
+        if (errBacks < maxBack()) {
             errBacks++;
             performGlobalAction(GLOBAL_ACTION_BACK);
-            toast("Google error - Back, same mail/pass again (" + errBacks + "/" + MAX_BACK_RETRIES + ")");
+            toast("Google error - Back, same mail/pass again (" + errBacks + "/" + maxBack() + ")");
             return true;
         }
-        if (errRestarts >= MAX_APP_RESTARTS) {
-            toast("Google error again after " + MAX_APP_RESTARTS + " app restarts - stopped. Check the internet, then press PLAY.");
+        if (errRestarts >= maxRestarts()) {
+            toast("Google error again after " + maxRestarts() + " app restarts - stopped. Check the internet, then press PLAY.");
             return true;
         }
         errRestarts++;
         errBacks = 0;
         resetBusy = true;
-        toast("Still failing - closing the app, new clone (" + errRestarts + "/" + MAX_APP_RESTARTS + ")");
+        toast("Still failing - closing the app, new clone (" + errRestarts + "/" + maxRestarts() + ")");
         OverlayService.onGoogleError();
         return true;
     }
@@ -503,21 +512,21 @@ public class EmailAccessibilityService extends AccessibilityService {
     void closeAppViaRecents(final Done done) {
         final int token = ++findToken;
         performGlobalAction(GLOBAL_ACTION_RECENTS);
-        h.postDelayed(() -> {
+        postS(() -> {
             if (token != findToken) { resetBusy = false; return; }                // STOP pressed
             final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             android.graphics.Path p = new android.graphics.Path();
-            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.60f);
-            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.10f);
+            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("rec_from"));
+            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("rec_to"));
             final Runnable home = () -> {
                 performGlobalAction(GLOBAL_ACTION_HOME);
-                h.postDelayed(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
+                postS(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
             };
             boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 220)).build(),
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(220))).build(),
                     new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { h.postDelayed(home, 700); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { h.postDelayed(home, 700); }
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(home, 700); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(home, 700); }
                     }, null);
             if (!ok) home.run();
         }, 1500);
@@ -539,7 +548,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         stuckSeen = now;
         if (stuckSince == 0) { stuckSince = now; return; }
-        if (now - stuckSince < 20_000) return;
+        if (now - stuckSince < Cfg.i("stuck_s") * 1000L) return;
         stuckSince = now;
         if (stuckRetries >= 3) { toast("Still stuck on 'Getting account info' after 3 retries - check the internet"); return; }
         stuckRetries++;
@@ -609,7 +618,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         boolean onPass = !byLabel(all, "Show password", false).isEmpty()
                 && !byLabel(all, "Forgot password", false).isEmpty();
         if (!onPass) passShown = false;
-        else if (!passShown) {                                                    // password screen: COPY PASS, paste, NEXT once
+        else if (!passShown && Cfg.on("t_password")) {                                                    // password screen: COPY PASS, paste, NEXT once
             passShown = true;
             OverlayService.autoCopyPass();
             toast("Password screen: COPY PASS, then PASTE");
@@ -618,7 +627,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         boolean on = !byLabel(all, "Forgot email", false).isEmpty()
                 && !byLabel(all, "Create account", false).isEmpty();
         if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
-        if (signinShown) return;                                                  // already clicked for this screen
+        if (signinShown || !Cfg.on("t_signin")) return;                                                  // already clicked for this screen
         signinShown = true;
         OverlayService.autoCopyMail();
         toast("Sign-in screen: COPY MAIL, then PASTE");
@@ -639,7 +648,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         if (byLabel(all, "Google services", false).isEmpty()) return false;
         if (byLabel(all, "Back up device data", false).isEmpty() && byLabel(all, "Accept", false).isEmpty()) return false;
-        if (now - lastServicesTap < 1200) return true;
+        if (now - lastServicesTap < Cfg.ms(1200L)) return true;
         java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
         java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
         AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
@@ -664,12 +673,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         boolean popup = false;                                 // only a VISIBLE popup counts (a stale hidden node must not cause taps)
         for (AccessibilityNodeInfo pn : byLabel(all, "Newbie Reward", false)) if (pn.isVisibleToUser()) { popup = true; break; }
+        if (popup && !Cfg.on("t_reward")) return true;         // reward-popup closing switched OFF in Settings: touch nothing
         if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
         boolean home = !byLabel(all, "Start Random Call", false).isEmpty();
         if (profileBusy) return true;                          // scrolling the profile page: nothing else touches the screen
         // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
-        if (!byLabel(all, "Video Resolution", false).isEmpty()) {
-            if (now - lastFilterBack >= 1500) {
+        if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
+            if (now - lastFilterBack >= Cfg.ms(1500L)) {
                 lastFilterBack = now;
                 performGlobalAction(GLOBAL_ACTION_BACK);
                 toast("Filter screen: pressed Back");
@@ -677,13 +687,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             profileTries = 0; lastProfileTap = now;            // let the sheet close before the profile tap
             return true;
         }
-        if (!popup && !home && !profileScrolled && isProfileScreen(all)) {
+        if (!popup && !home && !profileScrolled && Cfg.on("t_scroll") && isProfileScreen(all)) {
             startProfileScroll();                              // profile page just opened -> scroll all the way down
             return true;
         }
         if (popup) {
             rewardSeen = true; popupGoneAt = 0; profileTries = 0;
-            if (now - lastRewardTap < 1500) return true;
+            if (now - lastRewardTap < Cfg.ms(1500L)) return true;
             lastRewardTap = now;
             closeRewardPopup(all, rewardTry++);
             toast("Reward popup: tapped empty area");
@@ -697,13 +707,14 @@ public class EmailAccessibilityService extends AccessibilityService {
         profileScrolled = false;                               // a new visit of the home screen -> profile page will be scrolled again
         if (rewardSeen) {                                      // popup has just closed -> tiny pause for its close animation
             if (popupGoneAt == 0) popupGoneAt = now;
-            if (now - popupGoneAt < 400) return true;
+            if (now - popupGoneAt < Cfg.ms(400L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
         if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
             if (now - lastProfileTap > 6000) profileTries = 0;
             return true;
         }
-        if (now - lastProfileTap < 1500) return true;          // give the last tap time to open the profile page
+        if (now - lastProfileTap < Cfg.ms(1500L)) return true;          // give the last tap time to open the profile page
+        if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         tapProfile(all, profileTries++);
         return true;
@@ -724,7 +735,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (yy > H * 0.05f && yy < H * 0.5f && xx < W * 0.97f) { tapAt(xx, yy); return; }
             }
         }
-        float[][] spots = {{0.30f, 0.06f}, {0.70f, 0.06f}, {0.08f, 0.14f}, {0.92f, 0.14f}, {0.30f, 0.09f}, {0.70f, 0.09f}};
+        float[][] spots = {{Cfg.pct("close_x"), Cfg.pct("close_y")}, {0.70f, 0.06f}, {0.08f, 0.14f}, {0.92f, 0.14f}, {0.30f, 0.09f}, {0.70f, 0.09f}};
         android.graphics.Rect r = new android.graphics.Rect();
         for (int i = 0; i < spots.length; i++) {
             float[] sp = spots[(attempt + i) % spots.length];
@@ -738,7 +749,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             if (!onClickable) { tapAt(x, y); return; }
         }
-        tapAt(W * 0.30f, H * 0.06f);
+        tapAt(W * Cfg.pct("close_x"), H * Cfg.pct("close_y"));
     }
 
     // ---- Profile page: scroll all the way down (once per visit)
@@ -770,7 +781,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void startProfileScroll() {
         profileBusy = true; pSwipes = 0; pSame = 0;
         toast("Profile opened - scrolling down");
-        h.postDelayed(() -> { pSig = screenSig(); profileSwipeStep(); }, 600);   // let the page finish loading
+        postS(() -> { pSig = screenSig(); profileSwipeStep(); }, 600);   // let the page finish loading
     }
 
     private void profileSwipeStep() {
@@ -778,16 +789,16 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (pSwipes++ >= 15) { finishProfileScroll(); return; }
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             android.graphics.Path path = new android.graphics.Path();
-            path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.78f);       // start on the vertical list (not the sideways Sign-in row)
-            path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.25f);
+            path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_from"));       // start on the vertical list (not the sideways Sign-in row)
+            path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_to"));
             final Runnable check = this::profileSwipeCheck;
             boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 350)).build(),
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(350))).build(),
                     new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { h.postDelayed(check, 600); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { h.postDelayed(check, 600); }
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
                     }, null);
-            if (!ok) h.postDelayed(check, 600);
+            if (!ok) postS(check, 600);
         } catch (Exception e) { finishProfileScroll(); }
     }
 
@@ -803,7 +814,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void finishProfileScroll() {
         profileScrolled = true;                                // (profileBusy stays true until the Bind row has been tapped)
         toast("Profile page: scrolled to the bottom");
-        h.postDelayed(() -> tapBindInvitation(0), 500);
+        postS(() -> { if (Cfg.on("t_bind")) tapBindInvitation(0); else profileBusy = false; }, 500);
     }
 
     private boolean bindFieldVisible(java.util.List<AccessibilityNodeInfo> all) {
@@ -816,12 +827,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         final String code = Codes.mother(this);
         if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; return; }
         focusEmailField();                                     // taps the only text box (node click + real tap)
-        h.postDelayed(() -> {
+        postS(() -> {
             try { pasteIntoFocused(code); } catch (Exception ignored) { }
-            h.postDelayed(() -> {
+            postS(() -> {
                 boolean ok = fieldHasText(code);
                 if (!ok && attempt < 2) fillBindCode(attempt + 1);
-                else if (ok) { toast("Mother code pasted"); h.postDelayed(() -> tapBindConfirm(0), 400); }
+                else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else profileBusy = false; }
                 else { profileBusy = false; toast("Mother code did not paste - Confirm not pressed"); }
             }, 500);
         }, 600);
@@ -832,7 +843,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
             boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
-            if (!dialog || attempt >= 3) { profileBusy = false; return; }          // dialog closed = Confirm worked
+            if (!dialog && attempt >= 1) {                                         // dialog closed after Confirm was tapped = code bound
+                profileBusy = false;
+                OverlayService.missionDone();                                      // mission finished: automation stops by itself
+                return;
+            }
+            if (!dialog || attempt >= 3) { profileBusy = false; return; }          // (no dialog / Confirm did not work) nothing more to do
             for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) {
                 if (!n.isVisibleToUser()) continue;
                 if (attempt == 0) { try { clickNode(n); } catch (Exception ignored) { } }
@@ -844,7 +860,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 toast("Tapped Confirm");
                 break;
             }
-            h.postDelayed(() -> tapBindConfirm(attempt + 1), 1500);
+            postS(() -> tapBindConfirm(attempt + 1), 1500);
         } catch (Exception e) { profileBusy = false; }
     }
 
@@ -867,7 +883,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (attempt == 0) { try { clickNode(row); } catch (Exception ignored) { } }
             tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
             toast("Tapped Bind Invitation Code");
-            h.postDelayed(() -> tapBindInvitation(attempt + 1), 1500);
+            postS(() -> tapBindInvitation(attempt + 1), 1500);
         } catch (Exception e) { profileBusy = false; }
     }
 
@@ -920,14 +936,15 @@ public class EmailAccessibilityService extends AccessibilityService {
             x = r.centerX(); y = r.centerY();
             if (attempt == 0) { try { clickNode(tab); } catch (Exception ignored) { } }
         } else {
-            float[][] spots = {{0.875f, 0.902f}, {0.875f, 0.93f}, {0.90f, 0.915f}, {0.86f, 0.89f}};
+            final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
+            float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}};
             float[] sp = spots[attempt % spots.length];
             x = W * sp[0]; y = H * sp[1];
         }
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 110)).build(), null, null);
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40)).build(), null, null);
         toast("Tapped profile");
     }
 
@@ -939,7 +956,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
         if (male.isEmpty() || female.isEmpty()) return false;
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
-        if (now - lastGenderTap < 1500) return true;
+        if (now - lastGenderTap < Cfg.ms(1500L)) return true;
         lastGenderTap = now;
         java.util.List<AccessibilityNodeInfo> cont = byLabel(all, "Continue", true);
         if (!cont.isEmpty()) {
@@ -998,21 +1015,21 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Press-and-hold the blocker, then drag it straight up the screen, and run {@code after} when the drag is over. */
     private void dragAway(android.graphics.Rect b, final Runnable after) {
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        final float sx = b.centerX(), sy = b.centerY(), ty = dm.heightPixels * 0.18f;
+        final float sx = b.centerX(), sy = b.centerY(), ty = dm.heightPixels * Cfg.pct("drag_to");
         final android.graphics.Path hold = new android.graphics.Path(), move = new android.graphics.Path();
         hold.moveTo(sx, sy);
         move.moveTo(sx, sy);
         move.lineTo(sx, ty);
         final android.accessibilityservice.GestureDescription.StrokeDescription s1 =
-                new android.accessibilityservice.GestureDescription.StrokeDescription(hold, 0, 600, true);   // press and hold
+                new android.accessibilityservice.GestureDescription.StrokeDescription(hold, 0, Cfg.i("hold_ms"), true);   // press and hold
         boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
-                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(move, 0, 700, false);   // ...then drag up
+                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
                         boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
-                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { h.postDelayed(after, 300); }
-                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { h.postDelayed(after, 300); }
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
                                 }, null);
                         if (!ok2) after.run();
                     }
@@ -1027,7 +1044,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (a1.isEmpty()) return;
             clickNode(a1.get(0));
             toast("Tapped I agree");
-            h.postDelayed(() -> {
+            postS(() -> {
                 try {
                     java.util.List<AccessibilityNodeInfo> a2 = byLabel(allWindowNodes(), "I agree", true);
                     if (a2.isEmpty()) return;                              // gone: the click worked
@@ -1051,9 +1068,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         agree.get(0).getBoundsInScreen(ar);
         final long wait = OverlayService.dragToTop() ? 500 : 0;
         agreeBusyUntil = now + wait + 4000;                                   // one sequence at a time; if it failed, it runs again
-        h.postDelayed(() -> {
+        postS(() -> {
             try {
-                final android.graphics.Rect blocker = findBlocker(ar);
+                final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
                 if (blocker == null) { pressAgree(); return; }
                 toast("Dragging the floating bubble away");
                 dragAway(blocker, this::pressAgree);
@@ -1066,11 +1083,11 @@ public class EmailAccessibilityService extends AccessibilityService {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             try { maybeHandleGender(); } catch (Exception ignored) { }
-            h.postDelayed(this, 900);
+            h.postDelayed(this, Cfg.i("poll_ms"));
         }
     };
 
-    @Override protected void onServiceConnected() { instance = this; h.removeCallbacks(ticker); h.post(ticker); }
+    @Override protected void onServiceConnected() { Cfg.init(this); instance = this; h.removeCallbacks(ticker); h.post(ticker); }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();

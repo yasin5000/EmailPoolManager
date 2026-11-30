@@ -165,3 +165,35 @@ and tap **Give time**; the server adds a grant for that phone (stacks on the tim
 With many Mako clones the new clone is far below the screen. PLAY now (1) scrolls the Multiple App list to the bottom before pressing +, and remembers
 the highest clone number, (2) after "Clone Apps" scrolls to the bottom again until a higher number (e.g. "Mako 15") shows up (up to ~25 re-checks while
 it is still being created), then (3) opens that clone. Only the newest number is ever opened.
+
+## v2.14 (PLAY / STOP gate)
+The automatic screen handlers (Google terms, Google services, reward popup, Gender, Sign in, password, error retry, Bind code ...) no longer run just because
+the floating tool is visible. They are enabled only after **PLAY** is pressed (`OverlayService.autoOn = true`) and stop immediately when **STOP** is pressed
+(or when the floating tool is closed). Half-finished state is cleared on STOP so the next PLAY starts clean.
+
+## v2.15 (mission end)
+When the Bind Invitation Code dialog closes after **Confirm** was tapped (code bound), the mission is finished: `OverlayService.missionDone()` turns the
+automation off exactly like STOP (PLAY button returns to "PLAY", toast "Mission finished - code bound"). Press PLAY again for the next account.
+If the dialog is still open after 3 Confirm tries, nothing is finished and the automation stays on.
+
+## v2.16 (REPEAT)
+New **REPEAT** toggle (floating tool, next to MOTHER CODE; ON = green, remembered). With REPEAT ON, when the mission finishes (Bind code confirmed) the
+tool waits 4 s (STOP cancels), closes the current app via Recents, opens Multiple App, clones a NEW Mako and signs in with the next pair from the pool,
+over and over. It stops by itself when the email pool is empty or the activation key expires. REPEAT OFF = mission ends after the bind, as in v2.15.
+
+## v2.17 (Settings page)
+New **⚙ Settings** page in the app (button at the top right of the main page). Every click is controlled there and saved at once (`Cfg.java`, SharedPreferences "cfg"):
+* **Speed**: global speed % (divides every wait), screen-check interval, tap press time, swipe time, REPEAT pause.
+* **Drag** (Mako bubble on the I agree screen): hold time, drag time, drop height.
+* **Tap positions** (% of screen): "+" in Multiple App, Google button, Reward popup close spot, profile tab.
+* **Swipe paths**: Multiple App list, profile page scroll, Recents swipe-away (start % -> end %).
+* **Automatic steps ON/OFF**: sign-in mail, password, I agree, bubble drag, Google services, reward popup, Gender, Filter sheet, profile tab,
+  profile scroll, bind (row + paste), Confirm, Google-error retry, stuck-loading retry, step toasts.
+* **Waits and retries**: stuck-loading wait, sign-in screen wait, Back retries, new-clone restarts.
+Defaults equal the old hard-coded values, so nothing changes until a value is edited. "Reset all" restores the defaults.
+Note: turning "Scroll the profile page" OFF also skips the bind steps (they start after the scroll); turning "Confirm" OFF means the mission is not ended automatically.
+
+## v2.37 (slow net / slow phone defaults)
+Default values on the Settings page are now the slow preset: Global speed 65 %, Screen check 1500 ms, Tap 110 ms, Swipe 450 ms, REPEAT pause 8 s,
+Hold before drag 850 ms, Drag time 1000 ms, Stuck loading wait 35 s, Sign-in screen wait 18 s. Everything else is unchanged.
+Phones that already have saved values keep them: open the app > gear > "Reset all" (tap twice) to load the new defaults.
