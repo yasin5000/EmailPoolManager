@@ -389,6 +389,28 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** Admin: give a phone `days` days of access (0 = lifetime). Answer in window.onGranted(json). */
+        @JavascriptInterface public void grant(final String deviceId, final int days) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.grant(app, deviceId, days).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onGranted", json);
+            }).start();
+        }
+
+        /** Admin: remove a phone's access. Answer in window.onGranted(json). */
+        @JavascriptInterface public void revokeAccess(final String deviceId) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.revoke(app, deviceId).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onGranted", json);
+            }).start();
+        }
+
         /** Opens the file picker; the result is uploaded to that phone and reported in window.onPushed(json). */
         @JavascriptInterface public void pickForUser(final String deviceId) {
             runOnUiThread(() -> {

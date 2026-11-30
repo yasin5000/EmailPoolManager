@@ -56,6 +56,11 @@ final class Remote {
                 q.put("v", VER);
                 JSONObject r = LicenseServer.get(q);
                 if (!r.optBoolean("ok")) return -1;
+                JSONArray lic = r.optJSONArray("lic");          // access given by the admin (no key typed)
+                if (lic != null && round == 0) {
+                    LicenseManager.applyServerKeys(app, lic, r.optLong("now"));
+                    QueueBus.changed();
+                }
                 JSONArray items = r.optJSONArray("items");
                 if (items == null || items.length() == 0) break;
 
@@ -117,6 +122,25 @@ final class Remote {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("a", "r_users");
         q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Gives a phone access for `days` days (0 = lifetime). */
+    static JSONObject grant(Context c, String deviceId, int days) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_grant");
+        q.put("ak", adminKey(c));
+        q.put("d", deviceId);
+        q.put("days", String.valueOf(days));
+        return LicenseServer.get(q);
+    }
+
+    /** Takes all access away from a phone. */
+    static JSONObject revoke(Context c, String deviceId) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_revoke");
+        q.put("ak", adminKey(c));
+        q.put("d", deviceId);
         return LicenseServer.get(q);
     }
 

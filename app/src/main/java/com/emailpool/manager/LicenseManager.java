@@ -248,6 +248,29 @@ final class LicenseManager {
         return true;
     }
 
+    /**
+     * Admin-granted access: the server's list of this phone's keys/grants replaces the stored list
+     * (so a grant appears and a removed one disappears without typing any key).
+     */
+    static void applyServerKeys(Context c, JSONArray lic, long serverNow) {
+        SharedPreferences sp = p(c);
+        synchronized (LicenseManager.class) {
+            try {
+                JSONArray keep = new JSONArray();
+                for (int i = 0; i < lic.length(); i++) {
+                    JSONObject o = lic.optJSONObject(i);
+                    if (o == null) continue;
+                    String id = o.optString("id");
+                    if (id.isEmpty()) continue;
+                    keep.put(new JSONObject().put("id", id).put("exp", o.optLong("exp")));
+                }
+                SharedPreferences.Editor ed = sp.edit().putString("keys", keep.toString());
+                if (serverNow > 0) ed.putLong("offset", serverNow - System.currentTimeMillis());
+                ed.apply();
+            } catch (Exception ignored) { }
+        }
+    }
+
     /** "2d 3h", "45m 10s", "Lifetime" … for notifications. */
     static String describe(Status s) {
         if (s.state != ACTIVE) return "Not active";

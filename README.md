@@ -155,3 +155,8 @@ New card **"Admin: send .txt to users"** + `server/RemoteInbox.gs`.
 * On the admin phone: type the Admin key, tap **Save & load users**. Each phone is listed with its queue size, pending parts and last seen.
   Tap **Upload .txt** next to a phone, pick the file, done (`r_users` / `r_push`, 900-character chunks).
 * Server setup: see the header of `server/RemoteInbox.gs` (paste file, add 1 line to `doGet`, set `ADMIN_KEY` script property, run `rSetup`, redeploy as New version).
+
+## v2.31 — Give access from the admin phone (no key)
+Every phone registers itself (even without a key) and shows up in the admin's "Admin" card. Pick a duration (1 day … 1 year / Lifetime)
+and tap **Give time**; the server adds a grant for that phone (stacks on the time left) and the phone picks it up within ~30 s.
+**Remove** disables all access of that phone. Keys from keygen.html still work. Server: new `r_grant`, `r_revoke`; `r_pull` now also returns the phone's license list.
