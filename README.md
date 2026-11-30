@@ -223,3 +223,18 @@ which overloads the accessibility service (everything gets slower, clicks are mi
 * Speed sliders: 25-300 % (saved higher values are clamped to 300 %).
 * Floors: tap >= 70 ms, swipe >= 150 ms, hold >= 300 ms, drag >= 350 ms, screen check >= 250 ms, handler throttle >= 150 ms, paste steps >= 120 ms.
 * NEXT is not pressed again for at least 1.5 s (max 4 presses): pressing NEXT again while Google is still loading the next screen only delays it.
+
+## v2.42 (Google button on the Mako login screen)
+Fix: the flow could stop on the Mako login screen (Google / More options / Terms Of Service) without ever pressing Google. The Google step now
+* alternates a node click with a REAL touch on the button's centre,
+* checks 3 s after each tap: if the login screen is still showing it taps Google again (max 8 taps; the sign-in wait timer restarts on every tap),
+* if the screen is the Mako login but the Google text is not readable, taps by position after 3 ticks (was 15, and only if "Multiple" was not on screen),
+* uses the REAL screen size for the position tap (the nav bar was left out before) and 68.5 % height as the centre of the button.
+
+## v2.43 (Work email screen + lighter screen checks)
+* **"Sign in with your work account" / Work email screen** is now handled like the Google "Email or phone" screen: COPY MAIL -> tap the box -> PASTE (verified, retried) -> NEXT.
+  Before, only the "Forgot email? + Create account" screen was recognised, so the flow stopped on the work-account screen with an empty box.
+  The step after "Tapped Google" no longer pastes by itself (it only waits for the screen); `handleSignIn()` does the paste. `fillEmail()` is no longer used.
+* **Phone no longer freezes**: the full-screen scan skipped nothing before, it also read every key of the keyboard, several times per check. Now: the keyboard window is skipped,
+  a scan is reused for 100 ms, a screen check never overlaps another and the 250 ms pause counts from the END of a check. This keeps the floating tool clickable while Google's page is open.
+* The floating tool no longer folds itself away on "touch outside" while PLAY is running (the automation's own taps used to collapse it).

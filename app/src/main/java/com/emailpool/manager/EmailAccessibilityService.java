@@ -57,7 +57,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ------------------------------------------------------------------ clone "Mako" in Multiple App
 
     private int step, tries, plusTaps;
-    private long deadlineAt, signinBy;
+    private long deadlineAt, signinBy, lastGoogleTap;
+    private int googleTaps;
     private static long signinWait() { return Cfg.i("signin_s") * 1000L; }   // wait for the sign-in screen after tapping Google
     private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
 
@@ -253,7 +254,7 @@ public class EmailAccessibilityService extends AccessibilityService {
      */
     void cloneAndOpen(final String label, final String pkg, final Done done) {
         final int token = ++findToken;
-        step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
+        googleTaps = 0; lastGoogleTap = 0; step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
         postS(new Runnable() {
@@ -294,7 +295,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void startSigninWait() {
-        tries = 0; step = 6;
+        tries = 0; step = 6; lastGoogleTap = android.os.SystemClock.uptimeMillis();
         signinBy = android.os.SystemClock.uptimeMillis() + signinWait();
         deadlineAt = signinBy + 2000;
     }
@@ -375,10 +376,26 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             case 5: {                                           // Mako login screen: press "Google"
                 java.util.List<AccessibilityNodeInfo> g = byLabel(all, "Google", true);
-                if (!g.isEmpty()) { clickNode(g.get(0)); toast("Tapped Google"); startSigninWait(); return false; }
-                if (++tries >= 15 && byLabel(all, "Multiple", false).isEmpty()) {   // screen exposes no text: tap where the button is
-                    android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                boolean loginScreen = !byLabel(all, "More options", false).isEmpty()
+                        || !byLabel(all, "Terms Of Service", false).isEmpty();
+                if (!g.isEmpty()) {
+                    AccessibilityNodeInfo gn = g.get(0);
+                    android.graphics.Rect gr = new android.graphics.Rect();
+                    gn.getBoundsInScreen(gr);
+                    // 1st try: node click; next tries alternate with a REAL touch on the button (Mako ignores some node clicks)
+                    if (googleTaps % 2 == 0 || gr.width() <= 0) clickNode(gn); else tapAt(gr.centerX(), gr.centerY());
+                    googleTaps++;
+                    toast("Tapped Google");
+                    startSigninWait();
+                    return false;
+                }
+                tries++;
+                // screen is the Mako login but exposes no "Google" text: tap by position after 3 ticks (otherwise after 15)
+                boolean byPos = loginScreen ? tries >= 3 : (tries >= 15 && byLabel(all, "Multiple", false).isEmpty());
+                if (byPos) {
+                    android.util.DisplayMetrics dm = realDm();
                     tapAt(dm.widthPixels * Cfg.pct("google_x"), dm.heightPixels * Cfg.pct("google_y"));
+                    googleTaps++;
                     toast("Tapped Google (by position)");
                     startSigninWait();
                 }
@@ -387,8 +404,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             case 6: {                                           // "Checking info…" -> wait for the work-account sign-in screen
                 if (!byLabel(all, "Sign in with your work account", false).isEmpty()
                         || !byLabel(all, "Work email", false).isEmpty()) {
-                    fillEmail(all, done);
+                    done.run(true);                              // handleSignIn() now pastes the mail (verified) and presses NEXT
                     return true;
+                }
+                // still on the Mako login screen 3 s after the tap: the tap did nothing -> tap Google again (max 8 taps)
+                if (!byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty()
+                        && android.os.SystemClock.uptimeMillis() - lastGoogleTap > 3000 && googleTaps < 8) {
+                    tries = 0; step = 5;
                 }
                 return false;
             }
@@ -408,8 +430,15 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastGenderCheck < Math.max(150L, Cfg.ms(400L))) return;                                  // throttle
-        lastGenderCheck = now;
+        if (inCheck || now - lastGenderCheck < Math.max(250L, Cfg.ms(400L))) return;                      // throttle
+        inCheck = true;
+        try { runScreenChecks(now); }
+        finally { inCheck = false; lastGenderCheck = android.os.SystemClock.uptimeMillis(); }   // throttle counts from the END of a pass
+    }
+
+    private boolean inCheck;
+
+    private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
         handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
@@ -591,8 +620,13 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** Google Sign in screen still showing (Forgot email? + Create account)? */
     boolean signinVisible() {
-        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
-        return !byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty();
+        return isSigninScreen(allWindowNodes());
+    }
+
+    /** Google "Email or phone" screen (Forgot email? + Create account) OR the "Sign in with your work account" / Work email screen. */
+    private boolean isSigninScreen(java.util.List<AccessibilityNodeInfo> all) {
+        if (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty()) return true;
+        return !byLabel(all, "Sign in with your work account", false).isEmpty();
     }
 
     /** Google password screen (Show password / Forgot password?) showing? */
@@ -624,8 +658,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Password screen: COPY PASS, then PASTE");
             return;
         }
-        boolean on = !byLabel(all, "Forgot email", false).isEmpty()
-                && !byLabel(all, "Create account", false).isEmpty();
+        boolean on = isSigninScreen(all);
         if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
         if (signinShown || !Cfg.on("t_signin")) return;                                                  // already clicked for this screen
         signinShown = true;
@@ -970,11 +1003,17 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     /** Nodes of every app window except our own (the active-window root alone can miss the terms screen). */
+    private java.util.List<AccessibilityNodeInfo> scanCache;
+    private long scanAt;
+
     private java.util.List<AccessibilityNodeInfo> allWindowNodes() {
+        long t0 = android.os.SystemClock.uptimeMillis();
+        if (scanCache != null && t0 - scanAt < 100) return new java.util.ArrayList<>(scanCache);   // same tick: do not scan again
         java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
         try {
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
             if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;   // keyboard keys: slow to read, never needed
                 AccessibilityNodeInfo r = w.getRoot();
                 if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
                 walk(r, l, 0);
@@ -984,7 +1023,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo r = getRootInActiveWindow();
             if (r != null && !getPackageName().equals(String.valueOf(r.getPackageName()))) walk(r, l, 0);
         }
-        return l;
+        scanCache = l; scanAt = android.os.SystemClock.uptimeMillis();
+        return new java.util.ArrayList<>(l);
     }
 
     private long agreeBusyUntil;

@@ -51,7 +51,7 @@ final class Cfg {
             case "plus_x":       return 50f;
             case "plus_y":       return 88.6f;
             case "google_x":     return 50f;
-            case "google_y":     return 70f;
+            case "google_y":     return 68.5f;
             case "close_x":      return 30f;
             case "close_y":      return 6f;
             case "prof_x":       return 87.5f;

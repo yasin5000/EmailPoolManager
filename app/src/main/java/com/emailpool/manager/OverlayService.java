@@ -832,7 +832,7 @@ public class OverlayService extends Service {
         @Override public boolean onTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_OUTSIDE:           // touch landed anywhere outside the tool
-                    setCollapsed(true);
+                    if (!autoOn) setCollapsed(true);        // while PLAY runs, the automation's own taps must not fold the tool away
                     return true;
                 case MotionEvent.ACTION_DOWN: return true;
                 case MotionEvent.ACTION_MOVE:
