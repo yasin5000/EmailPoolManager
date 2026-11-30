@@ -205,3 +205,14 @@ The Settings page now has only two controls, both in % (higher = faster):
 Default for both is 65 % (the v2.37 slow preset). All other options (tap positions, swipe paths, ON/OFF toggles, retry counts, stuck/sign-in wait) were removed
 from the page and are fixed in `Cfg.java` (all automatic steps always ON). "Reset all" sets both sliders back to 65 %.
 Note: the "stuck loading" (35 s) and "sign-in screen" (18 s) timeouts are network waits, so they do not change with speed.
+
+## v2.39 (more speed headroom)
+Speed slider range is now 25-1000 % (was 400 %). At high speed the floors are lower: screen check >= 80 ms, tap >= 25 ms, swipe >= 60 ms, drag/hold >= 100 ms.
+The 4 s cool-down between "I agree" attempts is now scaled by the speed too (it was fixed before).
+Not affected by speed: the time Mako / Google / Multiple App need to load a screen (clone creation, "Getting account info"), and the stuck (35 s) / sign-in (18 s) timeouts.
+
+## v2.40 (fast mail / password paste)
+Mail and password steps (COPY -> focus box -> PASTE -> verify -> NEXT) now use much shorter base waits (focus 150 ms, paste 250 ms, verify 200/300 ms, NEXT re-check 500 ms,
+were 600 / 1000 / 500 / 700 / 1200 ms) and are scaled by the **paste speed** slider (floor 60 ms per step). Because the waits are shorter the retry budget was raised
+(paste 8 -> 20 tries, NEXT 4 -> 8 presses) so a slow screen still gets the same total time. The Sign in / password screen check now runs first in each screen check, so
+COPY MAIL / COPY PASS start as soon as the screen is seen (how fast it is seen is the global **Speed** slider).

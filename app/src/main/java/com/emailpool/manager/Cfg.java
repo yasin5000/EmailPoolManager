@@ -15,7 +15,7 @@ import org.json.JSONObject;
 final class Cfg {
     private Cfg() { }
 
-    static final float SPEED_MIN = 25f, SPEED_MAX = 400f, SPEED_STEP = 5f, SPEED_DEF = 65f;
+    static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 5f, SPEED_DEF = 65f;
 
     private static SharedPreferences sp;
 
@@ -40,11 +40,11 @@ final class Cfg {
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(975f * 100f / s, 200f, 3000f);
-            case "tap_ms":       return clamp(72f * 100f / s, 40f, 300f);
-            case "swipe_ms":     return clamp(300f * 100f / s, 100f, 1200f);
-            case "hold_ms":      return clamp(550f * 100f / s, 200f, 2000f);
-            case "drag_ms":      return clamp(650f * 100f / s, 200f, 2500f);
+            case "poll_ms":      return clamp(975f * 100f / s, 80f, 3000f);
+            case "tap_ms":       return clamp(72f * 100f / s, 25f, 300f);
+            case "swipe_ms":     return clamp(300f * 100f / s, 60f, 1200f);
+            case "hold_ms":      return clamp(550f * 100f / s, 100f, 2000f);
+            case "drag_ms":      return clamp(650f * 100f / s, 100f, 2500f);
             case "repeat_s":     return clamp(5f * 100f / s, 1f, 30f);
             // ---- fixed
             case "drag_to":      return 18f;
@@ -88,11 +88,11 @@ final class Cfg {
     /** A wait of the mail / password paste steps, scaled by the paste speed. */
     static long msp(long base) {
         if (base <= 0) return base;
-        return Math.max(1L, Math.round(base * 100f / pastePct()));
+        return Math.max(60L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
     }
 
     /** A swipe duration: {@code base} was tuned for a 300 ms swipe. */
-    static int swipe(int base) { return Math.max(40, Math.round(base * val("swipe_ms") / 300f)); }
+    static int swipe(int base) { return Math.max(30, Math.round(base * val("swipe_ms") / 300f)); }
 
     // ---- bridge to the Settings page
 

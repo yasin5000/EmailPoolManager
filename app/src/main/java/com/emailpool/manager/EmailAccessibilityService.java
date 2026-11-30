@@ -412,9 +412,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         lastGenderCheck = now;
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
+        handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
         if (Cfg.on("t_stuck")) handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
-        handleSignIn();                                                           // Google Sign in: COPY MAIL once
         if (Cfg.on("t_agree") && handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
         if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (handleReward(now)) return;                                            // Newbie Reward popup
@@ -1067,7 +1067,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
         final long wait = OverlayService.dragToTop() ? 500 : 0;
-        agreeBusyUntil = now + wait + 4000;                                   // one sequence at a time; if it failed, it runs again
+        agreeBusyUntil = now + Cfg.ms(wait + 4000);                                   // one sequence at a time; if it failed, it runs again
         postS(() -> {
             try {
                 final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
