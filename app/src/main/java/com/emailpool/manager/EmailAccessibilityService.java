@@ -872,7 +872,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 boolean ok = fieldHasText(code);
                 if (!ok && attempt < 2) fillBindCode(attempt + 1);
                 else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else profileBusy = false; }
-                else { profileBusy = false; toast("Mother code did not paste - Confirm not pressed"); }
+                else { profileBusy = false; toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
             }, 500);
         }, 600);
     }
@@ -887,7 +887,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 OverlayService.missionDone();                                      // mission finished: automation stops by itself
                 return;
             }
-            if (!dialog || attempt >= 3) { profileBusy = false; return; }          // (no dialog / Confirm did not work) nothing more to do
+            if (!dialog || attempt >= 3) { profileBusy = false; OverlayService.missionFailed("Confirm did not work"); return; }   // (no dialog / Confirm did not work)
             for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) {
                 if (!n.isVisibleToUser()) continue;
                 if (attempt == 0) { try { clickNode(n); } catch (Exception ignored) { } }

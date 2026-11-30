@@ -67,6 +67,9 @@ public class OverlayService extends Service {
     private Button repeatBtn;
     private boolean nextPending;                                // waiting the 4 s pause before the next account
     private final Runnable nextCycle = this::startNextCycle;
+    /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
+    private static final long WATCHDOG_MS = 6 * 60_000L;
+    private final Runnable watchdog = () -> restartCycle("Stuck for 6 min");
     private int findTries;
     private static final String TARGET_APP = "Multiple App", CLONE_APP = "Mako";
     private TextView statsView, pendView;
@@ -308,6 +311,7 @@ public class OverlayService extends Service {
         s.main.post(() -> {
             EmailAccessibilityService a = EmailAccessibilityService.instance;
             s.main.removeCallbacks(s.findRetry);
+            s.main.removeCallbacks(s.watchdog);
             if (a != null) { a.cancelFind(); a.resetAuto(); }
             autoOn = false;                                     // nothing is clicked during the pause
             s.playing = false;
@@ -320,6 +324,24 @@ public class OverlayService extends Service {
             }
             Toast.makeText(s, "Mission finished - code bound", Toast.LENGTH_LONG).show();
         });
+    }
+
+    /** A mission step failed for good (code did not paste, Confirm did not work ...): with REPEAT ON start a fresh account instead of idling. */
+    static void missionFailed(String why) {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(() -> s.restartCycle(why));
+    }
+
+    private void restartCycle(String why) {
+        main.removeCallbacks(watchdog);
+        if (!repeatOn || nextPending || !playing) return;      // REPEAT off, already restarting, or STOP pressed
+        EmailAccessibilityService a = EmailAccessibilityService.instance;
+        main.removeCallbacks(findRetry);
+        if (a != null) { a.cancelFind(); a.resetAuto(); }
+        autoOn = false;
+        nextPending = true;
+        Toast.makeText(this, why + " - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+        main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
     }
 
     /** Called when the whole sign-in succeeded: now the pair leaves the pool and becomes "Pending" (YES / NO). */
@@ -500,6 +522,7 @@ public class OverlayService extends Service {
         if (debounced()) return;
         autoOn = false;                                         // every screen handler stops at once
         nextPending = false; main.removeCallbacks(nextCycle);   // also cancels a REPEAT that is waiting
+        main.removeCallbacks(watchdog);
         playing = false;
         main.removeCallbacks(findRetry);
         EmailAccessibilityService s = EmailAccessibilityService.instance;
@@ -555,6 +578,8 @@ public class OverlayService extends Service {
     /** Finds the launcher app labelled "Multiple App" and opens it. */
     private void findAndOpen() {
         if (!playing) return;
+        main.removeCallbacks(watchdog);
+        if (repeatOn) main.postDelayed(watchdog, WATCHDOG_MS);
         Intent launch = findAppLauncher();
         if (launch != null) {
             try {

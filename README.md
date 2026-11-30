@@ -261,3 +261,8 @@ taps and swipes stay recognisable. If clicks miss, lower the slider.
 * Step 6 keeps waiting (up to 3 min) while Google's page is on screen even if its "Checking info" text is not readable: it only hands over when the Mako login screen is gone AND the wait is over.
 * If an attempt still fails (timeout etc.) and REPEAT is ON, the tool no longer stays stopped: it starts a fresh account after the REPEAT pause (STOP cancels).
 * The old toast "Sign-in screen did not appear within 18 s" no longer exists in the code: if you still see it, the installed APK is older than v2.45, install the new build.
+
+## v2.48 (REPEAT never idles)
+REPEAT only started the next account after "code bound". If a step failed quietly (Mother code did not paste, Confirm did not work, a screen the tool could not handle) the tool stayed RUNNING and nothing repeated.
+* Those failures now call `OverlayService.missionFailed()` -> with REPEAT ON a fresh account starts after the REPEAT pause.
+* Watchdog: with REPEAT ON, if a mission neither finishes nor fails for 6 minutes it is abandoned and the next account starts (any screen). STOP cancels it.
