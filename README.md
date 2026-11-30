@@ -160,3 +160,8 @@ New card **"Admin: send .txt to users"** + `server/RemoteInbox.gs`.
 Every phone registers itself (even without a key) and shows up in the admin's "Admin" card. Pick a duration (1 day … 1 year / Lifetime)
 and tap **Give time**; the server adds a grant for that phone (stacks on the time left) and the phone picks it up within ~30 s.
 **Remove** disables all access of that phone. Keys from keygen.html still work. Server: new `r_grant`, `r_revoke`; `r_pull` now also returns the phone's license list.
+
+## v2.32 — many clones: scroll to the new one
+With many Mako clones the new clone is far below the screen. PLAY now (1) scrolls the Multiple App list to the bottom before pressing +, and remembers
+the highest clone number, (2) after "Clone Apps" scrolls to the bottom again until a higher number (e.g. "Mako 15") shows up (up to ~25 re-checks while
+it is still being created), then (3) opens that clone. Only the newest number is ever opened.

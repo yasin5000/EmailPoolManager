@@ -184,6 +184,66 @@ public class EmailAccessibilityService extends AccessibilityService {
         return out;
     }
 
+    // ---- long clone lists: the newest clone is far below the screen, so scroll to the bottom and pick the highest number
+
+    private String cSig;
+    private int cSame, cSwipes, maxBefore, rescans;
+
+    private void resetListScroll() { cSig = null; cSame = 0; cSwipes = 0; }
+
+    /** Called once per poll tick: scrolls the clone list one step further down. Returns true when the bottom is reached. */
+    private boolean scrollListTick(java.util.List<AccessibilityNodeInfo> all) {
+        String sig = screenSig();
+        cSame = (cSig != null && sig.equals(cSig)) ? cSame + 1 : 0;
+        cSig = sig;
+        if (cSame >= 2 || cSwipes >= 30) return true;                 // same screen twice in a row = bottom
+        cSwipes++;
+        boolean done = false;
+        AccessibilityNodeInfo best = null;
+        int bestArea = 0;
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : all) {
+            if (!n.isScrollable() || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            int area = r.width() * r.height();
+            if (area > bestArea) { bestArea = area; best = n; }
+        }
+        if (best != null) done = best.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        if (!done) {                                                   // no scroll action: real swipe up
+            try {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                android.graphics.Path path = new android.graphics.Path();
+                path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.72f);
+                path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.30f);
+                dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                        new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 300)).build(), null, null);
+            } catch (Exception ignored) { }
+        }
+        return false;
+    }
+
+    private void collectText(AccessibilityNodeInfo n, StringBuilder sb, int depth) {
+        if (n == null || depth > 6) return;
+        CharSequence t = n.getText();
+        if (t == null || t.length() == 0) t = n.getContentDescription();
+        if (t != null && t.length() > 0) sb.append(t).append(' ');
+        for (int i = 0; i < n.getChildCount(); i++) collectText(n.getChild(i), sb, depth + 1);
+    }
+
+    /** "Mako" -> 1, "Mako 14" (name + number in one card) -> 14. */
+    private int cloneNumber(AccessibilityNodeInfo card) {
+        StringBuilder sb = new StringBuilder();
+        collectText(card, sb, 0);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,4})\\s*$").matcher(norm(sb));
+        return m.find() ? Integer.parseInt(m.group(1)) : 1;
+    }
+
+    private int maxCloneNumber(java.util.List<AccessibilityNodeInfo> all, String label) {
+        int max = 0;
+        for (AccessibilityNodeInfo c : cloneItems(all, label)) max = Math.max(max, cloneNumber(c));
+        return max;
+    }
+
     /**
      * In Multiple App: tap +, search the app, tick it, press "Clone Apps", then open the NEW clone
      * (the "Mako" entry that was not on the list before). Existing clones are never reused.
@@ -191,7 +251,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     void cloneAndOpen(final String label, final String pkg, final Done done) {
         final int token = ++findToken;
         step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
-        deadlineAt = android.os.SystemClock.uptimeMillis() + 75_000;
+        resetListScroll(); maxBefore = 0; rescans = 0;
+        deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
         h.postDelayed(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
@@ -252,9 +313,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         switch (step) {
             case 0:                                             // main screen: remember existing clones, press +
                 if (onSearch) { step = 1; return false; }
-                java.util.List<android.graphics.Rect> cur0 = rectsOf(cloneItems(all, label));
-                if (!cur0.equals(lastRects)) { lastRects = cur0; return false; }   // wait until the list stops changing
-                beforeRects = cur0;
+                if (!scrollListTick(all)) return false;          // scroll to the bottom first, so we know the highest clone number
+                maxBefore = maxCloneNumber(all, label);
+                resetListScroll(); rescans = 0;
                 tapPlus(all);
                 plusTaps++; tries = 0; step = 1;
                 return false;
@@ -285,22 +346,26 @@ public class EmailAccessibilityService extends AccessibilityService {
                 tries = 0; step = 4;
                 return false;
             }
-            case 4: {                                           // wait for the new clone, open it
+            case 4: {                                           // wait for the new clone, scroll down to it, open it
                 if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
-                java.util.List<AccessibilityNodeInfo> now = cloneItems(all, label);
-                if (now.size() <= beforeRects.size()) return false;
-                int pick = -1;
-                android.graphics.Rect best = null, r = new android.graphics.Rect();
-                for (int i = 0; i < now.size(); i++) {           // newest = last in reading order among the unseen ones
-                    now.get(i).getBoundsInScreen(r);
-                    if (beforeRects.contains(r)) continue;
-                    if (best == null || r.top > best.top + 10 || (Math.abs(r.top - best.top) <= 10 && r.left > best.left)) {
-                        best = new android.graphics.Rect(r); pick = i;
-                    }
+                if (!scrollListTick(all)) return false;          // not at the bottom yet: keep scrolling
+                int maxNow = maxCloneNumber(all, label);
+                if (maxNow <= maxBefore) {                       // new clone not listed yet (still being created): look again
+                    if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }
+                    resetListScroll();
+                    return false;
                 }
-                if (pick < 0) pick = now.size() - 1;
-                clickNode(now.get(pick));
-                toast("Opened new " + label + " clone");
+                AccessibilityNodeInfo pickNode = null;
+                int pickTop = Integer.MIN_VALUE;
+                android.graphics.Rect r = new android.graphics.Rect();
+                for (AccessibilityNodeInfo c : cloneItems(all, label)) {
+                    if (cloneNumber(c) != maxNow) continue;
+                    c.getBoundsInScreen(r);
+                    if (r.top >= pickTop) { pickTop = r.top; pickNode = c; }
+                }
+                if (pickNode == null) { resetListScroll(); return false; }
+                clickNode(pickNode);
+                toast("Opened new " + label + " clone (" + maxNow + ")");
                 deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
                 tries = 0; step = 5;
                 return false;
