@@ -171,10 +171,16 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="msg"></div>
 </div>
 
-<div class="card" id="admin">
+<div class="card" id="adlogin" style="display:none">
+  <h2>Admin login</h2>
+  <input class="key" id="ad-key" type="password" placeholder="Admin password" spellcheck="false" autocapitalize="off" autocomplete="off">
+  <div class="actions"><button class="primary" id="ad-login">Login</button><button class="ghost" id="ad-cancel">Cancel</button></div>
+  <div id="ad-lmsg" class="hint"></div>
+</div>
+
+<div class="card" id="admin" style="display:none">
   <h2>Admin: send .txt to users</h2>
-  <input class="key" id="ad-key" placeholder="Admin key (leave empty on normal user phones)" spellcheck="false" autocapitalize="off" autocomplete="off">
-  <div class="actions"><button class="primary" id="ad-load">Save &amp; load users</button></div>
+  <div class="actions"><button class="primary" id="ad-load">Load users</button><button class="ghost" id="ad-lock">Lock admin</button></div>
   <div id="ad-list"></div>
   <div id="ad-msg" class="hint"></div>
   <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
@@ -342,16 +348,38 @@ $('t-paste').onclick=()=>{ const c=N.clipboard(); if(c) $('t-sheet').value=c.tri
 
 // ---- Admin: send .txt to another phone ----
 (function(){
-  if(!N.adminKey){ $('admin').style.display='none'; return; }
-  $('ad-key').value=N.adminKey()||'';
+  if(!N.adminKey){ return; }
   const msg=(t,c)=>{ $('ad-msg').style.color=c||'var(--mut)'; $('ad-msg').textContent=t; };
-  $('ad-load').onclick=()=>{ N.saveAdminKey($('ad-key').value.trim()); msg('Loading…'); N.loadUsers(); };
+  const lmsg=(t,c)=>{ $('ad-lmsg').style.color=c||'var(--mut)'; $('ad-lmsg').textContent=t; };
+  let verifying=false;                       // true while a login attempt / silent re-check is waiting for the server
+  const showAdmin=on=>{ $('admin').style.display=on?'':'none'; if(on) $('adlogin').style.display='none'; };
+  // Hidden door: tap the "Email Pool" title 5 times quickly to open the admin login.
+  let taps=0, tapT=0;
+  document.querySelector('header h1').addEventListener('click',()=>{
+    const n=Date.now(); taps = (n-tapT<2000) ? taps+1 : 1; tapT=n;
+    if(taps>=5){ taps=0; if($('admin').style.display==='none'){ $('adlogin').style.display=''; $('ad-key').value=''; lmsg(''); $('ad-key').focus(); } }
+  });
+  $('ad-cancel').onclick=()=>{ $('adlogin').style.display='none'; $('ad-key').value=''; };
+  $('ad-login').onclick=()=>{
+    const k=$('ad-key').value.trim(); if(!k){ lmsg('Type the admin password','#f87171'); return; }
+    N.saveAdminKey(k); verifying=true; lmsg('Checking…'); N.loadUsers();
+  };
+  $('ad-lock').onclick=()=>{ N.saveAdminKey(''); showAdmin(false); $('ad-list').textContent=''; msg(''); };
+  $('ad-load').onclick=()=>{ msg('Loading…'); N.loadUsers(); };
+  // phone that already logged in before: show the admin tools (the server still checks the password on every action)
+  if(N.adminKey()){ showAdmin(true); verifying=true; N.loadUsers(); }
   function ago(ms){ const s=Math.max(0,Math.round(ms/1000)); if(s<90) return 'online'; if(s<3600) return Math.round(s/60)+' min ago'; if(s<86400) return Math.round(s/3600)+' h ago'; return Math.round(s/86400)+' d ago'; }
   function left(ms){ const s=Math.round(ms/1000), d=Math.floor(s/86400), h=Math.floor(s%86400/3600), m=Math.floor(s%3600/60); return d>0? d+'d '+h+'h' : h>0? h+'h '+m+'m' : m+'m'; }
   function access(u,now){ if(u.exp===-1) return 'Lifetime'; if(!u.exp) return 'No access'; return u.exp>now? left(u.exp-now)+' left' : 'Expired'; }
   const OPTS=[['1 day',1],['3 days',3],['7 days',7],['15 days',15],['1 month',30],['3 months',90],['6 months',180],['1 year',365],['Lifetime',0]];
   window.onUsers=r=>{
     const box=$('ad-list'); box.textContent='';
+    if(verifying){
+      verifying=false;
+      if(!r.ok && /wrong admin key/i.test(r.msg||'')){ N.saveAdminKey(''); showAdmin(false); lmsg('Wrong admin password','#f87171'); return; }
+      if(r.ok){ showAdmin(true); }
+      else if($('admin').style.display==='none'){ lmsg(r.msg||'Could not reach the server','#f87171'); N.saveAdminKey(''); return; }
+    }
     if(!r.ok){ msg(r.msg||'Error','#f87171'); return; }
     msg(r.users.length+' phone(s)');
     r.users.forEach(u=>{
@@ -376,7 +404,7 @@ $('t-paste').onclick=()=>{ const c=N.clipboard(); if(c) $('t-sheet').value=c.tri
       wrap.append(row,ctl); box.appendChild(wrap);
     });
   };
-  $('up-pick').onclick=()=>{ N.saveAdminKey($('ad-key').value.trim()); $('up-msg').style.color='var(--mut)'; $('up-msg').textContent='Choose the APK…'; N.pickApk($('up-notes').value, $('up-force').checked); };
+  $('up-pick').onclick=()=>{ $('up-msg').style.color='var(--mut)'; $('up-msg').textContent='Choose the APK…'; N.pickApk($('up-notes').value, $('up-force').checked); };
   window.onApkPublished=r=>{
     const m=$('up-msg');
     if(r.ok){ m.style.color='var(--ok)'; m.textContent='Published v'+(r.name||r.code)+'. Users will be notified within ~30 s.'; }
