@@ -158,12 +158,15 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (r.width() > dm.widthPixels * 0.25f || r.height() > dm.widthPixels * 0.25f) continue;
             if (Math.abs(r.width() - r.height()) > r.width() * 0.35f) continue;           // roughly round / square
             if (hasLabelInside(n, 0)) continue;                                            // clone cards carry a name
-            float dist = Math.abs(r.centerX() - dm.widthPixels / 2f);
+            // Multiple App: + is at the bottom centre. Clone Master: green round + at the bottom RIGHT.
+            float anchorX = masterMode ? dm.widthPixels * 0.86f : dm.widthPixels / 2f;
+            float dist = Math.abs(r.centerX() - anchorX);
             if (dist > dm.widthPixels * 0.25f) continue;
             if (dist < bestDist) { bestDist = dist; best = n; }
         }
         if (best != null && best.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
         if (best != null) { best.getBoundsInScreen(r); tapAt(r.centerX(), r.centerY()); return; }
+        if (masterMode) { tapAt(dm.widthPixels * Cfg.pct("master_plus_x"), dm.heightPixels * Cfg.pct("master_plus_y")); return; }   // Clone Master: + floats at the bottom right
         tapAt(dm.widthPixels * Cfg.pct("plus_x"), dm.heightPixels * Cfg.pct("plus_y"));   // fallback: where the + sits on screen
     }
 
@@ -258,7 +261,66 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Sign-in failed: open the SAME clone again (the one made for this account) instead of making a new one. */
     void reopenClone(final String label, final String pkg, final Done done) { masterMode = Cfg.cloneMaster(); runClone(label, pkg, done, lastCloneNo); }
 
-    /** true = Clone Master mode: Mako clones already exist in Clone Master, so nothing is cloned - the first Mako icon is just opened. */
+    // ---- Clone Master helpers
+    /** Clone Master's own "add apps" screen (the app list with "Import from file" on top). */
+    private boolean masterAddScreen(java.util.List<AccessibilityNodeInfo> all, String cur) {
+        for (AccessibilityNodeInfo n : all) if (cur.equals(String.valueOf(n.getPackageName())) && labelIs(n, "Import from file", false)) return true;
+        return false;
+    }
+
+    /** Highest number among the small digit-only badges (clone number flag) of Clone Master's cards; 0 = none exposed. */
+    private int masterBadgeMax(java.util.List<AccessibilityNodeInfo> all, String cur) {
+        int max = 0;
+        for (AccessibilityNodeInfo n : all) {
+            if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t == null) continue;
+            String x = t.toString().trim();
+            if (x.matches("\\d{1,3}")) max = Math.max(max, Integer.parseInt(x));
+        }
+        return max;
+    }
+
+    /** Text + position of everything Clone Master draws (the status bar clock is ignored). */
+    private String masterSig(java.util.List<AccessibilityNodeInfo> all, String cur) {
+        StringBuilder sb = new StringBuilder();
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : all) {
+            if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t == null || t.toString().trim().isEmpty()) continue;
+            n.getBoundsInScreen(r);
+            sb.append(t).append('@').append(r.top).append(';');
+        }
+        return sb.toString();
+    }
+
+    /** The magnifier at the top right of the add-apps screen. */
+    private void tapSearchIcon(java.util.List<AccessibilityNodeInfo> all, String cur) {
+        for (AccessibilityNodeInfo n : all) {
+            if (!cur.equals(String.valueOf(n.getPackageName()))) continue;
+            CharSequence d = n.getContentDescription();
+            if (d != null && d.toString().toLowerCase().contains("search")) { clickNode(n); return; }
+        }
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        tapAt(dm.widthPixels * 0.85f, dm.heightPixels * 0.063f);
+    }
+
+    /** Clone Master: the lowest visible "Mako" icon (the list is already scrolled to the bottom = newest clone). */
+    private AccessibilityNodeInfo masterLowestIcon(java.util.List<AccessibilityNodeInfo> all, String cur, String label) {
+        AccessibilityNodeInfo hit = null; android.graphics.Rect hr = new android.graphics.Rect(), br = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : byLabel(all, label, true)) {
+            if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(br);
+            if (br.isEmpty()) continue;
+            if (hit == null || br.top > hr.top + 10 || (Math.abs(br.top - hr.top) <= 10 && br.left < hr.left)) { hit = n; hr.set(br); }
+        }
+        return hit;
+    }
+
+    private String beforeSig;
+
+    /** true = Clone Master mode: after opening Clone Master the green + (bottom right) is tapped, then the same add / search / clone flow runs. */
     private boolean masterMode;
 
     /** Number of the clone made / opened for the current account (0 = none yet). */
@@ -335,36 +397,14 @@ public class EmailAccessibilityService extends AccessibilityService {
         String cur = String.valueOf(rt.getPackageName());
         if (cur.equals(getPackageName())) return false;
         if (step < 5 && pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
-        boolean onSearch = !cloneButtons(all).isEmpty();
-        if (masterMode && step == 0) {                          // Clone Master: open the first "Mako" icon of its list, then the normal Mako flow (step 5) takes over
-            AccessibilityNodeInfo hit = null; android.graphics.Rect hr = new android.graphics.Rect(), br = new android.graphics.Rect();
-            for (AccessibilityNodeInfo n : byLabel(all, label, true)) {
-                n.getBoundsInScreen(br);
-                if (br.isEmpty() || !n.isVisibleToUser()) continue;
-                if (hit == null || br.top < hr.top - 10 || (Math.abs(br.top - hr.top) <= 10 && br.left < hr.left)) { hit = n; hr.set(br); }
-            }
-            if (hit == null) {
-                ++tries;
-                if (tries > 40) { toast(label + " not found in Clone Master"); done.run(false); return true; }
-                return false;
-            }
-            AccessibilityNodeInfo x = hit; while (x != null && !x.isClickable()) x = x.getParent();
-            android.util.DisplayMetrics dm0 = getResources().getDisplayMetrics();
-            boolean small = false;
-            if (x != null) { x.getBoundsInScreen(br); small = br.width() > 0 && br.width() < dm0.widthPixels * 0.40f; }
-            if (!(small && x.performAction(AccessibilityNodeInfo.ACTION_CLICK))) tapAt(hr.centerX(), hr.centerY());
-            lastCloneNo = 1;                                   // so a failed sign-in re-opens this same clone
-            toast("Opened " + label + " in Clone Master");
-            deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
-            tries = 0; step = 5;
-            return false;
-        }
+        boolean onSearch = !cloneButtons(all).isEmpty() || (masterMode && masterAddScreen(all, cur));
         switch (step) {
             case 0:                                             // main screen: remember existing clones, press +
                 if (reuseNo > 0) { resetListScroll(); rescans = 0; tries = 0; step = 4; return false; }   // same clone again: no +, no new clone
                 if (onSearch) { step = 1; return false; }
                 if (!scrollListTick(all)) return false;          // scroll to the bottom first, so we know the highest clone number
-                maxBefore = maxCloneNumber(all, label);
+                maxBefore = masterMode ? masterBadgeMax(all, cur) : maxCloneNumber(all, label);
+                if (masterMode) beforeSig = masterSig(all, cur);
                 resetListScroll(); rescans = 0;
                 tapPlus(all);
                 plusTaps++; tries = 0; step = 1;
@@ -372,6 +412,20 @@ public class EmailAccessibilityService extends AccessibilityService {
             case 1:                                             // wait for the add-apps screen, type the name
                 if (!onSearch) {
                     if (++tries > 5) { tries = 0; if (plusTaps >= 3) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
+                    return false;
+                }
+                if (masterMode) {                                // Clone Master: tap the magnifier, then type the name into the search box
+                    AccessibilityNodeInfo f = null;
+                    for (AccessibilityNodeInfo n : all) if (isField(n)) { f = n; break; }
+                    if (f == null) {
+                        if (tries % 4 == 0) tapSearchIcon(all, cur);
+                        if (++tries > 24) { toast("Search box not found in Clone Master"); done.run(false); return true; }
+                        return false;
+                    }
+                    Bundle a = new Bundle();
+                    a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, label);
+                    f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a);
+                    tries = 0; step = 2;
                     return false;
                 }
                 for (AccessibilityNodeInfo n : all) if (isField(n)) {
@@ -391,12 +445,55 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             case 3: {                                           // press Clone Apps
                 java.util.List<AccessibilityNodeInfo> b = cloneButtons(all);
+                if (masterMode && b.isEmpty()) {                 // Clone Master: ticking Mako may clone at once (back on the main list) or show a confirm button
+                    for (AccessibilityNodeInfo n : all) {
+                        if (isField(n) || !cur.equals(String.valueOf(n.getPackageName()))) continue;
+                        String t = norm(n.getText());
+                        if (t.equals("ok") || t.equals("confirm") || t.equals("clone") || t.equals("start") || t.equals("create")) b.add(n);
+                    }
+                    if (b.isEmpty()) {
+                        if (!masterAddScreen(all, cur)) { tries = 0; step = 4; return false; }   // left the add screen: the clone is being made
+                        if (++tries > 15) { toast("Clone button not found after ticking " + label); done.run(false); return true; }
+                        return false;
+                    }
+                }
                 if (b.isEmpty()) return false;
                 clickNode(b.get(0));
                 tries = 0; step = 4;
                 return false;
             }
             case 4: {                                           // wait for the new clone, scroll down to it, open it
+                if (masterMode) {                                // Clone Master: newest clone = lowest Mako icon once the list is at the bottom
+                    if (onSearch) { if (++tries == 8) { tries = 0; step = 3; } return false; }
+                    if (!scrollListTick(all)) return false;
+                    int badge = masterBadgeMax(all, cur);
+                    if (reuseNo == 0) {                          // a NEW clone must appear first (existing clones are never reused)
+                        boolean fresh = badge > maxBefore || (badge == 0 && maxBefore == 0 && !masterSig(all, cur).equals(beforeSig));
+                        if (!fresh) {
+                            if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }
+                            resetListScroll();
+                            return false;
+                        }
+                    }
+                    AccessibilityNodeInfo icon = masterLowestIcon(all, cur, label);
+                    if (icon == null) {
+                        if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; }
+                        resetListScroll();
+                        return false;
+                    }
+                    android.graphics.Rect br = new android.graphics.Rect(), hr = new android.graphics.Rect();
+                    icon.getBoundsInScreen(hr);
+                    AccessibilityNodeInfo x = icon; while (x != null && !x.isClickable()) x = x.getParent();
+                    boolean small = false;
+                    android.util.DisplayMetrics dm0 = getResources().getDisplayMetrics();
+                    if (x != null) { x.getBoundsInScreen(br); small = br.width() > 0 && br.width() < dm0.widthPixels * 0.40f; }
+                    if (!(small && x.performAction(AccessibilityNodeInfo.ACTION_CLICK))) tapAt(hr.centerX(), hr.centerY());
+                    lastCloneNo = Math.max(1, badge);
+                    toast("Opened " + label + " clone in Clone Master");
+                    deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
+                    tries = 0; step = 5;
+                    return false;
+                }
                 if (reuseNo > 0) {                               // re-open the SAME clone (found by its number while scrolling the list)
                     AccessibilityNodeInfo hit = null;
                     for (AccessibilityNodeInfo c : cloneItems(all, label)) if (cloneNumber(c) == reuseNo) { hit = c; break; }

@@ -424,3 +424,9 @@ Balance of a phone = **earned** (claimed mother accounts) **+ adjustments - payo
   * **Clone Master**: PLAY opens the **Clone Master** app, taps the first **Mako** icon of its list (no cloning, no + button) and then the same Mako flow runs (Google login, mail / password, bind code, repeat).
 * The choice is kept when you press *Reset all* (that only resets the speeds). Recents / Force stop clean-up also handles the chosen app.
 * versionCode 74 / 2.74.
+
+## v2.7
+Clone Master mode: after Clone Master opens, the service now taps its green round + button (bottom right), then runs the normal add / search / Clone flow. Re-opening the same clone after a failed sign-in still opens the first Mako icon.
+
+## v2.8
+Clone Master flow: + (bottom right) -> magnifier -> types "Mako" -> taps the Mako result (and Clone/OK if a confirm button shows) -> back on the list scrolls to the bottom and opens the NEWEST Mako clone (the clone number badge / list change proves it is new). Re-open after a failed sign-in opens the lowest (newest) Mako again. Everything after opening Mako is the same as Multiple App.

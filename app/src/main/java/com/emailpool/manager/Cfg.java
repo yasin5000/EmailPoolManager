@@ -53,6 +53,8 @@ final class Cfg {
             case "drag_to":      return 18f;
             case "plus_x":       return 50f;
             case "plus_y":       return 88.6f;
+            case "master_plus_x": return 86.3f;   // Clone Master: green + button, bottom right
+            case "master_plus_y": return 91.4f;
             case "google_x":     return 50f;
             case "google_y":     return 68.5f;
             case "close_x":      return 30f;
