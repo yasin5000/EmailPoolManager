@@ -119,6 +119,8 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 </header>
 <div id="main">
 
+<div id="upd-chk" class="hint" style="padding:2px 6px;opacity:.7"></div>
+
 <div class="card" id="upd" hidden>
   <div class="lic-top"><h2>Update available</h2><span id="upd-ver" class="pill on"></span></div>
   <div class="sub" id="upd-notes"></div>
@@ -365,6 +367,7 @@ window.onNative = ()=>{ render(); renderTally(); renderUpd(); };
 function renderUpd(){
   if(!N.updateInfo) return;
   let u; try{ u=JSON.parse(N.updateInfo()); }catch(e){ return; }
+  $('upd-chk').textContent=u.chk?('Update check: '+u.chk):'';
   $('upd').hidden=!u.avail;
   if(!u.avail) return;
   $('upd-ver').textContent='v'+(u.name||u.code);
@@ -378,6 +381,7 @@ function renderUpd(){
   $('upd-msg').textContent=u.msg||'';
 }
 $('upd-go').onclick=()=>{ N.startUpdate(); setTimeout(renderUpd,300); };
+$('upd-chk').onclick=()=>{ if(N.checkUpdate){ N.checkUpdate(); setTimeout(renderUpd,2500); } };
 
 
 function renderTally(){

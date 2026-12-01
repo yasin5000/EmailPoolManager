@@ -45,6 +45,7 @@ public class MainActivity extends Activity {
     private final Runnable remoteTick = new Runnable() {
         @Override public void run() {
             final android.content.Context app = getApplicationContext();
+            new Thread(() -> Updater.check(app, false)).start();   // update check on its own thread
             new Thread(() -> Remote.pull(app)).start();
             h.postDelayed(this, 30_000);
         }
@@ -216,6 +217,7 @@ public class MainActivity extends Activity {
             Updater.start(this);                                // user just allowed "install unknown apps": go on
         final android.content.Context appc = getApplicationContext();
         new Thread(() -> Updater.check(appc, true)).start();
+        UpdateJob.schedule(appc);                               // keeps checking every ~15 min even when the app is closed
     }
 
     /** Retries YES emails that could not be written to the Google Sheet yet. */

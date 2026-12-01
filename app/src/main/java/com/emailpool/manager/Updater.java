@@ -46,6 +46,7 @@ final class Updater {
     static volatile String msg = "";
     private static volatile boolean busy;
     private static long lastCheck;
+    static volatile String lastChk = "";
 
     private Updater() { }
 
@@ -78,7 +79,7 @@ final class Updater {
             return new JSONObject().put("avail", available(c)).put("cur", installedCode(c)).put("curName", installedName(c))
                     .put("code", p.getInt("code", 0)).put("name", p.getString("name", ""))
                     .put("notes", p.getString("notes", "")).put("force", p.getBoolean("force", false))
-                    .put("state", state).put("pct", pct).put("msg", msg);
+                    .put("state", state).put("pct", pct).put("msg", msg).put("chk", lastChk);
         } catch (Exception e) { return new JSONObject(); }
     }
 
@@ -86,7 +87,7 @@ final class Updater {
 
     /** Asks the server for the published version (throttled to once per 25 s unless {@code now}). Shows the notification once per version. */
     static synchronized void check(Context ctx, boolean now) {
-        if (!LicenseServer.configured()) return;
+        if (!LicenseServer.configured()) { lastChk = "No server URL in this app"; return; }
         long t = SystemClock.elapsedRealtime();
         if (!now && lastCheck != 0 && t - lastCheck < 25_000) return;
         lastCheck = t;
@@ -94,10 +95,14 @@ final class Updater {
         try {
             Map<String, String> q = new LinkedHashMap<>();
             q.put("a", "u_check");
+            q.put("t", String.valueOf(System.currentTimeMillis()));   // never answered from a cache
             JSONObject r = LicenseServer.get(q);
-            if (!r.optBoolean("ok")) return;
+            if (!r.optBoolean("ok")) { lastChk = "Server did not know u_check - deploy a NEW version of the Apps Script (" + r.optString("msg", r.optString("code")) + ")"; return; }
             SharedPreferences p = sp(c);
             int code = r.optInt("code");
+            if (code <= 0 || r.optString("url").isEmpty()) lastChk = "Server has no update published yet";
+            else lastChk = "Installed v" + installedCode(c) + ", server has v" + code + (code > installedCode(c) ? " - update available" : " - up to date");
+            lastChk += " (" + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(new java.util.Date()) + ")";
             boolean changed = p.getInt("code", 0) != code || !p.getString("url", "").equals(r.optString("url"));
             p.edit().putInt("code", code).putString("name", r.optString("name")).putString("notes", r.optString("notes"))
                     .putBoolean("force", r.optBoolean("force")).putString("url", r.optString("url")).apply();
@@ -112,7 +117,9 @@ final class Updater {
                 if (!busy && !"idle".equals(state)) { state = "idle"; pct = 0; msg = ""; }
             }
             if (changed) QueueBus.changed();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            lastChk = "Update check failed: " + (e.getMessage() == null ? "no connection" : e.getMessage());
+        }
     }
 
     private static void channel(Context c) {

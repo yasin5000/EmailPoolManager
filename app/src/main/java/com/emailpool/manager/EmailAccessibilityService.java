@@ -199,12 +199,18 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void resetListScroll() { cSig = null; cSame = 0; cSwipes = 0; }
 
+    /** true when something on screen can scroll (a real list); false on plain pages like "Go to install". */
+    private boolean hasScrollable(java.util.List<AccessibilityNodeInfo> all) {
+        for (AccessibilityNodeInfo n : all) if (n.isScrollable() && n.isVisibleToUser()) return true;
+        return false;
+    }
+
     /** Called once per poll tick: scrolls the clone list one step further down. Returns true when the bottom is reached. */
     private boolean scrollListTick(java.util.List<AccessibilityNodeInfo> all) {
-        String sig = screenSig();
+        String sig = (masterMode && !all.isEmpty()) ? masterSig(all, String.valueOf(all.get(0).getPackageName())) : screenSig();
         cSame = (cSig != null && sig.equals(cSig)) ? cSame + 1 : 0;
         cSig = sig;
-        if (cSame >= 2 || cSwipes >= 30) return true;                 // same screen twice in a row = bottom
+        if (cSame >= 2 || cSwipes >= (masterMode ? 15 : 30)) return true;                 // same screen twice in a row = bottom
         cSwipes++;
         boolean done = false;
         AccessibilityNodeInfo best = null;
@@ -318,6 +324,30 @@ public class EmailAccessibilityService extends AccessibilityService {
         return hit;
     }
 
+    /** The label icon that sits in the card whose number badge is exactly 'no' (first icon below that badge). */
+    private AccessibilityNodeInfo masterIconForBadge(java.util.List<AccessibilityNodeInfo> all, String cur, String label, int no) {
+        android.graphics.Rect br = new android.graphics.Rect(), ir = new android.graphics.Rect();
+        int badgeTop = -1;
+        for (AccessibilityNodeInfo n : all) {
+            if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser() || n.getText() == null) continue;
+            if (n.getText().toString().trim().equals(String.valueOf(no))) { n.getBoundsInScreen(br); badgeTop = br.top; break; }
+        }
+        if (badgeTop < 0) return null;
+        int nextBadgeTop = Integer.MAX_VALUE;
+        for (AccessibilityNodeInfo n : all) {
+            if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser() || n.getText() == null) continue;
+            if (n.getText().toString().trim().matches("\\d{1,3}")) { n.getBoundsInScreen(br); if (br.top > badgeTop + 20 && br.top < nextBadgeTop) nextBadgeTop = br.top; }
+        }
+        AccessibilityNodeInfo hit = null; int hitTop = Integer.MAX_VALUE, hitLeft = Integer.MAX_VALUE;
+        for (AccessibilityNodeInfo n : byLabel(all, label, true)) {
+            if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(ir);
+            if (ir.isEmpty() || ir.top < badgeTop - 5 || ir.top >= nextBadgeTop) continue;
+            if (ir.top < hitTop - 10 || (Math.abs(ir.top - hitTop) <= 10 && ir.left < hitLeft)) { hit = n; hitTop = ir.top; hitLeft = ir.left; }
+        }
+        return hit;
+    }
+
     private String beforeSig;
 
     /** true = Clone Master mode: after opening Clone Master the green + (bottom right) is tapped, then the same add / search / clone flow runs. */
@@ -402,7 +432,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             case 0:                                             // main screen: remember existing clones, press +
                 if (reuseNo > 0) { resetListScroll(); rescans = 0; tries = 0; step = 4; return false; }   // same clone again: no +, no new clone
                 if (onSearch) { step = 1; return false; }
-                if (!scrollListTick(all)) return false;          // scroll to the bottom first, so we know the highest clone number
+                if (masterMode) {                                // Clone Master: whatever page opened (list, "Go to install", ad ...), tap the + at once
+                    if (hasScrollable(all) && !masterAddScreen(all, cur)) { if (!scrollListTick(all)) return false; }   // real list: go to the bottom so the highest clone number is known; plain page: no wait
+                } else if (!scrollListTick(all)) return false;   // scroll to the bottom first, so we know the highest clone number
                 maxBefore = masterMode ? masterBadgeMax(all, cur) : maxCloneNumber(all, label);
                 if (masterMode) beforeSig = masterSig(all, cur);
                 resetListScroll(); rescans = 0;
@@ -411,7 +443,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             case 1:                                             // wait for the add-apps screen, type the name
                 if (!onSearch) {
-                    if (++tries > 5) { tries = 0; if (plusTaps >= 3) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
+                    if (++tries > 5) { tries = 0; if (plusTaps >= (masterMode ? 8 : 3)) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
                     return false;
                 }
                 if (masterMode) {                                // Clone Master: tap the magnifier, then type the name into the search box
@@ -438,6 +470,14 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             case 2: {                                           // tick the app in the filtered list
                 java.util.List<AccessibilityNodeInfo> hit = byLabel(all, label, true);
+                if (masterMode) {                                // ignore the keyboard's "Mako" suggestion and anything outside Clone Master
+                    android.graphics.Rect hb = new android.graphics.Rect();
+                    java.util.Iterator<AccessibilityNodeInfo> it = hit.iterator();
+                    while (it.hasNext()) {
+                        AccessibilityNodeInfo h = it.next(); h.getBoundsInScreen(hb);
+                        if (!cur.equals(String.valueOf(h.getPackageName())) || !h.isVisibleToUser() || hb.top < getResources().getDisplayMetrics().heightPixels * 0.12f) it.remove();
+                    }
+                }
                 if (hit.isEmpty()) { if (++tries > 10) { toast(label + " not found in the list"); done.run(false); return true; } return false; }
                 clickNode(hit.get(0));
                 tries = 0; step = 3;
@@ -449,11 +489,14 @@ public class EmailAccessibilityService extends AccessibilityService {
                     for (AccessibilityNodeInfo n : all) {
                         if (isField(n) || !cur.equals(String.valueOf(n.getPackageName()))) continue;
                         String t = norm(n.getText());
-                        if (t.equals("ok") || t.equals("confirm") || t.equals("clone") || t.equals("start") || t.equals("create")) b.add(n);
+                        if (t.equals("ok") || t.equals("confirm") || t.equals("clone") || t.equals("start") || t.equals("create") || t.equals("add")
+                                || t.equals("yes") || t.equals("continue") || t.equals("clone now") || t.equals("add clone")
+                                || (t.startsWith("clone") && !t.equals("clone master") && t.length() < 16)) b.add(n);
                     }
                     if (b.isEmpty()) {
                         if (!masterAddScreen(all, cur)) { tries = 0; step = 4; return false; }   // left the add screen: the clone is being made
-                        if (++tries > 15) { toast("Clone button not found after ticking " + label); done.run(false); return true; }
+                        if (tries % 5 == 4 && tries < 14) { java.util.List<AccessibilityNodeInfo> again = byLabel(all, label, true); again.removeIf(h -> !cur.equals(String.valueOf(h.getPackageName()))); if (!again.isEmpty()) { clickNode(again.get(0)); } }   // the tap did not register: tap the Mako row again
+                        if (++tries > 15) { toast("Clone button not found after ticking " + label + " | " + masterSig(all, cur)); done.run(false); return true; }
                         return false;
                     }
                 }
@@ -475,7 +518,9 @@ public class EmailAccessibilityService extends AccessibilityService {
                             return false;
                         }
                     }
-                    AccessibilityNodeInfo icon = masterLowestIcon(all, cur, label);
+                    int want = reuseNo > 0 ? reuseNo : badge;     // the clone made for this account (reopen = the same number)
+                    AccessibilityNodeInfo icon = want > 0 ? masterIconForBadge(all, cur, label, want) : null;
+                    if (icon == null) icon = masterLowestIcon(all, cur, label);   // number not exposed: newest = lowest
                     if (icon == null) {
                         if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; }
                         resetListScroll();
@@ -488,8 +533,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                     android.util.DisplayMetrics dm0 = getResources().getDisplayMetrics();
                     if (x != null) { x.getBoundsInScreen(br); small = br.width() > 0 && br.width() < dm0.widthPixels * 0.40f; }
                     if (!(small && x.performAction(AccessibilityNodeInfo.ACTION_CLICK))) tapAt(hr.centerX(), hr.centerY());
-                    lastCloneNo = Math.max(1, badge);
-                    toast("Opened " + label + " clone in Clone Master");
+                    lastCloneNo = Math.max(1, want);
+                    toast("Opened " + label + " clone " + want + " in Clone Master");
                     deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
                     tries = 0; step = 5;
                     return false;
@@ -781,7 +826,7 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
     void closeAppViaRecents(final Done done) {
         final int token = ++findToken;
-        recentsLastX = -1; recentsLastY = -1; recentsSame = 0;
+        recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0;
         performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
         postS(() -> {
             if (token != findToken) { resetBusy = false; return; }
@@ -791,7 +836,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private float recentsLastX = -1, recentsLastY = -1;
-    private int recentsSame;
+    private int recentsSame, recentsReopen;
     private AccessibilityNodeInfo recentNode;
 
     /** Asks the card (or one of its parents) to dismiss itself - works on phones where the swipe gesture is ignored. */
@@ -816,7 +861,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         if (card != null) {
             if (closed >= 15) { recentsGoHome(token, done); return; }             // safety: never loop forever
-            float x = card.centerX(), y = card.centerY();
+            float x = Math.max(dm.widthPixels * 0.1f, Math.min(card.centerX(), dm.widthPixels * 0.9f));
+            float y = Math.max(dm.heightPixels * 0.2f, Math.min(card.centerY(), dm.heightPixels * 0.8f));
             // same card still at the same place as the last try = the last swipe did not remove it: try another way
             if (Math.abs(x - recentsLastX) < 25 && Math.abs(y - recentsLastY) < 25) recentsSame++; else recentsSame = 0;
             recentsLastX = x; recentsLastY = y;
@@ -853,6 +899,15 @@ public class EmailAccessibilityService extends AccessibilityService {
                         @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
                     }, null);
             if (!ok) recentsGoHome(token, done);
+            return;
+        }
+        if (!recentsOpen()) {                                                     // Recents is NOT on screen: never swipe / scroll blindly, open it again
+            if (recentsReopen++ < 2) {
+                performGlobalAction(GLOBAL_ACTION_HOME);
+                postS(() -> { performGlobalAction(GLOBAL_ACTION_RECENTS); postS(() -> recentsStep(token, 0, scrolls, closed, done), 1500); }, 800);
+                return;
+            }
+            recentsGoHome(token, done);
             return;
         }
         if (looks < 3) {                                                          // Recents may still be animating in: look again
@@ -966,6 +1021,40 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!ok) postS(after, 900);
     }
 
+    private String homePkg;
+
+    /** Packages that draw the Recents screen: the home launcher and System UI (never the clone apps or this tool). */
+    private boolean isRecentsPkg(String pkg) {
+        if (pkg == null || pkg.equals(getPackageName())) return false;
+        if (homePkg == null) {
+            try {
+                android.content.pm.ResolveInfo ri = getPackageManager().resolveActivity(
+                        new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME),
+                        android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+                homePkg = ri != null && ri.activityInfo != null ? ri.activityInfo.packageName : "";
+            } catch (Exception e) { homePkg = ""; }
+        }
+        String l = pkg.toLowerCase();
+        return pkg.equals(homePkg) || l.startsWith("com.android.systemui") || l.contains("launcher") || l.contains("quickstep") || l.contains("recents");
+    }
+
+    /** true when a Recents-drawing window is on screen (so a swipe cannot land inside a running app). */
+    private boolean recentsOpen() {
+        for (AccessibilityNodeInfo n : allWindowNodes()) if (isRecentsPkg(String.valueOf(n.getPackageName()))) return true;
+        return false;
+    }
+
+    /** The card title is exactly the app name (some launchers append ", 2 minutes ago"). */
+    private static boolean recentTitle(AccessibilityNodeInfo n, String label) {
+        String l = norm(label);
+        for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            String t = norm(c);
+            if (t.isEmpty()) continue;
+            if (t.equals(l) || t.startsWith(l + ",")) return true;
+        }
+        return false;
+    }
+
     /** The Recents card (screen rect) of "Multiple App" / "Mako", or null. Prefers the card nearest the screen centre. */
     private android.graphics.Rect findRecentCard() {
         try {
@@ -976,7 +1065,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             float bestDist = Float.MAX_VALUE;
             for (AccessibilityNodeInfo n : allWindowNodes()) {
                 if (isField(n)) continue;
-                if (!(labelIs(n, "Multiple App", false) || labelIs(n, "Clone Master", false) || labelIs(n, "Mako", false))) continue;
+                if (!isRecentsPkg(String.valueOf(n.getPackageName()))) continue;             // never the app itself / Clone Master / any other window
+                if (!(recentTitle(n, "Multiple App") || recentTitle(n, "Clone Master") || recentTitle(n, "Mako"))) continue;
                 android.graphics.Rect r = new android.graphics.Rect();
                 n.getBoundsInScreen(r);
                 if (r.isEmpty() || r.centerX() < 0 || r.centerX() > dm.widthPixels

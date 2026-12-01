@@ -45,10 +45,10 @@ final class Remote {
     static synchronized int pull(Context c) {
         if (!LicenseServer.configured()) return -1;
         Context app = c.getApplicationContext();
+        Updater.check(app, false);                              // FIRST: a slow / failing call below must never hide a new app version
         flushMothers(app);                                      // YES emails the admin has not received yet
         mine(app);                                              // claimed mother accounts + balance
         myAccounts(app);                                        // accounts with status (pending / working / paid / rejected) + balance
-        Updater.check(app, false);                              // new app version published by the admin? (notification + card)
         int total = 0;
         try {
             for (int round = 0; round < 20; round++) {

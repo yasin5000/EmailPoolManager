@@ -155,6 +155,8 @@ public class OverlayService extends Service {
 
     /** Keeps the notification's time-left fresh and shuts the tool down the moment the key runs out. */
     private void tick() {
+        final android.content.Context appU = getApplicationContext();
+        new Thread(() -> Updater.check(appU, false)).start();     // own update check: independent of Remote.pull and of the licence
         LicenseManager.Status s = LicenseManager.status(this);
         if (s.state != LicenseManager.ACTIVE) { expire(); return; }
         long nowMs = SystemClock.elapsedRealtime();
