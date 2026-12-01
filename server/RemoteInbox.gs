@@ -30,6 +30,11 @@ function handleRemote(e) {
       case 'r_mlist':  return rJson_(rMList_(p));    // admin: list of mother accounts
       case 'r_mclaim': return rJson_(rMClaim_(p));   // admin: claim one -> adds the rate to its owner's balance
       case 'r_mrate':  return rJson_(rMRate_(p));    // admin: amount credited per claim
+      case 'r_munclaim': return rJson_(rMUnclaim_(p)); // admin: undo a claim
+      case 'r_blist':  return rJson_(rBList_(p));    // admin: every phone with earned / adjusted / paid / balance
+      case 'r_badj':   return rJson_(rBAdj_(p));     // admin: add or subtract an amount on one phone
+      case 'r_bpay':   return rJson_(rBPay_(p));     // admin: pay out (reduces the balance)
+      case 'r_bhist':  return rJson_(rBHist_(p));    // admin: ledger of one phone
     }
     return rJson_({ok: false, msg: 'Unknown action'});
   } catch (err) {
@@ -194,20 +199,13 @@ function rMAdd_(p) {
   return {ok: true};
 }
 
-/** Phone: its own totals. balance = sum of the amounts of its CLAIMED mother accounts. */
+/** Phone: its own totals. balance = earned (claimed mothers) + adjustments - payouts. */
 function rMine_(p) {
   var d = String(p.d || '');
-  var sh = rMS_(rSS_());
-  var last = sh.getLastRow();
-  var total = 0, claimed = 0, bal = 0;
-  if (last > 1) {
-    sh.getRange(2, 4, last - 1, 4).getValues().forEach(function (r) {
-      if (String(r[0]) !== d) return;
-      total++;
-      if (String(r[2]) === 'yes') { claimed++; bal += Number(r[3]) || 0; }
-    });
-  }
-  return {ok: true, total: total, claimed: claimed, balance: bal};
+  var t = rTotals_()[d] || rZero_();
+  var hist = rLedger_().filter(function (r) { return r.d === d; }).slice(-15).reverse();
+  return {ok: true, total: t.total, claimed: t.claimed, earned: t.earned, adj: t.adj, paid: t.paid,
+          balance: t.earned + t.adj - t.paid, hist: hist};
 }
 
 /** Admin: newest first (max 300). */
@@ -240,6 +238,11 @@ function rMClaim_(p) {
     var row = i + 2;
     if (String(sh.getRange(row, 6).getValue()) === 'yes') return {ok: true, dup: true, amount: Number(sh.getRange(row, 7).getValue()) || 0};
     var rate = rMRateGet_();
+    if (String(p.v || '') !== '') {               // admin typed an amount for this one claim
+      var cv = Number(p.v);
+      if (isNaN(cv) || cv < 0 || cv > 1000000) return {ok: false, msg: 'Bad amount'};
+      rate = cv;
+    }
     sh.getRange(row, 6, 1, 3).setValues([['yes', rate, Date.now()]]);
     return {ok: true, amount: rate};
   }
@@ -253,4 +256,121 @@ function rMRate_(p) {
   if (isNaN(v) || v < 0 || v > 1000000) return {ok: false, msg: 'Bad amount'};
   PropertiesService.getScriptProperties().setProperty('M_RATE', String(v));
   return {ok: true, rate: v};
+}
+
+
+/** Admin: undo a claim (the amount leaves the owner's earned total). */
+function rMUnclaim_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var email = String(p.e || '').trim().toLowerCase();
+  var sh = rMS_(rSS_());
+  var last = sh.getLastRow();
+  if (last < 2) return {ok: false, msg: 'Not found'};
+  var col = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = 0; i < col.length; i++) {
+    if (String(col[i][0]).trim().toLowerCase() !== email) continue;
+    sh.getRange(i + 2, 6, 1, 3).setValues([['', 0, '']]);
+    return {ok: true};
+  }
+  return {ok: false, msg: 'Not found'};
+}
+
+// ---------------------------------------------------------------- balance ledger
+// Sheet "ledger" (auto-created):  A ts | B device | C type (adj / pay) | D amount | E note
+//   adj = admin adds (+) or subtracts (-) an amount, pay = admin paid the phone out (reduces the balance)
+// balance = sum of claimed mother amounts + sum(adj) - sum(pay)
+
+function rLS_(ss) {
+  var sh = ss.getSheetByName('ledger');
+  if (!sh) {
+    sh = ss.insertSheet('ledger');
+    sh.appendRow(['ts', 'device', 'type', 'amount', 'note']);
+    sh.getRange('B:B').setNumberFormat('@');
+    sh.getRange('E:E').setNumberFormat('@');
+  }
+  return sh;
+}
+
+function rZero_() { return {total: 0, claimed: 0, earned: 0, adj: 0, paid: 0}; }
+
+function rLedger_() {
+  var sh = rLS_(rSS_());
+  var last = sh.getLastRow();
+  var rows = last > 1 ? sh.getRange(2, 1, last - 1, 5).getValues() : [];
+  return rows.map(function (r) {
+    return {ts: Number(r[0]) || 0, d: String(r[1]), t: String(r[2]), a: Number(r[3]) || 0, n: String(r[4] || '')};
+  });
+}
+
+/** {deviceId: {total, claimed, earned, adj, paid}} */
+function rTotals_() {
+  var map = {};
+  function g(d) { return map[d] || (map[d] = rZero_()); }
+  var ms = rMS_(rSS_());
+  var last = ms.getLastRow();
+  if (last > 1) {
+    ms.getRange(2, 4, last - 1, 4).getValues().forEach(function (r) {
+      var t = g(String(r[0]));
+      t.total++;
+      if (String(r[2]) === 'yes') { t.claimed++; t.earned += Number(r[3]) || 0; }
+    });
+  }
+  rLedger_().forEach(function (l) {
+    var t = g(l.d);
+    if (l.t === 'adj') t.adj += l.a;
+    else if (l.t === 'pay') t.paid += l.a;
+  });
+  return map;
+}
+
+/** Admin: every phone with its numbers, biggest balance first. */
+function rBList_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var tot = rTotals_();
+  var names = {};
+  rDevices_(rSS_()).rows.forEach(function (r) { names[String(r[0])] = String(r[1]); });
+  var ids = {};
+  Object.keys(tot).forEach(function (k) { ids[k] = 1; });
+  Object.keys(names).forEach(function (k) { ids[k] = 1; });
+  var items = Object.keys(ids).map(function (id) {
+    var t = tot[id] || rZero_();
+    return {id: id, name: names[id] || '', total: t.total, claimed: t.claimed, earned: t.earned,
+            adj: t.adj, paid: t.paid, balance: t.earned + t.adj - t.paid};
+  });
+  items.sort(function (a, b) { return b.balance - a.balance; });
+  var sum = 0, paid = 0;
+  items.forEach(function (i) { sum += i.balance; paid += i.paid; });
+  return {ok: true, rate: rMRateGet_(), owed: sum, paid: paid, items: items.slice(0, 300)};
+}
+
+/** Admin: +/- amount on one phone (v may be negative). */
+function rBAdj_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var d = String(p.d || ''), v = Number(p.v);
+  if (!d) return {ok: false, msg: 'No phone'};
+  if (isNaN(v) || v === 0 || Math.abs(v) > 1000000) return {ok: false, msg: 'Bad amount'};
+  rLS_(rSS_()).appendRow([Date.now(), d, 'adj', v, String(p.note || '').substring(0, 80)]);
+  var t = rTotals_()[d] || rZero_();
+  return {ok: true, balance: t.earned + t.adj - t.paid};
+}
+
+/** Admin: pay out v (> 0) to a phone. Cannot be more than its balance. */
+function rBPay_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var d = String(p.d || ''), v = Number(p.v);
+  if (!d) return {ok: false, msg: 'No phone'};
+  if (isNaN(v) || v <= 0 || v > 1000000) return {ok: false, msg: 'Bad amount'};
+  var t = rTotals_()[d] || rZero_();
+  var bal = t.earned + t.adj - t.paid;
+  if (v > bal + 0.0001) return {ok: false, msg: 'More than the balance (' + bal + ')'};
+  rLS_(rSS_()).appendRow([Date.now(), d, 'pay', v, String(p.note || '').substring(0, 80)]);
+  return {ok: true, balance: bal - v};
+}
+
+/** Admin: ledger of one phone, newest first (max 50). */
+function rBHist_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var d = String(p.d || '');
+  var hist = rLedger_().filter(function (r) { return r.d === d; }).slice(-50).reverse();
+  return {ok: true, d: d, hist: hist};
 }

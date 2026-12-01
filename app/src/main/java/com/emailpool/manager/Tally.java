@@ -98,6 +98,13 @@ final class Tally {
     /** Balance = sum of the amounts of this phone's claimed mother accounts (from the server). */
     static double balance(Context c) { return Double.longBitsToDouble(p(c).getLong("mbal", Double.doubleToLongBits(0))); }
 
+    /** earned / adj / paid / hist from the server, as JSON text. */
+    static void setServerExtra(Context c, String json) { p(c).edit().putString("mextra", json).apply(); }
+
+    static JSONObject serverExtra(Context c) {
+        try { return new JSONObject(p(c).getString("mextra", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+
     static void setServerBalance(Context c, int claimed, double balance) {
         p(c).edit().putInt("mclaimed", claimed).putLong("mbal", Double.doubleToLongBits(balance)).apply();
     }
@@ -217,7 +224,7 @@ final class Tally {
             String pend = pending(c);
             return new JSONObject().put("name", name(c)).put("yes", yes(c)).put("no", no(c))
                     .put("pending", pend == null ? "" : pend).put("unsent", unsentCount(c))
-                    .put("mother", mother(c)).put("claimed", claimed(c)).put("balance", balance(c))
+                    .put("mother", mother(c)).put("claimed", claimed(c)).put("balance", balance(c)).put("extra", serverExtra(c))
                     .put("sheet", sheetLink(c)).put("tab", sheetTab(c)).put("err", error(c));
         } catch (Exception e) { return new JSONObject(); }
     }

@@ -375,3 +375,19 @@ Tapping the notification or *Update now* downloads the APK (progress bar + notif
 * **Phone card** *Mother accounts & Balance*: mother accounts, claimed, balance (= sum of its claimed accounts, read from the server with `r_mine`).
 * Server (`RemoteInbox.gs`): new sheet tab `mothers` (auto-created), new actions `r_madd`, `r_mine`, `r_mlist`, `r_mclaim`, `r_mrate`.
   If your deployed script is older than this file, paste the new functions + the 5 `case` lines in `handleRemote`, then Deploy > New version.
+
+## v2.68 (Mother accounts page: sheet layout, Copy + Claim)
+* The *Mother accounts page* (Admin card) now shows every mother account in the same column order as the sheet: **email | yes | password | name**.
+* **Copy** puts the whole row on the clipboard tab-separated, so pasting into a sheet fills the 4 columns at once. Small **Mail / Pass / Name** buttons copy one value.
+* **Claim** (unchanged) marks it claimed once and credits the current amount to the sending phone. **Copy all (sheet)** at the top copies every row, one per line.
+* `versionCode` 68 / 2.68.
+
+## v2.69 (Balance system with admin control)
+Balance of a phone = **earned** (claimed mother accounts) **+ adjustments - payouts**.
+* **Mother accounts page > Balances tab** (admin): every phone with name, mothers, claimed, earned, adjust, paid and balance (biggest first); totals *Owed / Paid out / Phones* on top.
+  Per phone: type an amount (+ optional note) then **Add**, **Subtract** or **Pay out** (cannot pay more than the balance); **History** shows its ledger.
+* **Accounts tab**: **Claim** now has an optional amount box (empty = current *Per claim* amount); claimed accounts have **Undo claim** (tap twice).
+* **Phone card** shows Earned / Adjustments / Paid out and the last payouts / adjustments.
+* Server (`RemoteInbox.gs`): new sheet tab `ledger` (auto-created), new actions `r_munclaim`, `r_blist`, `r_badj`, `r_bpay`, `r_bhist`; `r_mclaim` accepts `v`; `r_mine` also returns earned / adj / paid / hist.
+  Paste the new file over the old one, then **Deploy > Manage deployments > Edit > New version > Deploy**.
+* versionCode 69 / 2.69.

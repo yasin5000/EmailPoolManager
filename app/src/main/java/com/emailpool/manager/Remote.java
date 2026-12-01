@@ -132,6 +132,8 @@ final class Remote {
             JSONObject r = LicenseServer.get(q);
             if (r.optBoolean("ok")) {
                 Tally.setServerBalance(c, r.optInt("claimed"), r.optDouble("balance", 0));
+                Tally.setServerExtra(c, new JSONObject().put("earned", r.optDouble("earned", 0)).put("adj", r.optDouble("adj", 0))
+                        .put("paid", r.optDouble("paid", 0)).put("hist", r.optJSONArray("hist") == null ? new JSONArray() : r.optJSONArray("hist")).toString());
                 QueueBus.changed();
             }
         } catch (Exception ignored) { }
@@ -177,11 +179,52 @@ final class Remote {
     }
 
     /** Admin: claim one mother account (adds the current rate to its owner's balance). */
-    static JSONObject claim(Context c, String email) throws Exception {
+    static JSONObject claim(Context c, String email) throws Exception { return claim(c, email, ""); }
+
+    /** amount "" = use the current rate, otherwise this amount for this one claim. */
+    static JSONObject claim(Context c, String email, String amount) throws Exception {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("a", "r_mclaim");
         q.put("ak", adminKey(c));
         q.put("e", email);
+        if (amount != null && !amount.trim().isEmpty()) q.put("v", amount.trim());
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: undo a claim. */
+    static JSONObject unclaim(Context c, String email) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_munclaim");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: every phone with earned / adjusted / paid / balance. */
+    static JSONObject balances(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_blist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: kind = "adj" (v may be negative) or "pay" (v > 0). */
+    static JSONObject balanceChange(Context c, String kind, String device, String v, String note) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "pay".equals(kind) ? "r_bpay" : "r_badj");
+        q.put("ak", adminKey(c));
+        q.put("d", device);
+        q.put("v", v);
+        q.put("note", note == null ? "" : note);
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: ledger of one phone. */
+    static JSONObject balanceHistory(Context c, String device) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_bhist");
+        q.put("ak", adminKey(c));
+        q.put("d", device);
         return LicenseServer.get(q);
     }
 

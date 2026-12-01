@@ -502,6 +502,61 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** Claim with an amount typed by the admin ("" = current rate). Answer in window.onMClaim(json). */
+        @JavascriptInterface public void claimMotherAmt(final String email, final String amount) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.claim(app, email, amount).put("e", email).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onMClaim", json);
+            }).start();
+        }
+
+        /** Undo a claim. Answer in window.onMUnclaim(json). */
+        @JavascriptInterface public void unclaimMother(final String email) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.unclaim(app, email).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onMUnclaim", json);
+            }).start();
+        }
+
+        /** Admin: all phones with balances. Answer in window.onBalances(json). */
+        @JavascriptInterface public void loadBalances() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.balances(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onBalances", json);
+            }).start();
+        }
+
+        /** kind "adj" or "pay". Answer in window.onBalChange(json). */
+        @JavascriptInterface public void changeBalance(final String kind, final String device, final String value, final String note) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.balanceChange(app, kind, device, value, note).put("d", device).put("k", kind).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onBalChange", json);
+            }).start();
+        }
+
+        /** Answer in window.onBalHist(json). */
+        @JavascriptInterface public void loadBalanceHistory(final String device) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.balanceHistory(app, device).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onBalHist", json);
+            }).start();
+        }
+
         /** Answer in window.onMRate(json). */
         @JavascriptInterface public void setMotherRate(final double v) {
             final android.content.Context app = getApplicationContext();
