@@ -350,3 +350,7 @@ On "Couldn't sign you in / 2-Step Verification policy / Contact your admin":
 * **TRY AGAIN** is pressed (node click, then real taps, max 3) and the usual sign-in chain (COPY MAIL / PASTE / NEXT) enters the next mail on Google's sign-in screen. No app restart.
 * only if TRY AGAIN does not leave the block screen after 3 presses: close the app and open the SAME clone with the next mail (v2.58 behaviour).
 All other problems still retry the same mail in the same clone.
+
+## v2.60 (YES counter + CLEAR on the floating tool)
+New bottom row: **YES n** (lime) adds 1 per tap and shows the count on the button (1, 2, 3 ...), **CLEAR** sets it back to 0.
+The count is saved on the phone (`overlay` prefs, key `quick_yes`) and survives a restart. It is separate from the sheet YES / NO (✔ ✘) above.

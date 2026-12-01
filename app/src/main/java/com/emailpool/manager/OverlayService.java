@@ -64,7 +64,7 @@ public class OverlayService extends Service {
     private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn;
     private boolean playing;
     private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
-    private Button repeatBtn;
+    private Button repeatBtn, countYesBtn, countClearBtn;
     private boolean nextPending;                                // waiting the 4 s pause before the next account
     private final Runnable nextCycle = this::startNextCycle;
     /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
@@ -863,6 +863,21 @@ public class OverlayService extends Service {
         hostBtn.setLayoutParams(hp);
         row6.addView(hostBtn);
 
+        // Simple tap counter: every YES press adds 1 (shown on the button), CLEAR sets it back to 0. Saved on the phone.
+        LinearLayout row7 = new LinearLayout(this);
+        row7.setOrientation(LinearLayout.HORIZONTAL);
+        countYesBtn = makeButton("YES\n" + prefs.getInt("quick_yes", 0), 0xFF84CC16, 0xFF65A30D, v -> {
+            int n = prefs.getInt("quick_yes", 0) + 1;
+            prefs.edit().putInt("quick_yes", n).apply();
+            countYesBtn.setText("YES\n" + n);
+        });
+        countClearBtn = makeButton("CLEAR", 0xFFE11D48, 0xFFBE123C, v -> {
+            prefs.edit().putInt("quick_yes", 0).apply();
+            countYesBtn.setText("YES\n0");
+        });
+        row7.addView(countYesBtn);
+        row7.addView(countClearBtn);
+
         grid.addView(statsView);
         grid.addView(row1);
         grid.addView(row2);
@@ -871,6 +886,7 @@ public class OverlayService extends Service {
         grid.addView(row4);
         grid.addView(row5);
         grid.addView(row6);
+        grid.addView(row7);
         updatePlayState();
         updateRepeatState();
         root.addView(grid);
