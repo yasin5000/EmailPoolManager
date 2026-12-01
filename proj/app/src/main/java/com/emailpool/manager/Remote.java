@@ -1,0 +1,361 @@
+package com.emailpool.manager;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+/**
+ * Admin -> user remote inbox (talks to server/RemoteInbox.gs through the same Apps Script URL).
+ *  - every phone calls pull() every ~30 s: registers itself and downloads any email|password lines the admin sent
+ *  - the admin phone calls users() / push() to list phones and send a .txt to one of them
+ */
+final class Remote {
+    private static final String PREFS = "remote";
+    private static final String VER = "r1";
+    private static final int CHUNK = 900;     // characters per upload request (keeps the URL short)
+    private static final Pattern EMAIL = Pattern.compile(
+            "^[a-z0-9._%+'\\-]+@[a-z0-9\\-]+(\\.[a-z0-9\\-]+)*\\.[a-z]{2,}$");
+
+    private Remote() { }
+
+    private static SharedPreferences sp(Context c) {
+        return c.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    static String adminKey(Context c) { return sp(c).getString("ak", ""); }
+
+    static void saveAdminKey(Context c, String k) {
+        sp(c).edit().putString("ak", k == null ? "" : k.trim()).apply();
+    }
+
+    // ------------------------------------------------------------------ user side
+
+    /** Downloads everything waiting for this phone and adds it to the queue. Returns emails added, or -1 on error. */
+    static synchronized int pull(Context c) {
+        if (!LicenseServer.configured()) return -1;
+        Context app = c.getApplicationContext();
+        flushMothers(app);                                      // YES emails the admin has not received yet
+        mine(app);                                              // claimed mother accounts + balance
+        myAccounts(app);                                        // accounts with status (pending / working / paid / rejected) + balance
+        Updater.check(app, false);                              // new app version published by the admin? (notification + card)
+        int total = 0;
+        try {
+            for (int round = 0; round < 20; round++) {
+                Map<String, String> q = new LinkedHashMap<>();
+                q.put("a", "r_pull");
+                q.put("d", LicenseManager.deviceId(app));
+                q.put("n", LicenseManager.deviceName());
+                q.put("q", String.valueOf(QueueStore.get(app).count()));
+                q.put("v", VER);
+                JSONObject r = LicenseServer.get(q);
+                if (!r.optBoolean("ok")) return -1;
+                JSONArray lic = r.optJSONArray("lic");          // access given by the admin (no key typed)
+                if (lic != null && round == 0) {
+                    LicenseManager.applyServerKeys(app, lic, r.optLong("now"));
+                    QueueBus.changed();
+                }
+                JSONArray items = r.optJSONArray("items");
+                if (items == null || items.length() == 0) break;
+
+                List<QueueStore.Pair> pairs = new ArrayList<>();
+                StringBuilder ids = new StringBuilder();
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject o = items.getJSONObject(i);
+                    for (String line : o.optString("t").split("\\r?\\n")) {
+                        QueueStore.Pair p = parse(line);
+                        if (p != null) pairs.add(p);
+                    }
+                    if (ids.length() > 0) ids.append(',');
+                    ids.append(o.getString("id"));
+                }
+                int added = QueueStore.get(app).addAll(pairs);   // saved on the phone first ...
+                total += added;
+                QueueBus.changed();
+
+                Map<String, String> ack = new LinkedHashMap<>();   // ... then removed from the server
+                ack.put("a", "r_ack");
+                ack.put("d", LicenseManager.deviceId(app));
+                ack.put("ids", ids.toString());
+                LicenseServer.get(ack);
+                if (items.length() < 20) break;
+            }
+        } catch (Exception e) {
+            return total > 0 ? total : -1;
+        } finally {
+            if (total > 0) toast(app, "Admin sent " + total + " new email(s)");
+        }
+        return total;
+    }
+
+    private static final Object M_LOCK = new Object();
+
+    /** Sends every waiting mother account (name, email, password) to the admin. Stops at the first network problem. */
+    static void flushMothers(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        if (!LicenseServer.configured()) return;
+        synchronized (M_LOCK) {
+            while (true) {
+                JSONArray a = Tally.mUnsent(c);
+                if (a.length() == 0) return;
+                JSONObject it = a.optJSONObject(0);
+                if (it == null) { Tally.mDropFirst(c); continue; }
+                Map<String, String> q = new LinkedHashMap<>();
+                q.put("a", "r_madd");
+                q.put("d", LicenseManager.deviceId(c));
+                q.put("e", it.optString("e")); q.put("p", it.optString("p")); q.put("n", it.optString("n"));
+                try {
+                    JSONObject r = LicenseServer.get(q);
+                    if (r.optBoolean("ok") || "bademail".equals(r.optString("code"))) { Tally.mDropFirst(c); continue; }
+                    return;                                      // server said no: keep it, retry later
+                } catch (Exception e) { return; }
+            }
+        }
+    }
+
+    /** Asks the server how many of this phone's mother accounts were claimed and the balance they gave. */
+    static void mine(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_mine");
+            q.put("d", LicenseManager.deviceId(c));
+            JSONObject r = LicenseServer.get(q);
+            if (r.optBoolean("ok")) {
+                Tally.setServerBalance(c, r.optInt("claimed"), r.optDouble("balance", 0));
+                Tally.setServerExtra(c, new JSONObject().put("earned", r.optDouble("earned", 0)).put("adj", r.optDouble("adj", 0))
+                        .put("paid", r.optDouble("paid", 0)).put("hist", r.optJSONArray("hist") == null ? new JSONArray() : r.optJSONArray("hist")).toString());
+                QueueBus.changed();
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private static void toast(final Context c, final String msg) {
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, msg, Toast.LENGTH_LONG).show());
+    }
+
+    /** One "email|password" line -> pair, or null if there is no valid email. */
+    static QueueStore.Pair parse(String line) {
+        String t = line.trim();
+        if (t.isEmpty()) return null;
+        String email, password = "";
+        int bar = t.indexOf('|');
+        if (bar >= 0) {
+            email = t.substring(0, bar).trim().toLowerCase();
+            password = t.substring(bar + 1).trim();
+        } else {
+            email = t.replaceAll("[,;\\s].*$", "").trim().toLowerCase();
+        }
+        email = email.replaceAll("^[<\"'(]+|[>\"')]+$", "");
+        if (!EMAIL.matcher(email).matches()) return null;
+        return new QueueStore.Pair(email, password);
+    }
+
+    // ------------------------------------------------------------------ admin side
+
+    /** {"ok":true,"now":ms,"users":[{id,name,seen,queue,pending}]} or {"ok":false,"msg":...} */
+    static JSONObject users(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_users");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin page: every phone with access, queue, last seen, mothers and balance in ONE call (r_aall). */
+    static JSONObject adminAll(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_aall");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: own name for a phone (empty = back to the phone's own name). */
+    static JSONObject rename(Context c, String device, String name) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_rename");
+        q.put("ak", adminKey(c));
+        q.put("d", device);
+        q.put("name", name == null ? "" : name.trim());
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: all mother accounts {ok,rate,total,claimed,items:[{e,p,n,d,ts,c,a}]}. */
+    static JSONObject mothers(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_mlist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: every mother account with its status {ok,rate,total,cnt:{pending,working,paid,rejected},items:[{e,p,n,d,ts,s,a,r,st}]}. */
+    static JSONObject statusList(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_slist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: status = pending | working | paid | rejected. amount only for paid ("" = current rate), reason required for rejected. */
+    static JSONObject setStatus(Context c, String email, String status, String amount, String reason) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_sset");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        q.put("s", status);
+        if (amount != null && !amount.trim().isEmpty()) q.put("v", amount.trim());
+        if (reason != null && !reason.trim().isEmpty()) q.put("r", reason.trim());
+        return LicenseServer.get(q);
+    }
+
+    /** User page: this phone's accounts with status + balance numbers. The last good answer is kept for offline use. */
+    static JSONObject myAccounts(Context c) {
+        Context app = c.getApplicationContext();
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_smine");
+            q.put("d", LicenseManager.deviceId(app));
+            JSONObject r = LicenseServer.get(q);
+            if (r.optBoolean("ok")) {
+                Tally.setServerBalance(app, r.optJSONObject("cnt") == null ? 0 : r.optJSONObject("cnt").optInt("paid"), r.optDouble("balance", 0));
+                Tally.setAccountsCache(app, r.toString());
+                Tally.setServerExtra(app, new JSONObject().put("earned", r.optDouble("earned", 0)).put("adj", r.optDouble("adj", 0))
+                        .put("paid", r.optDouble("paid", 0)).put("hist", r.optJSONArray("hist") == null ? new JSONArray() : r.optJSONArray("hist")).toString());
+                QueueBus.changed();
+                return r;
+            }
+            return fallback(app, r.optString("msg", "Server said no"));
+        } catch (Exception e) {
+            return fallback(app, "No connection - showing the last saved data");
+        }
+    }
+
+    private static JSONObject fallback(Context c, String msg) {
+        try {
+            JSONObject o = new JSONObject(Tally.accountsCache(c));
+            if (o.optBoolean("ok")) return o.put("offline", true).put("msg", msg);
+        } catch (Exception ignored) { }
+        try { return new JSONObject().put("ok", false).put("msg", msg); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    /** Admin: claim one mother account (adds the current rate to its owner's balance). */
+    static JSONObject claim(Context c, String email) throws Exception { return claim(c, email, ""); }
+
+    /** amount "" = use the current rate, otherwise this amount for this one claim. */
+    static JSONObject claim(Context c, String email, String amount) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_mclaim");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        if (amount != null && !amount.trim().isEmpty()) q.put("v", amount.trim());
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: undo a claim. */
+    static JSONObject unclaim(Context c, String email) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_munclaim");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: every phone with earned / adjusted / paid / balance. */
+    static JSONObject balances(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_blist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: kind = "adj" (v may be negative) or "pay" (v > 0). */
+    static JSONObject balanceChange(Context c, String kind, String device, String v, String note) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "pay".equals(kind) ? "r_bpay" : "r_badj");
+        q.put("ak", adminKey(c));
+        q.put("d", device);
+        q.put("v", v);
+        q.put("note", note == null ? "" : note);
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: ledger of one phone. */
+    static JSONObject balanceHistory(Context c, String device) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_bhist");
+        q.put("ak", adminKey(c));
+        q.put("d", device);
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: amount credited per claim. */
+    static JSONObject setMotherRate(Context c, double v) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_mrate");
+        q.put("ak", adminKey(c));
+        q.put("v", String.valueOf(v));
+        return LicenseServer.get(q);
+    }
+
+    /** Gives a phone access for `days` days (0 = lifetime). */
+    static JSONObject grant(Context c, String deviceId, int days) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_grant");
+        q.put("ak", adminKey(c));
+        q.put("d", deviceId);
+        q.put("days", String.valueOf(days));
+        return LicenseServer.get(q);
+    }
+
+    /** Takes all access away from a phone. */
+    static JSONObject revoke(Context c, String deviceId) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_revoke");
+        q.put("ak", adminKey(c));
+        q.put("d", deviceId);
+        return LicenseServer.get(q);
+    }
+
+    /** Sends the text (lines) to one phone, in small chunks. Returns {"ok":..,"lines":n,"msg":..}. */
+    static JSONObject push(Context c, String deviceId, String text) throws Exception {
+        List<String> chunks = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        int lines = 0;
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            lines++;
+            if (sb.length() > 0 && sb.length() + line.length() + 1 > CHUNK) {
+                chunks.add(sb.toString());
+                sb.setLength(0);
+            }
+            sb.append(line).append('\n');
+        }
+        if (sb.length() > 0) chunks.add(sb.toString());
+        if (chunks.isEmpty()) return new JSONObject().put("ok", false).put("msg", "The file is empty");
+
+        for (int i = 0; i < chunks.size(); i++) {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_push");
+            q.put("ak", adminKey(c));
+            q.put("d", deviceId);
+            q.put("t", chunks.get(i));
+            JSONObject r = LicenseServer.get(q);
+            if (!r.optBoolean("ok")) {
+                if (!r.has("msg")) r.put("msg", "Server refused the upload");
+                r.put("msg", r.getString("msg") + " (part " + (i + 1) + "/" + chunks.size() + ")");
+                return r;
+            }
+        }
+        return new JSONObject().put("ok", true).put("lines", lines);
+    }
+}

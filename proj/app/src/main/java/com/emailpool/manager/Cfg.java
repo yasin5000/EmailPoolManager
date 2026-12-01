@@ -1,0 +1,127 @@
+package com.emailpool.manager;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/**
+ * Only two things are editable on the Settings page, both are speed %:
+ *   "speed"       - every wait, tap, swipe, drag and screen check of the automation
+ *   "paste_speed" - the mail / password COPY - PASTE - NEXT steps only
+ * Higher % = faster. Everything else is fixed (values below, same as the old defaults).
+ */
+final class Cfg {
+    private Cfg() { }
+
+    static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 5f, SPEED_DEF = 65f;
+
+    private static SharedPreferences sp;
+
+    static void init(Context c) {
+        if (sp == null) sp = c.getApplicationContext().getSharedPreferences("cfg", Context.MODE_PRIVATE);
+    }
+
+    private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    private static float speedPct() {
+        return clamp(sp == null ? SPEED_DEF : sp.getFloat("speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
+    }
+
+    private static float pastePct() {
+        return clamp(sp == null ? SPEED_DEF : sp.getFloat("paste_speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
+    }
+
+    /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
+    private static float val(String k) {
+        float s = speedPct();
+        switch (k) {
+            case "speed":        return s;
+            case "paste_speed":  return pastePct();
+            // ---- derived from speed
+            case "poll_ms":      return clamp(975f * 100f / s, 250f, 3000f);
+            case "tap_ms":       return clamp(72f * 100f / s, 70f, 300f);
+            case "swipe_ms":     return clamp(300f * 100f / s, 150f, 1200f);
+            case "hold_ms":      return clamp(550f * 100f / s, 300f, 2000f);
+            case "drag_ms":      return clamp(650f * 100f / s, 350f, 2500f);
+            case "repeat_s":     return clamp(5f * 100f / s, 1f, 30f);
+            // ---- fixed
+            case "drag_to":      return 18f;
+            case "plus_x":       return 50f;
+            case "plus_y":       return 88.6f;
+            case "google_x":     return 50f;
+            case "google_y":     return 68.5f;
+            case "close_x":      return 30f;
+            case "close_y":      return 6f;
+            case "home_x":       return 12.5f;   // Mako bottom bar: Home tab (first of 4)
+            case "home_y":       return 90.2f;
+            case "prof_x":       return 87.5f;
+            case "prof_y":       return 90.2f;
+            case "list_from":    return 72f;
+            case "list_to":      return 30f;
+            case "prof_from":    return 78f;
+            case "prof_to":      return 25f;
+            case "rec_from":     return 60f;
+            case "rec_to":       return 10f;
+            case "stuck_s":      return 240f;   // "Getting account info" may take long: 4 min before Back
+            case "signin_s":     return 30f;
+            case "back_retries": return 3f;
+            case "app_restarts": return 6f;
+            default:             return 1f;   // every automatic step (t_*) is always ON
+        }
+    }
+
+    static int i(String k) { return Math.round(val(k)); }
+
+    static float f(String k) { return val(k); }
+
+    /** Position setting as a fraction of the screen (50 -> 0.5). */
+    static float pct(String k) { return val(k) / 100f; }
+
+    static boolean on(String k) { return val(k) >= 0.5f; }
+
+    /** A wait scaled by the global speed (higher speed -> shorter wait). */
+    static long ms(long base) {
+        if (base <= 0) return base;
+        return Math.max(15L, Math.round(base * 100f / speedPct()));   // floor 15 ms so 1000 % never turns a wait into 0
+    }
+
+    /** A wait of the mail / password paste steps, scaled by the paste speed. */
+    static long msp(long base) {
+        if (base <= 0) return base;
+        return Math.max(120L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
+    }
+
+    /** A swipe duration: {@code base} was tuned for a 300 ms swipe. */
+    static int swipe(int base) { return Math.max(30, Math.round(base * val("swipe_ms") / 300f)); }
+
+    // ---- bridge to the Settings page
+
+    private static JSONObject item(String k, String label, String hint) throws Exception {
+        return new JSONObject().put("k", k).put("label", label).put("hint", hint).put("unit", "%")
+                .put("toggle", false).put("min", SPEED_MIN).put("max", SPEED_MAX).put("step", SPEED_STEP)
+                .put("def", SPEED_DEF).put("val", val(k));
+    }
+
+    static String json() {
+        try {
+            JSONArray items = new JSONArray();
+            items.put(item("speed", "Speed (everything)",
+                    "Waits, taps, swipes, drag and screen checks. Higher = faster. If clicks start to miss, lower it."));
+            items.put(item("paste_speed", "Mail / password paste speed",
+                    "Only the COPY, PASTE and NEXT steps of the mail and password screens. Higher = faster."));
+            return new JSONArray().put(new JSONObject().put("title", "Speed").put("items", items)).toString();
+        } catch (Exception e) { return "[]"; }
+    }
+
+    static void set(String k, double v) {
+        if (sp == null) return;
+        if (!k.equals("speed") && !k.equals("paste_speed")) return;
+        sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
+    }
+
+    static void reset() {
+        if (sp != null) sp.edit().clear().apply();
+    }
+}

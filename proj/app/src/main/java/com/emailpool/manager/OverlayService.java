@@ -1,0 +1,1009 @@
+package com.emailpool.manager;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Icon;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Foreground service that owns the draggable always-on-top 4-button overlay. */
+public class OverlayService extends Service {
+    static final String ACTION_STOP = "com.emailpool.manager.STOP";
+    static volatile boolean running;
+    /** Automation (I agree / Gender / Sign in / ...) works ONLY between PLAY and STOP, not merely while the floating tool is shown. */
+    static volatile boolean autoOn;
+    static volatile OverlayService instance;
+
+    private static final String CHANNEL = "overlay";
+    private static final int NOTIF_ID = 1;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable onQueueChanged = this::refresh;
+    private final Runnable ticker = this::tick;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private long lastSyncAt;
+    private long lastPullAt;
+    private WindowManager wm;
+    private WindowManager.LayoutParams lp;
+    private DragLayout root;
+    private TextView countView, handleView;
+    private LinearLayout counterBox, gridBox;
+    private GradientDrawable rootBg;
+    private boolean collapsed;
+    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn;
+    private boolean playing;
+    private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
+    private Button repeatBtn, countYesBtn, countClearBtn;
+    private boolean nextPending;                                // waiting the 4 s pause before the next account
+    private final Runnable nextCycle = this::startNextCycle;
+    /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
+    private static final long WATCHDOG_MS = 10 * 60_000L;
+    private final Runnable watchdog = () -> restartCycle("Stuck for 10 min");
+    private int findTries;
+    private static final String TARGET_APP = "Multiple App", CLONE_APP = "Mako";
+    private TextView statsView, pendView;
+    private long lastTap;
+    private SharedPreferences prefs;
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        prefs = getSharedPreferences("overlay", MODE_PRIVATE);
+        Cfg.init(this);
+        repeatOn = prefs.getBoolean("repeat", false);
+        NotificationChannel ch = new NotificationChannel(CHANNEL, "Floating tool", NotificationManager.IMPORTANCE_LOW);
+        ch.setShowBadge(false);
+        getSystemService(NotificationManager.class).createNotificationChannel(ch);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        // Must be called promptly after startForegroundService().
+        Notification n = buildNotification(QueueStore.get(this).count());
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        } else {
+            startForeground(NOTIF_ID, n);
+        }
+        if (!LicenseManager.isActive(this)) {
+            Toast.makeText(this, "Activation key needed or expired", Toast.LENGTH_LONG).show();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Allow “Display over other apps” first", Toast.LENGTH_LONG).show();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (root == null) { createOverlay(); autoOn = false; }   // fresh start: the floating tool alone never auto-clicks, wait for PLAY
+        instance = this;
+        uploadYes(false);                                       // retry YES emails that could not be saved earlier
+        QueueBus.register(onQueueChanged);
+        running = true;
+        refresh();
+        main.removeCallbacks(ticker);
+        main.post(ticker);
+        return START_STICKY;   // system restarts the tool if the process is killed
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (root != null) root.post(() -> root.clampAndApply());
+    }
+
+    @Override public void onDestroy() {
+        running = false;
+        autoOn = false;
+        nextPending = false; main.removeCallbacks(nextCycle);
+        if (instance == this) instance = null;
+        main.removeCallbacks(ticker);
+        main.removeCallbacks(findRetry);
+        if (LicenseServer.configured()) {                       // tell the server the tool is no longer running
+            final android.content.Context app = getApplicationContext();
+            io.execute(() -> LicenseManager.sync(app, false));
+        }
+        io.shutdown();
+        QueueBus.unregister(onQueueChanged);
+        if (root != null) {
+            try { wm.removeView(root); } catch (Exception ignored) { }
+            root = null;
+        }
+        super.onDestroy();
+    }
+
+    // ---------------------------------------------------------------- license
+
+    /** Keeps the notification's time-left fresh and shuts the tool down the moment the key runs out. */
+    private void tick() {
+        LicenseManager.Status s = LicenseManager.status(this);
+        if (s.state != LicenseManager.ACTIVE) { expire(); return; }
+        long nowMs = SystemClock.elapsedRealtime();
+        if (LicenseServer.configured() && (lastSyncAt == 0 || nowMs - lastSyncAt >= 5 * 60_000L)) {
+            lastSyncAt = nowMs;                                  // heartbeat: shows 'running' in keygen.html, applies disable/move
+            final android.content.Context app = getApplicationContext();
+            io.execute(() -> LicenseManager.sync(app, true));
+        }
+        if (LicenseServer.configured() && (lastPullAt == 0 || nowMs - lastPullAt >= 30_000L)) {
+            lastPullAt = nowMs;                                  // files the admin sent to this phone
+            final android.content.Context app2 = getApplicationContext();
+            io.execute(() -> Remote.pull(app2));
+        }
+        refresh();
+        long next = s.lifetime ? 60_000L : Math.min(15_000L, s.remainingMs + 50);
+        main.postDelayed(ticker, Math.max(next, 500));
+    }
+
+    private void expire() {
+        Toast.makeText(this, "Activation expired — enter a new key", Toast.LENGTH_LONG).show();
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        QueueBus.changed();
+    }
+
+    /** Every action re-checks the license so an expired key can't be used even for one more tap. */
+    private boolean licensed() {
+        if (LicenseManager.isActive(this)) return true;
+        expire();
+        return false;
+    }
+
+    // ---------------------------------------------------------------- notification
+
+    private String timeLeft() {
+        LicenseManager.Status ls = LicenseManager.status(this);
+        return LicenseManager.describe(ls) + (ls.lifetime ? "" : " left");
+    }
+
+    private Notification buildNotification(int count) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, OverlayService.class).setAction(ACTION_STOP),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        Notification.Builder b = new Notification.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle("Email Pool is active")
+                .setContentText(count + " pair" + (count == 1 ? "" : "s") + " remaining • " + timeLeft())
+                .setContentIntent(open)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .addAction(new Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_stat), "Stop", stop).build());
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        return b.build();
+    }
+
+    private void refresh() {
+        int n = QueueStore.get(this).count();
+        if (countView != null) {
+            String t = n >= 10000 ? (n / 1000) + "k" : String.valueOf(n);
+            countView.setText(t);
+            if (handleView != null) handleView.setText(t);
+            float a = n > 0 ? 1f : 0.45f;
+            copyMailBtn.setAlpha(a);
+            copyPassBtn.setAlpha(a);
+            String nm = Tally.name(this), pend = Tally.pending(this);
+            int un = Tally.unsentCount(this);
+            statsView.setText((nm.isEmpty() ? "No name" : nm) + "\n✔ " + Tally.yes(this) + "   ✘ " + Tally.no(this)
+                    + (un > 0 ? "   ⇡" + un : ""));
+            pendView.setText(pend == null ? "Pending: none" : "Pending:\n" + pend);
+            pendView.setTextColor(pend == null ? 0x99FFFFFF : 0xFFFBBF24);
+            yesBtn.setAlpha(pend == null ? 0.45f : 1f);
+            noBtn.setAlpha(pend == null ? 0.45f : 1f);
+        }
+        getSystemService(NotificationManager.class).notify(NOTIF_ID, buildNotification(n));
+    }
+
+    // ---------------------------------------------------------------- actions
+
+    private boolean debounced() {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastTap < 250) return true;  // ignore accidental double taps
+        lastTap = now;
+        return false;
+    }
+
+    private void doCopyMail() {
+        if (!licensed() || debounced()) return;
+        QueueStore.Pair p = QueueStore.get(this).peek();
+        if (p == null) { Toast.makeText(this, "Queue is empty", Toast.LENGTH_SHORT).show(); return; }
+        QueueStore.lastEmail = p.email;
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("email", p.email));
+        flash(copyMailBtn, "COPIED", "COPY\nMAIL");
+    }
+
+    /** Called by the accessibility service when Google's "Sign in" screen appears:
+     *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
+    static void autoCopyMail() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(() -> s.runAuto(false));
+    }
+
+    /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
+    static void autoCopyPass() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(() -> s.runAuto(true));
+    }
+
+    /** The tool's personal stock: the pair being worked on. It is taken from the pool WITHOUT removing it and is kept
+     *  (also across app restarts) until the sign-in is finished, so a retry (Back, stuck loading, ...) pastes the SAME pair. */
+    private QueueStore.Pair stockPair() {
+        String e = prefs.getString("stock_e", null), p = prefs.getString("stock_p", null);
+        if (e != null && p != null && !QueueStore.get(this).contains(e)) {     // removed from the queue meanwhile: never reuse it
+            prefs.edit().remove("stock_e").remove("stock_p").apply();
+            e = null; p = null;
+        }
+        if (e != null && p != null) return new QueueStore.Pair(e, p);
+        QueueStore.Pair n = QueueStore.get(this).peek();
+        if (n == null) { Toast.makeText(this, "Queue is empty", Toast.LENGTH_SHORT).show(); return null; }
+        prefs.edit().putString("stock_e", n.email).putString("stock_p", n.password).apply();
+        return n;
+    }
+
+    /** Google keeps showing "Something went wrong": close the app (Recents), reopen Multiple App, new clone, same pair. */
+    static void onGoogleError() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::restartAfterError);
+    }
+
+    /** Google refused the account for good ("...2-Step Verification policy", "Contact your admin"): retrying the SAME
+     *  email would only fail again, so it is removed from the pool and a brand-new clone signs in with the next one. */
+    static void onAdminBlocked() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::restartAfterAdminBlock);
+    }
+
+    /** Org refused this mail for good: remove it from the pool and the stock. False (and the tool stops) when no mail is left. */
+    static boolean dropBlockedMail() {
+        final OverlayService s = instance;
+        return s == null || s.dropBlocked();
+    }
+
+    private boolean dropBlocked() {
+        QueueStore.Pair blocked = stockPair();
+        if (blocked != null) QueueStore.get(this).remove(blocked.email);
+        prefs.edit().remove("stock_e").remove("stock_p").apply();
+        if (QueueStore.get(this).peek() == null) {
+            playing = false; autoOn = false; updatePlayState();
+            Toast.makeText(this, "Email removed (blocked by admin policy) - the pool is now empty", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        Toast.makeText(this, "Email removed (blocked by admin policy) - trying the next one", Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
+    private void restartAfterAdminBlock() {
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) return;
+        if (!licensed()) { a.errorResetFinished(); return; }
+        // the blocked mail was already dropped by dropBlockedMail() (before TRY AGAIN was pressed)
+        if (QueueStore.get(this).peek() == null) {
+            a.errorResetFinished();
+            playing = false; autoOn = false; updatePlayState();
+            return;
+        }
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        reopenSame = a.lastCloneNo > 0;                                           // the clone stays: only the mail changes
+        Toast.makeText(this, "Email removed (blocked by admin policy) - trying the next one in the same clone", Toast.LENGTH_LONG).show();
+        a.closeAppViaRecents(ok -> main.post(() -> { if (playing) findAndOpen(); }));
+    }
+
+    /** The tool's stock pair (taken from the pool on first use, then kept until the sign-in is finished). */
+    static QueueStore.Pair stock(Context c) {
+        OverlayService s = instance;
+        return s != null ? s.stockPair() : QueueStore.get(c).peek();
+    }
+
+    /** true: the next startClone() re-opens the SAME clone instead of making a new one. */
+    private boolean reopenSame;
+
+    private void restartAfterError() {
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) return;
+        if (!licensed()) { a.errorResetFinished(); return; }
+        a.beginReset();
+        reopenSame = a.lastCloneNo > 0;                  // sign-in failed: close the app, open the SAME clone again (no new clone)
+        // The pair stays in the stock (saved on the phone): the same clone signs in with the SAME mail/pass.
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        a.closeAppViaRecents(ok -> main.post(() -> {
+            if (playing) findAndOpen();                          // Multiple App -> new clone -> open -> Google -> same pair
+        }));
+    }
+
+    /** Mother code bound (Confirm worked): the mission is over, same as pressing STOP. */
+    static void missionDone() {
+        final OverlayService s = instance;
+        if (s == null) { autoOn = false; return; }
+        s.main.post(() -> {
+            EmailAccessibilityService a = EmailAccessibilityService.instance;
+            s.main.removeCallbacks(s.findRetry);
+            s.main.removeCallbacks(s.watchdog);
+            if (a != null) { a.cancelFind(); a.resetAuto(); }
+            autoOn = false;                                     // nothing is clicked during the pause
+            s.playing = false;
+            s.updatePlayState();
+            if (s.repeatOn) {                                   // REPEAT: begin the next account after a short pause
+                s.nextPending = true;
+                Toast.makeText(s, "Mission finished - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                s.main.postDelayed(s.nextCycle, Cfg.i("repeat_s") * 1000L);
+                return;
+            }
+            Toast.makeText(s, "Mission finished - code bound", Toast.LENGTH_LONG).show();
+        });
+    }
+
+    /** A mission step failed for good (code did not paste, Confirm did not work ...): with REPEAT ON start a fresh account instead of idling. */
+    /** Google is on a slow loading screen ("Checking info" / "Getting account info"): push the REPEAT watchdog back so it does not
+     *  abandon the account and start a new one while Google is only slow. */
+    static void loadingAlive() {
+        final OverlayService s = instance;
+        if (s == null) return;
+        s.main.post(() -> {
+            if (s.repeatOn && s.playing && !s.nextPending) {
+                s.main.removeCallbacks(s.watchdog);
+                s.main.postDelayed(s.watchdog, WATCHDOG_MS);
+            }
+        });
+    }
+
+    static void missionFailed(String why) {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(() -> {
+            EmailAccessibilityService a = EmailAccessibilityService.instance;
+            if (a != null && a.pastLogin) { a.retryBind(why); return; }   // signed in: never close the app before the code is bound
+            s.restartCycle(why);
+        });
+    }
+
+    private void restartCycle(String why) {
+        main.removeCallbacks(watchdog);
+        if (!repeatOn || nextPending || !playing) return;      // REPEAT off, already restarting, or STOP pressed
+        EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a != null && !a.pastLogin && a.lastCloneNo > 0) {  // not signed in after the long wait: close the app, open the SAME clone again
+            Toast.makeText(this, why + " - closing the app, same clone again", Toast.LENGTH_LONG).show();
+            restartAfterError();
+            return;
+        }
+        if (a != null && a.pastLogin) {                        // signed in but the code is not bound yet: NEVER clear Recents, keep trying the bind
+            main.postDelayed(watchdog, WATCHDOG_MS);
+            if (!a.bindBusy()) a.retryBind(why);                 // bind already running = leave it alone
+            return;
+        }
+        main.removeCallbacks(findRetry);
+        if (a != null) { a.cancelFind(); a.resetAuto(); }
+        autoOn = false;
+        nextPending = true;
+        Toast.makeText(this, why + " - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+        main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
+    }
+
+    /** Called when the whole sign-in succeeded: now the pair leaves the pool and becomes "Pending" (YES / NO). */
+    static void finishStock() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::finishPairNow);
+    }
+
+    private void finishPairNow() {
+        String e = prefs.getString("stock_e", null), p = prefs.getString("stock_p", null);
+        if (e == null || p == null) return;
+        prefs.edit().remove("stock_e").remove("stock_p").apply();
+        QueueStore.get(this).remove(e);
+        String old = Tally.pending(this);
+        Tally.setPending(this, e, p);
+        if (old != null && !old.equals(e))
+            Toast.makeText(this, "Previous pending (" + old + ") was skipped", Toast.LENGTH_SHORT).show();
+        QueueBus.changed();
+    }
+
+    private void runAuto(final boolean pass) {
+        if (root == null || copyMailBtn == null) return;
+        final boolean wasHidden = collapsed;
+        if (wasHidden) setCollapsed(false);                      // tool was off/hidden -> open it first
+        main.postDelayed(() -> {
+            if (root == null) return;
+            lastTap = 0;                                         // never let the debounce swallow the auto COPY
+            QueueStore.Pair sp = stockPair();                    // 1) COPY MAIL / COPY PASS from the stock (pool is not touched)
+            if (sp == null) return;
+            QueueStore.lastEmail = sp.email;
+            QueueStore.lastPassword = sp.password;
+            try {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                        .setPrimaryClip(ClipData.newPlainText(pass ? "password" : "email", pass ? sp.password : sp.email));
+            } catch (Exception ignored) { }
+            if (pass) flash(copyPassBtn, "COPIED", "COPY\nPASS"); else flash(copyMailBtn, "COPIED", "COPY\nMAIL");
+            main.postDelayed(() -> {
+                if (root == null) return;
+                EmailAccessibilityService a = EmailAccessibilityService.instance;
+                if (a != null) a.focusEmailField();              // 2) tap the text box
+                main.postDelayed(() -> autoPasteTry(pass, 0), Cfg.msp(250));   // 3) wait until the box has focus, then PASTE
+            }, Cfg.msp(150));
+        }, Cfg.msp(wasHidden ? 200 : 0));
+    }
+
+    /** PASTE MAIL / PASTE PASS with verification: if the text is not in the box afterwards, paste again (max 20 tries). */
+    private void autoPasteTry(final boolean pass, final int attempt) {
+        if (root == null) return;
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        final String text = pass ? QueueStore.lastPassword : QueueStore.lastEmail;
+        if (s == null || text == null) return;
+        try {
+            ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(ClipData.newPlainText("value", text));
+        } catch (Exception ignored) { }
+        final boolean ok = s.pasteIntoFocused(text) == EmailAccessibilityService.OK;
+        if (ok) { if (pass) flash(pastePassBtn, "PASTED", "PASTE\nPASS"); else flash(pasteMailBtn, "PASTED", "PASTE\nMAIL"); }
+        main.postDelayed(() -> {
+            if (root == null) return;
+            EmailAccessibilityService sv = EmailAccessibilityService.instance;
+            if (sv == null) return;
+            // password boxes may hide their text from accessibility, so after 3 accepted pastes trust the result
+            if (ok && (sv.fieldHasText(text) || (pass && attempt >= 2))) { autoNextTry(pass, 0); return; }
+            if (attempt >= 19) {
+                Toast.makeText(this, "Auto paste failed - tap the box, then press PASTE", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (attempt % 2 == 1) sv.focusEmailField();                         // tap the box again every second retry
+            autoPasteTry(pass, attempt + 1);
+        }, Cfg.msp(ok ? 200 : 300));
+    }
+
+    /** After a verified paste: press NEXT; if the same screen is still showing afterwards, press it again (max 4 times). */
+    private void autoNextTry(final boolean pass, final int attempt) {
+        if (root == null) return;
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null) return;
+        if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
+        if (attempt >= 4) return;
+        if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
+        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Math.max(1500L, Cfg.msp(1200)));
+    }
+
+    private void doCopyPass() {
+        if (!licensed() || debounced()) return;
+        QueueStore.Pair p = QueueStore.get(this).peek();
+        if (p == null) { Toast.makeText(this, "Queue is empty", Toast.LENGTH_SHORT).show(); return; }
+        QueueStore.lastEmail = p.email;
+        QueueStore.lastPassword = p.password;
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("password", p.password));
+        flash(copyPassBtn, "COPIED", "COPY\nPASS");
+        QueueStore.get(this).remove(p.email);   // pair is done once its password has been taken
+        if (p.email.equals(prefs.getString("stock_e", null))) prefs.edit().remove("stock_e").remove("stock_p").apply();
+        String old = Tally.pending(this);
+        Tally.setPending(this, p.email, p.password);   // now waiting for YES / NO (password kept for the sheet)
+        if (old != null && !old.equals(p.email))
+            Toast.makeText(this, "Previous pending (" + old + ") was skipped", Toast.LENGTH_SHORT).show();
+        QueueBus.changed();
+    }
+
+    /** YES: counts it and saves the email (+ "yes") into the Google Sheet. NO: only counts it. */
+    private void doDecide(boolean yes) {
+        if (!licensed() || debounced()) return;
+        String pend = Tally.pending(this);
+        if (pend == null) { Toast.makeText(this, "Nothing pending — copy a password first", Toast.LENGTH_SHORT).show(); return; }
+        if (yes && !Tally.sheetId(this).isEmpty() && Tally.name(this).isEmpty()) {
+            Toast.makeText(this, "Set a name in the app first (the sheet row needs it)", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (yes) {
+            Tally.decideYes(this, pend);
+            if (Tally.sheetId(this).isEmpty())
+                Toast.makeText(this, "YES counted — add your Google Sheet link in the app to save it", Toast.LENGTH_LONG).show();
+        } else {
+            Tally.decideNo(this);
+        }
+        QueueBus.changed();
+        if (yes) uploadYes(true);
+    }
+
+    /** Sends waiting YES emails to the sheet in the background; keeps them queued if it fails. */
+    private void uploadYes(final boolean report) {
+        if (Tally.unsentCount(this) == 0) return;
+        final Context app = getApplicationContext();
+        try {
+            io.execute(() -> {
+                Tally.flush(app);
+                main.post(() -> {
+                    QueueBus.changed();
+                    String err = Tally.error(app);
+                    if (report && !err.isEmpty() && !Tally.sheetId(app).isEmpty())
+                        Toast.makeText(app, err, Toast.LENGTH_LONG).show();
+                });
+            });
+        } catch (Exception ignored) { }          // executor already shut down
+    }
+
+    private void doPaste(String text, String emptyMsg, Button btn, String temp, String normal) {
+        if (!licensed()) return;
+        if (text == null) { Toast.makeText(this, emptyMsg, Toast.LENGTH_SHORT).show(); return; }
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null) {
+            Toast.makeText(this, "Turn on Email Pool in Accessibility settings to enable PASTE", Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Exception ignored) { }
+            return;
+        }
+        // Put the exact field we want on the clipboard first, since the clipboard may currently
+        // hold the *other* field (e.g. password was copied after email).
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .setPrimaryClip(ClipData.newPlainText("value", text));
+        switch (s.pasteIntoFocused(text)) {
+            case EmailAccessibilityService.OK: flash(btn, temp, normal); break;
+            case EmailAccessibilityService.NO_FIELD:
+                Toast.makeText(this, "Tap a text field first", Toast.LENGTH_SHORT).show(); break;
+            default:
+                Toast.makeText(this, "This field doesn’t accept pasting", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    // ---------------------------------------------------------------- PLAY / STOP (opens "Multiple App")
+
+    private final Runnable findRetry = this::findAndOpen;
+
+    private void doPlay() {
+        if (!licensed() || debounced()) return;
+        autoOn = true;                                          // from now on every screen handler is active
+        reopenSame = false;
+        nextPending = false; main.removeCallbacks(nextCycle);
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        findAndOpen();
+    }
+
+    private void doStop() {
+        if (debounced()) return;
+        autoOn = false;                                         // every screen handler stops at once
+        nextPending = false; main.removeCallbacks(nextCycle);   // also cancels a REPEAT that is waiting
+        main.removeCallbacks(watchdog);
+        playing = false;
+        main.removeCallbacks(findRetry);
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s != null) { s.cancelFind(); s.resetAuto(); }
+        updatePlayState();
+        Toast.makeText(this, "Stopped", Toast.LENGTH_SHORT).show();
+    }
+
+    private void doRepeatToggle() {
+        if (debounced()) return;
+        repeatOn = !repeatOn;
+        prefs.edit().putBoolean("repeat", repeatOn).apply();
+        if (!repeatOn) { nextPending = false; main.removeCallbacks(nextCycle); }
+        updateRepeatState();
+        Toast.makeText(this, repeatOn ? "Repeat ON: after the code is bound the next account starts by itself" : "Repeat OFF", Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateRepeatState() {
+        if (repeatBtn == null) return;
+        repeatBtn.setText(repeatOn ? "REPEAT\nON" : "REPEAT\nOFF");
+        repeatBtn.setAlpha(repeatOn ? 1f : 0.6f);
+        repeatBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF),
+                repeatOn ? grad(0xFF22C55E, 0xFF16A34A, 14) : grad(0xFF64748B, 0xFF475569, 14), null));
+    }
+
+    /** Mission finished with REPEAT on: close the app, open Multiple App again and clone a NEW Mako (same flow as PLAY). */
+    private void startNextCycle() {
+        if (!nextPending || !repeatOn) return;                  // STOP / PLAY / repeat switched off while waiting
+        nextPending = false;
+        if (!licensed()) { autoOn = false; updatePlayState(); return; }
+        if (QueueStore.get(this).peek() == null) {
+            autoOn = false; playing = false; updatePlayState();
+            Toast.makeText(this, "Repeat stopped: the email pool is empty", Toast.LENGTH_LONG).show();
+            return;
+        }
+        autoOn = true;
+        reopenSame = false;
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        Toast.makeText(this, "Repeat: starting the next account", Toast.LENGTH_SHORT).show();
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) { findAndOpen(); return; }
+        a.closeAppViaRecents(ok -> main.post(() -> { if (playing && autoOn) findAndOpen(); }));
+    }
+
+    private void updatePlayState() {
+        if (playBtn == null) return;
+        playBtn.setText(playing ? "RUNNING" : "PLAY");
+        playBtn.setAlpha(playing ? 0.6f : 1f);
+        stopBtn.setAlpha(playing ? 1f : 0.45f);
+    }
+
+    /** Finds the launcher app labelled "Multiple App" and opens it. */
+    private void findAndOpen() {
+        if (!playing) return;
+        main.removeCallbacks(watchdog);
+        if (repeatOn) main.postDelayed(watchdog, WATCHDOG_MS);
+        Intent launch = findAppLauncher();
+        if (launch != null) {
+            try {
+                startActivity(launch);
+                Toast.makeText(this, "Opening " + TARGET_APP, Toast.LENGTH_SHORT).show();
+                startClone(launch.getComponent() == null ? null : launch.getComponent().getPackageName());
+                return;
+            } catch (Exception ignored) { }
+        }
+        // Not in the launcher list: go Home and tap the "Multiple App" icon on screen via Accessibility.
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s != null) {
+            Toast.makeText(this, "Searching home screen for " + TARGET_APP + "…", Toast.LENGTH_SHORT).show();
+            s.openAppByLabel(TARGET_APP, ok -> main.post(() -> {
+                if (ok) { startClone(null); return; }
+                Toast.makeText(this, TARGET_APP + " not found", Toast.LENGTH_LONG).show();
+                playing = false;
+                updatePlayState();
+            }));
+        } else {
+            Toast.makeText(this, TARGET_APP + " not found. Turn on Email Pool in Accessibility to search the screen.",
+                    Toast.LENGTH_LONG).show();
+            playing = false;
+            updatePlayState();
+        }
+    }
+
+    /** Inside Multiple App: clone "Mako" and open the new clone. */
+    private void startClone(String pkg) {
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null) {
+            Toast.makeText(this, "Turn on Email Pool in Accessibility to clone " + CLONE_APP, Toast.LENGTH_LONG).show();
+            playing = false;
+            updatePlayState();
+            return;
+        }
+        final boolean same = reopenSame; reopenSame = false;
+        EmailAccessibilityService.Done cb = ok -> main.post(() -> {
+            if (!ok) {
+                playing = false; autoOn = false;
+                if (repeatOn && !nextPending) {                  // failed attempt with REPEAT on: do not stay stopped, start a fresh account
+                    nextPending = true;
+                    Toast.makeText(this, "Attempt failed - retrying in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                    main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
+                }
+            }
+            updatePlayState();
+        });   // ok: stays RUNNING until the mission ends, STOP or an error
+        if (same) s.reopenClone(CLONE_APP, pkg, cb); else s.cloneAndOpen(CLONE_APP, pkg, cb);
+    }
+
+    private Intent findAppLauncher() {
+        android.content.pm.PackageManager pm = getPackageManager();
+        Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        android.content.pm.ResolveInfo best = null;
+        for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+            if (getPackageName().equals(ri.activityInfo.packageName)) continue;
+            String label = String.valueOf(ri.loadLabel(pm)).trim();
+            if (label.equalsIgnoreCase(TARGET_APP)) { best = ri; break; }
+            if (best == null && label.toLowerCase().contains(TARGET_APP.toLowerCase())) best = ri;
+        }
+        if (best == null) return null;
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setClassName(best.activityInfo.packageName, best.activityInfo.name)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    }
+
+    private void flash(Button b, String temp, String normal) {
+        b.setText(temp);
+        main.postDelayed(() -> b.setText(normal), 700);
+    }
+
+    // ---------------------------------------------------------------- overlay UI
+
+    private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+
+    private GradientDrawable grad(int c1, int c2, float radiusDp) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{c1, c2});
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private Button makeButton(String label, int c1, int c2, View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(0xFFFFFFFF);
+        b.setTextSize(10f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setLetterSpacing(0.02f);
+        b.setLineSpacing(0, 0.95f);
+        b.setGravity(Gravity.CENTER);
+        b.setStateListAnimator(null);
+        b.setMinWidth(0); b.setMinHeight(0); b.setMinimumWidth(0); b.setMinimumHeight(0);
+        b.setPadding(dp(4), 0, dp(4), 0);
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x66FFFFFF), grad(c1, c2, 14), null));
+        b.setOnClickListener(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(64), dp(38));
+        p.setMargins(dp(3), dp(3), dp(3), dp(3));
+        b.setLayoutParams(p);
+        return b;
+    }
+
+    private void createOverlay() {
+        root = new DragLayout(this);
+        root.setOrientation(LinearLayout.HORIZONTAL);
+        root.setGravity(Gravity.CENTER_VERTICAL);
+        root.setPadding(dp(8), dp(6), dp(6), dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xF2121826);
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), 0x33FFFFFF);
+        rootBg = bg;
+        root.setBackground(bg);
+        root.setElevation(dp(8));
+
+        LinearLayout counter = new LinearLayout(this);       // drag handle + remaining count
+        counterBox = counter;
+        counter.setOrientation(LinearLayout.VERTICAL);
+        counter.setGravity(Gravity.CENTER);
+        counter.setMinimumWidth(dp(34));
+        countView = new TextView(this);
+        countView.setTextColor(0xFFFFFFFF);
+        countView.setTextSize(15f);
+        countView.setTypeface(Typeface.DEFAULT_BOLD);
+        countView.setGravity(Gravity.CENTER);
+        TextView cap = new TextView(this);
+        cap.setText("LEFT");
+        cap.setTextColor(0x99FFFFFF);
+        cap.setTextSize(8f);
+        cap.setLetterSpacing(0.08f);
+        cap.setGravity(Gravity.CENTER);
+        counter.addView(countView);
+        counter.addView(cap);
+        root.addView(counter);
+
+        LinearLayout grid = new LinearLayout(this);
+        gridBox = grid;
+        grid.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        copyMailBtn = makeButton("COPY\nMAIL", 0xFF6366F1, 0xFF4F46E5, v -> doCopyMail());
+        copyPassBtn = makeButton("COPY\nPASS", 0xFF8B5CF6, 0xFF7C3AED, v -> doCopyPass());
+        row1.addView(copyMailBtn);
+        row1.addView(copyPassBtn);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        pasteMailBtn = makeButton("PASTE\nMAIL", 0xFF0EA5A4, 0xFF0D9488, v ->
+                doPaste(QueueStore.lastEmail, "Copy an email first", pasteMailBtn, "PASTED", "PASTE\nMAIL"));
+        pastePassBtn = makeButton("PASTE\nPASS", 0xFF22C55E, 0xFF16A34A, v ->
+                doPaste(QueueStore.lastPassword, "Copy a password first", pastePassBtn, "PASTED", "PASTE\nPASS"));
+        row2.addView(pasteMailBtn);
+        row2.addView(pastePassBtn);
+
+        LinearLayout row3 = new LinearLayout(this);
+        row3.setOrientation(LinearLayout.HORIZONTAL);
+        yesBtn = makeButton("YES", 0xFF16A34A, 0xFF15803D, v -> doDecide(true));
+        noBtn = makeButton("NO", 0xFFEF4444, 0xFFDC2626, v -> doDecide(false));
+        row3.addView(yesBtn);
+        row3.addView(noBtn);
+
+        LinearLayout row4 = new LinearLayout(this);
+        row4.setOrientation(LinearLayout.HORIZONTAL);
+        playBtn = makeButton("PLAY", 0xFF0284C7, 0xFF0369A1, v -> doPlay());
+        stopBtn = makeButton("STOP", 0xFFF59E0B, 0xFFD97706, v -> doStop());
+        row4.addView(playBtn);
+        row4.addView(stopBtn);
+
+        statsView = new TextView(this);
+        statsView.setTextColor(0xFFFFFFFF);
+        statsView.setTextSize(10f);
+        statsView.setTypeface(Typeface.DEFAULT_BOLD);
+        statsView.setGravity(Gravity.CENTER);
+        statsView.setSingleLine(false);
+        statsView.setMaxLines(2);
+        statsView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        statsView.setLayoutParams(new LinearLayout.LayoutParams(dp(134), LinearLayout.LayoutParams.WRAP_CONTENT));
+        pendView = new TextView(this);
+        pendView.setTextSize(9f);
+        pendView.setGravity(Gravity.CENTER);
+        pendView.setMaxLines(2);
+        pendView.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        pendView.setLayoutParams(new LinearLayout.LayoutParams(dp(134), LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row5 = new LinearLayout(this);
+        row5.setOrientation(LinearLayout.HORIZONTAL);
+        Button motherBtn = makeButton("MOTHER\nCODE", 0xFFEC4899, 0xFFDB2777, null);
+        motherBtn.setOnClickListener(v -> doPaste(Codes.mother(this).isEmpty() ? null : Codes.mother(this),
+                "Save a Mother code in the app first", motherBtn, "PASTED", "MOTHER\nCODE"));
+        row5.addView(motherBtn);
+        repeatBtn = makeButton("REPEAT\nOFF", 0xFF64748B, 0xFF475569, v -> doRepeatToggle());
+        row5.addView(repeatBtn);
+
+        LinearLayout row6 = new LinearLayout(this);
+        row6.setOrientation(LinearLayout.HORIZONTAL);
+        Button hostBtn = makeButton("HOST CODE", 0xFF14B8A6, 0xFF0F766E, null);
+        hostBtn.setOnClickListener(v -> doPaste(Codes.host(this).isEmpty() ? null : Codes.host(this),
+                "Save a Host code in the app first", hostBtn, "PASTED", "HOST CODE"));
+        LinearLayout.LayoutParams hp = (LinearLayout.LayoutParams) hostBtn.getLayoutParams();
+        hp.width = dp(134);                                   // same width as two buttons
+        hostBtn.setLayoutParams(hp);
+        row6.addView(hostBtn);
+
+        // Simple tap counter: every YES press adds 1 (shown on the button), CLEAR sets it back to 0. Saved on the phone.
+        LinearLayout row7 = new LinearLayout(this);
+        row7.setOrientation(LinearLayout.HORIZONTAL);
+        countYesBtn = makeButton("YES\n" + prefs.getInt("quick_yes", 0), 0xFF84CC16, 0xFF65A30D, v -> {
+            int n = prefs.getInt("quick_yes", 0) + 1;
+            prefs.edit().putInt("quick_yes", n).apply();
+            countYesBtn.setText("YES\n" + n);
+        });
+        countClearBtn = makeButton("CLEAR", 0xFFE11D48, 0xFFBE123C, v -> {
+            prefs.edit().putInt("quick_yes", 0).apply();
+            countYesBtn.setText("YES\n0");
+        });
+        row7.addView(countYesBtn);
+        row7.addView(countClearBtn);
+
+        grid.addView(statsView);
+        grid.addView(row1);
+        grid.addView(row2);
+        grid.addView(pendView);
+        grid.addView(row3);
+        grid.addView(row4);
+        grid.addView(row5);
+        grid.addView(row6);
+        grid.addView(row7);
+        updatePlayState();
+        updateRepeatState();
+        root.addView(grid);
+
+        // Small round handle shown while the tool is hidden; tap it to bring the buttons back.
+        handleView = new TextView(this);
+        handleView.setTextColor(0xFFFFFFFF);
+        handleView.setTextSize(13f);
+        handleView.setTypeface(Typeface.DEFAULT_BOLD);
+        handleView.setGravity(Gravity.CENTER);
+        handleView.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        handleView.setVisibility(View.GONE);
+        root.addView(handleView);
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                // NOT_FOCUSABLE keeps keyboard/input focus in the app underneath.
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,   // tap anywhere else -> hide
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.x = prefs.getInt("x", dp(12));
+        lp.y = prefs.getInt("y", dm.heightPixels / 4);
+        wm.addView(root, lp);
+        root.post(root::clampAndApply);
+    }
+
+    /** Slides the tool up to the top of the screen (like dragging it there) so it does not cover buttons such as
+     *  Google's "I agree". Not saved, so the user's own position is untouched. Returns true if it had to move. */
+    static boolean dragToTop() {
+        final OverlayService s = instance;
+        if (s == null || s.root == null || s.lp == null) return false;
+        if (s.lp.y <= s.dp(8)) return false;
+        s.main.post(() -> {
+            if (s.root == null) return;
+            final int from = s.lp.y, steps = 8;
+            for (int i = 1; i <= steps; i++) {
+                final int y = from - from * i / steps;
+                s.main.postDelayed(() -> {
+                    if (s.root == null) return;
+                    s.lp.y = y;
+                    s.root.clampAndApply();
+                }, i * 30L);
+            }
+        });
+        return true;
+    }
+
+    /** Hide = shrink to a small round handle; show = full 4-button panel. */
+    private void setCollapsed(boolean c) {
+        if (root == null || collapsed == c) return;
+        collapsed = c;
+        counterBox.setVisibility(c ? View.GONE : View.VISIBLE);
+        gridBox.setVisibility(c ? View.GONE : View.VISIBLE);
+        handleView.setVisibility(c ? View.VISIBLE : View.GONE);
+        rootBg.setCornerRadius(dp(c ? 24 : 20));
+        if (c) root.setPadding(dp(4), dp(4), dp(4), dp(4));
+        else root.setPadding(dp(8), dp(6), dp(6), dp(6));
+        root.post(root::clampAndApply);
+    }
+
+    /** Pill-shaped container that can be dragged from anywhere without breaking button taps. */
+    private class DragLayout extends LinearLayout {
+        private float downX, downY;
+        private int startX, startY;
+        private boolean dragging;
+        private final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+
+        DragLayout(Context c) { super(c); }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = e.getRawX(); downY = e.getRawY(); startX = lp.x; startY = lp.y; dragging = false;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging && (Math.abs(e.getRawX() - downX) > slop || Math.abs(e.getRawY() - downY) > slop)) {
+                        dragging = true;
+                        return true;
+                    }
+                    break;
+                default: break;
+            }
+            return dragging;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_OUTSIDE:           // touch landed anywhere outside the tool
+                    if (!autoOn) setCollapsed(true);        // while PLAY runs, the automation's own taps must not fold the tool away
+                    return true;
+                case MotionEvent.ACTION_DOWN: return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!dragging && (Math.abs(e.getRawX() - downX) > slop || Math.abs(e.getRawY() - downY) > slop)) dragging = true;
+                    if (dragging) {
+                        lp.x = startX + (int) (e.getRawX() - downX);
+                        lp.y = startY + (int) (e.getRawY() - downY);
+                        clampAndApply();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (dragging) prefs.edit().putInt("x", lp.x).putInt("y", lp.y).apply();
+                    else if (collapsed && e.getActionMasked() == MotionEvent.ACTION_UP) setCollapsed(false);
+                    dragging = false;
+                    return true;
+                default: return true;
+            }
+        }
+
+        void clampAndApply() {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            lp.x = Math.max(0, Math.min(lp.x, dm.widthPixels - Math.max(getWidth(), 1)));
+            lp.y = Math.max(0, Math.min(lp.y, dm.heightPixels - Math.max(getHeight(), 1)));
+            if (isAttachedToWindow()) wm.updateViewLayout(this, lp);
+        }
+    }
+}

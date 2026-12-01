@@ -1,0 +1,414 @@
+# Email Pool Manager (Android)
+
+WebView UI (assets/index.html) + native foreground service (OverlayService) drawing a draggable
+COPY / PASTE overlay via "Display over other apps". Queue is stored in SQLite (QueueStore).
+PASTE uses an AccessibilityService (EmailAccessibilityService) — the only Android mechanism for
+inserting text into another app's focused field.
+
+## Build
+* Android Studio (Hedgehog+): File > Open this folder > Build > Build APK(s)
+* CLI (JDK 17 + Android SDK 34, Gradle 8.7): `gradle assembleDebug`
+  -> app/build/outputs/apk/debug/app-debug.apk
+* GitHub: push this folder; Actions > "Build APK" produces the APK as an artifact.
+
+## First run
+1. Tap **Allow** for Display over other apps, and Notifications.
+2. Tap **Enable** for Accessibility -> turn on "Email Pool".
+   Android 13+ sideloaded apps: App info > ⋮ > "Allow restricted settings" first.
+3. Add emails, tap **Start floating tool**, switch to any app.
+
+## PLAY / STOP (v1.1)
+Bottom row of the floating tool. PLAY finds the launcher app named "Multiple App" and opens it
+(fallback: Home + tap the icon via Accessibility). STOP cancels a search in progress.
+
+After Multiple App opens, PLAY also clones **Mako** (tap +, search "mako", tick it, "Clone Apps") and opens
+the newly created clone (never an existing one). Then taps "Google" on the Mako login screen and waits up to 8 s for the "Sign in with your work account" screen, then types the next email from the pool into "Work email". Needs Accessibility on.
+
+
+## Gender screen (v1.8)
+While the floating tool is running, if Mako shows the "Gender" screen (text "Gender cannot be changed once chosen."), the Accessibility service taps **Male** and then **Continue** automatically.
+
+## Google terms screen (v1.9)
+While the floating tool is running, whenever Google's "Welcome" terms screen appears (it has an **I agree** button and the Terms of Service text), the Accessibility service taps **I agree**. Works at any point of the flow.
+
+## Google services screen (v2.0)
+While the floating tool is running, on Google's "Google services" (Back up device data) screen the service taps **MORE**, and when the button turns into **ACCEPT** it taps **ACCEPT**.
+
+## Reward popup (v2.1)
+While the floating tool is running, if the "7 Days Newbie Reward" popup appears the service taps an empty area to close it (it does not press Start / claim) and then taps the profile icon at the bottom right.
+
+## I agree fix (v2.2)
+The "I agree" tap no longer depends only on accessibility events: the service re-checks every ~0.9 s while the floating tool runs,
+scans all app windows (not just the active one), ignores non-breaking spaces/curly quotes in labels, and if "I agree" is still on
+screen 1.2 s after the click it taps its coordinates.
+
+## v2.3
+Google services (MORE -> ACCEPT), Newbie Reward popup and Gender (Male -> Continue) now use the same engine as "I agree":
+0.9 s polling, all-window scan, and retry with a real coordinate tap. Gender screen is now detected by the Male + Female
+labels (the "Gender cannot be changed" text only appears after Male is picked, so it could not be used to detect the screen).
+
+## v2.4
+Newbie Reward popup: the service now taps the X at the popup's top-right (never Start), retrying with a real tap, and once the popup
+is gone it taps the profile icon (bottom-right), re-tapping by coordinates if the home screen is still showing.
+
+## v2.5
+Profile tab: once the profile screen is showing (My Settings / Sign in Rewards / My Level), the service scrolls down (swipe, alternating with
+the list's own scroll action) until the "Bind Invitation Code" row is visible, at most 6 tries per visit. It only scrolls; it taps nothing else.
+
+## v2.6
+YES now uploads name + email + password. The password is kept with the pending email (COPY PASS removes the pair from the queue, so it
+used to be lost), and the name is the one set in the app (Save sheet also saves it). The upload sends extra GET params `n` (name) and
+`p` (password) next to `e`; the Apps Script `yes` action must write them to the sheet. YES is refused (with a toast) when a sheet is
+connected but no name is set.
+
+## v2.7
+Removed the automatic profile-screen scrolling (v2.5). After the reward popup is closed the service only taps the profile icon.
+
+## v2.8 (server)
+Added `server/YesHandler.gs`: Apps Script `yes` handler that writes `email | yes | password | name` to the sheet
+(skips duplicates in column A). App code is unchanged; it already sends `e`, `p`, `n`. Redeploy the script as a new version.
+
+## v2.10
+Google "Sign in" screen (Email or phone / Forgot email? / Create account), floating tool running: once per appearance the service
+(1) opens the tool if it is hidden, (2) presses COPY MAIL, (3) taps the "Email or phone" box, (4) presses PASTE MAIL.
+
+## v2.11
+Fix: auto PASTE MAIL did nothing on the Google Sign in screen. Paste now looks for the focused field in every window (not just the
+active one), uses SET_TEXT first (works in Chrome/WebView), waits 1 s after tapping the "Email or phone" box and retries up to 6 times
+(re-tapping the box on every second try).
+
+## v2.12
+Sign in automation now verifies the paste: after PASTE MAIL it checks that the mail is really in the box and, if not, presses PASTE MAIL
+again (up to 8 tries, re-tapping the box every 2nd). Once the mail is in the box it presses NEXT (re-pressing up to 4 times while the
+Sign in screen is still showing).
+
+## v2.13
+Google password screen (Welcome / Enter your password / Show password / FORGOT PASSWORD?), floating tool running: once per appearance the
+service opens the tool if hidden, presses COPY PASS, taps the password box, presses PASTE PASS (verified, retried up to 8 times), then NEXT
+(re-pressed up to 4 times while the screen is still showing). Same engine as the email step.
+
+## v2.14
+Fix: PLAY could tap a clone card instead of "+" in Multiple App when the list is full (cards at the bottom were matched as the "+").
+tapPlus now only accepts a small, roughly square, label-less clickable near the horizontal centre (cards carry a name), picks the one
+closest to the centre, and falls back to the coordinate tap at ~88.6 % of the screen height.
+
+## v2.15
+"I agree": the floating tool may cover the button, so before pressing it the tool is slid to the top of the screen (not saved as its position),
+then I agree is pressed 0.5 s later (re-tapped by coordinates after 1.2 s if still showing).
+
+## v2.16
+"I agree": if a small floating window (Mako's round bubble) overlaps the button, the service presses and holds it (0.6 s), drags it straight up
+to ~18 % of the screen height, then taps I agree. Repeats automatically (every ~4 s) while I agree is still showing. Our own tool is also
+slid to the top first.
+
+## v2.17
+"Getting account info…" stuck: after 20 s the service presses Back; the password (or sign-in) screen then reappears and is filled again with the
+SAME pair (no new COPY, so the queue is not advanced), then NEXT. Max 3 retries per hang, then a toast.
+
+## v2.18 (replaces the v2.17 "reuse" flag)
+Personal stock: the automatic COPY MAIL / COPY PASS now take the pair from the pool WITHOUT removing it and keep it in the tool's own stock
+(saved on the phone, survives app restarts). Back/retry/stuck loading always paste the same pair from the stock. Only when the sign-in is
+finished (password screen shown, then gone for good: I agree / Google services / Gender / reward screen appears, or 6 s with no sign-in screen)
+is the pair removed from the pool and set as Pending (YES / NO). Manual COPY PASS still works as before.
+
+## v2.19
+Google "Something went wrong / There was a problem communicating with Google servers" screen, floating tool running (after 1.5 s):
+1. Back, then the sign-in screens are filled again with the SAME mail/pass from the tool's stock (up to 3 times, 8 s apart).
+2. Still failing: Recents -> swipe the current app's card away -> Home -> Multiple App -> NEW clone -> open -> Google, signing in with the
+   same pair from the stock (up to 3 such restarts in a row; STOP cancels).
+The pair stays in the stock (saved on the phone) until the sign-in is finished; the automatic clone sign-in now also takes it from the stock.
+The retry budget is refilled after every finished sign-in.
+
+## v2.7
+Profile tab tap fix: gestures now use the REAL screen size (nav bar included) instead of getResources().getDisplayMetrics(), so the tap no longer lands above the
+bottom tab bar. The tab is found even if it is not flagged clickable, taps are real touches (110 ms) with a different spot on each retry, and after 6 failed tries
+the service rests 6 s and starts again instead of giving up for the whole visit.
+
+## v2.8
+If the "Filter" sheet (Video Resolution / Country / Confirm) shows up over the home screen, the service presses Back once and then taps the profile tab.
+
+## v2.8
+If the "Filter" sheet (Video Resolution / Country / Confirm) is on screen, the service presses Back once (retries after 1.5 s only if it is still showing), then taps the profile tab and scrolls as before. If the sheet does not appear nothing extra happens.
+
+## v2.9
+Reward popup: closing taps now go only to the TOP of the screen (never near the Location/Filter bar), skip clickable elements, use real screen size,
+count only a visible popup and stop after 6 tries. With no popup nothing is tapped: home -> profile tab at once.
+
+## v2.10
+New "Codes" card in the app: **Host code** and **Mother code** boxes (Save codes / Paste to Mother). The floating tool has a new **MOTHER CODE** button
+(bottom row) that pastes the saved Mother code into the focused field, like PASTE MAIL / PASS.
+
+## v2.11
+After the profile page has been scrolled to the bottom, the service taps the "Bind Invitation Code" row (retries up to 3 times, 1.5 s apart, only while the row is still on screen).
+
+## v2.12
+When the "Bind Invitation Code" dialog opens (after the profile scroll + tap), the service taps its input box and pastes the saved Mother code into it
+(same effect as the floating MOTHER CODE button, retried up to 3 times until the text is really in the box). It does NOT press Confirm.
+
+## v2.13
+After the Mother code is really in the Bind dialog's box, the service taps **Confirm** (retries up to 3 times while the dialog is still open). If the paste failed, Confirm is not pressed.
+
+## v2.30 — Admin sends a .txt to another phone
+New card **"Admin: send .txt to users"** + `server/RemoteInbox.gs`.
+* Every phone (while the app is open or the floating tool runs) contacts the Apps Script every ~30 s, registers itself and downloads any
+  `email|password` lines the admin sent to it, adds them to its own queue, then tells the server to delete them (`r_pull` / `r_ack`).
+* On the admin phone: type the Admin key, tap **Save & load users**. Each phone is listed with its queue size, pending parts and last seen.
+  Tap **Upload .txt** next to a phone, pick the file, done (`r_users` / `r_push`, 900-character chunks).
+* Server setup: see the header of `server/RemoteInbox.gs` (paste file, add 1 line to `doGet`, set `ADMIN_KEY` script property, run `rSetup`, redeploy as New version).
+
+## v2.31 — Give access from the admin phone (no key)
+Every phone registers itself (even without a key) and shows up in the admin's "Admin" card. Pick a duration (1 day … 1 year / Lifetime)
+and tap **Give time**; the server adds a grant for that phone (stacks on the time left) and the phone picks it up within ~30 s.
+**Remove** disables all access of that phone. Keys from keygen.html still work. Server: new `r_grant`, `r_revoke`; `r_pull` now also returns the phone's license list.
+
+## v2.32 — many clones: scroll to the new one
+With many Mako clones the new clone is far below the screen. PLAY now (1) scrolls the Multiple App list to the bottom before pressing +, and remembers
+the highest clone number, (2) after "Clone Apps" scrolls to the bottom again until a higher number (e.g. "Mako 15") shows up (up to ~25 re-checks while
+it is still being created), then (3) opens that clone. Only the newest number is ever opened.
+
+## v2.14 (PLAY / STOP gate)
+The automatic screen handlers (Google terms, Google services, reward popup, Gender, Sign in, password, error retry, Bind code ...) no longer run just because
+the floating tool is visible. They are enabled only after **PLAY** is pressed (`OverlayService.autoOn = true`) and stop immediately when **STOP** is pressed
+(or when the floating tool is closed). Half-finished state is cleared on STOP so the next PLAY starts clean.
+
+## v2.15 (mission end)
+When the Bind Invitation Code dialog closes after **Confirm** was tapped (code bound), the mission is finished: `OverlayService.missionDone()` turns the
+automation off exactly like STOP (PLAY button returns to "PLAY", toast "Mission finished - code bound"). Press PLAY again for the next account.
+If the dialog is still open after 3 Confirm tries, nothing is finished and the automation stays on.
+
+## v2.16 (REPEAT)
+New **REPEAT** toggle (floating tool, next to MOTHER CODE; ON = green, remembered). With REPEAT ON, when the mission finishes (Bind code confirmed) the
+tool waits 4 s (STOP cancels), closes the current app via Recents, opens Multiple App, clones a NEW Mako and signs in with the next pair from the pool,
+over and over. It stops by itself when the email pool is empty or the activation key expires. REPEAT OFF = mission ends after the bind, as in v2.15.
+
+## v2.17 (Settings page)
+New **⚙ Settings** page in the app (button at the top right of the main page). Every click is controlled there and saved at once (`Cfg.java`, SharedPreferences "cfg"):
+* **Speed**: global speed % (divides every wait), screen-check interval, tap press time, swipe time, REPEAT pause.
+* **Drag** (Mako bubble on the I agree screen): hold time, drag time, drop height.
+* **Tap positions** (% of screen): "+" in Multiple App, Google button, Reward popup close spot, profile tab.
+* **Swipe paths**: Multiple App list, profile page scroll, Recents swipe-away (start % -> end %).
+* **Automatic steps ON/OFF**: sign-in mail, password, I agree, bubble drag, Google services, reward popup, Gender, Filter sheet, profile tab,
+  profile scroll, bind (row + paste), Confirm, Google-error retry, stuck-loading retry, step toasts.
+* **Waits and retries**: stuck-loading wait, sign-in screen wait, Back retries, new-clone restarts.
+Defaults equal the old hard-coded values, so nothing changes until a value is edited. "Reset all" restores the defaults.
+Note: turning "Scroll the profile page" OFF also skips the bind steps (they start after the scroll); turning "Confirm" OFF means the mission is not ended automatically.
+
+## v2.37 (slow net / slow phone defaults)
+Default values on the Settings page are now the slow preset: Global speed 65 %, Screen check 1500 ms, Tap 110 ms, Swipe 450 ms, REPEAT pause 8 s,
+Hold before drag 850 ms, Drag time 1000 ms, Stuck loading wait 35 s, Sign-in screen wait 18 s. Everything else is unchanged.
+Phones that already have saved values keep them: open the app > gear > "Reset all" (tap twice) to load the new defaults.
+
+## v2.38 (Settings page = 2 speed sliders)
+The Settings page now has only two controls, both in % (higher = faster):
+* **Speed (everything)**: every wait, tap press time, swipe time, drag/hold time, screen-check interval and the REPEAT pause scale with it.
+* **Mail / password paste speed**: only the COPY -> PASTE -> NEXT steps of the Google mail and password screens (`Cfg.msp`).
+Default for both is 65 % (the v2.37 slow preset). All other options (tap positions, swipe paths, ON/OFF toggles, retry counts, stuck/sign-in wait) were removed
+from the page and are fixed in `Cfg.java` (all automatic steps always ON). "Reset all" sets both sliders back to 65 %.
+Note: the "stuck loading" (35 s) and "sign-in screen" (18 s) timeouts are network waits, so they do not change with speed.
+
+## v2.39 (more speed headroom)
+Speed slider range is now 25-1000 % (was 400 %). At high speed the floors are lower: screen check >= 80 ms, tap >= 25 ms, swipe >= 60 ms, drag/hold >= 100 ms.
+The 4 s cool-down between "I agree" attempts is now scaled by the speed too (it was fixed before).
+Not affected by speed: the time Mako / Google / Multiple App need to load a screen (clone creation, "Getting account info"), and the stuck (35 s) / sign-in (18 s) timeouts.
+
+## v2.40 (fast mail / password paste)
+Mail and password steps (COPY -> focus box -> PASTE -> verify -> NEXT) now use much shorter base waits (focus 150 ms, paste 250 ms, verify 200/300 ms, NEXT re-check 500 ms,
+were 600 / 1000 / 500 / 700 / 1200 ms) and are scaled by the **paste speed** slider (floor 60 ms per step). Because the waits are shorter the retry budget was raised
+(paste 8 -> 20 tries, NEXT 4 -> 8 presses) so a slow screen still gets the same total time. The Sign in / password screen check now runs first in each screen check, so
+COPY MAIL / COPY PASS start as soon as the screen is seen (how fast it is seen is the global **Speed** slider).
+
+## v2.41 (safe speed range)
+v2.39 / v2.40 allowed up to 1000 %: taps of 25 ms and swipes of 60 ms are not recognised as clicks / scrolls by many phones, and the screen was scanned every 40-80 ms,
+which overloads the accessibility service (everything gets slower, clicks are missed). Now:
+* Speed sliders: 25-300 % (saved higher values are clamped to 300 %).
+* Floors: tap >= 70 ms, swipe >= 150 ms, hold >= 300 ms, drag >= 350 ms, screen check >= 250 ms, handler throttle >= 150 ms, paste steps >= 120 ms.
+* NEXT is not pressed again for at least 1.5 s (max 4 presses): pressing NEXT again while Google is still loading the next screen only delays it.
+
+## v2.42 (Google button on the Mako login screen)
+Fix: the flow could stop on the Mako login screen (Google / More options / Terms Of Service) without ever pressing Google. The Google step now
+* alternates a node click with a REAL touch on the button's centre,
+* checks 3 s after each tap: if the login screen is still showing it taps Google again (max 8 taps; the sign-in wait timer restarts on every tap),
+* if the screen is the Mako login but the Google text is not readable, taps by position after 3 ticks (was 15, and only if "Multiple" was not on screen),
+* uses the REAL screen size for the position tap (the nav bar was left out before) and 68.5 % height as the centre of the button.
+
+## v2.43 (Work email screen + lighter screen checks)
+* **"Sign in with your work account" / Work email screen** is now handled like the Google "Email or phone" screen: COPY MAIL -> tap the box -> PASTE (verified, retried) -> NEXT.
+  Before, only the "Forgot email? + Create account" screen was recognised, so the flow stopped on the work-account screen with an empty box.
+  The step after "Tapped Google" no longer pastes by itself (it only waits for the screen); `handleSignIn()` does the paste. `fillEmail()` is no longer used.
+* **Phone no longer freezes**: the full-screen scan skipped nothing before, it also read every key of the keyboard, several times per check. Now: the keyboard window is skipped,
+  a scan is reused for 100 ms, a screen check never overlaps another and the 250 ms pause counts from the END of a check. This keeps the floating tool clickable while Google's page is open.
+* The floating tool no longer folds itself away on "touch outside" while PLAY is running (the automation's own taps used to collapse it).
+
+## v2.44 (skip a mail that keeps failing)
+Where the retried mail lives: the pool (SQLite `pool.db`, shown in the Queue card) AND the floating tool's stock (`overlay` prefs: `stock_e` / `stock_p`).
+The stock is kept until the sign-in is finished and PLAY always uses it first, so deleting the mail from the queue did not stop the retries.
+* Queue card: shows "Mail in use" and a **Skip this mail** button (2 taps): removes it from the queue and from the stock, the next PLAY uses the next mail.
+* The x on a queue row and "Clear all" now also drop the saved stock if it is that mail.
+* A stock whose mail is not in the queue any more is dropped automatically.
+
+## v2.45 (slow Google: no more "Sign-in screen did not appear")
+* After "Tapped Google" the flow waits while Google shows "Checking info" / "Getting account info" (up to 3 minutes, re-checked every 5 s). The toast and the stop are gone.
+  If the Mako login (Google / More options) is still on screen, Google is tapped again (max 8 taps). Any other screen: the flow hands over silently to the screen handlers.
+* The tool now stays **RUNNING** after the clone is open and Google is reached (it used to fall back to PLAY / dim STOP), until the mission is finished (REPEAT starts the next account),
+  STOP is pressed, or a real error stops it.
+
+## v2.46 (optional turbo: speed up to 1000 %)
+Speed sliders (Speed + Mail/password paste) range is now 25-1000 % again, default still 65 %. The safe floors from v2.41 stay (tap >= 70 ms, swipe >= 150 ms, hold >= 300 ms,
+drag >= 350 ms, screen check >= 250 ms, paste steps >= 120 ms), and every other wait is at least 15 ms. So above ~300 % only the waits/pauses keep shrinking (e.g. REPEAT pause 1 s at 500 %+),
+taps and swipes stay recognisable. If clicks miss, lower the slider.
+
+## v2.47 (never stop on slow Google)
+* Step 6 keeps waiting (up to 3 min) while Google's page is on screen even if its "Checking info" text is not readable: it only hands over when the Mako login screen is gone AND the wait is over.
+* If an attempt still fails (timeout etc.) and REPEAT is ON, the tool no longer stays stopped: it starts a fresh account after the REPEAT pause (STOP cancels).
+* The old toast "Sign-in screen did not appear within 18 s" no longer exists in the code: if you still see it, the installed APK is older than v2.45, install the new build.
+
+## v2.48 (REPEAT never idles)
+REPEAT only started the next account after "code bound". If a step failed quietly (Mother code did not paste, Confirm did not work, a screen the tool could not handle) the tool stayed RUNNING and nothing repeated.
+* Those failures now call `OverlayService.missionFailed()` -> with REPEAT ON a fresh account starts after the REPEAT pause.
+* Watchdog: with REPEAT ON, if a mission neither finishes nor fails for 6 minutes it is abandoned and the next account starts (any screen). STOP cancels it.
+
+## v2.49 (Google is tapped once, then checked)
+Google could be tapped many times (the re-tap rules counted poll ticks, so a fast speed made them fire too early). Now:
+* Tap Google ONCE. The tap counts as worked as soon as the Mako login screen (More options + Google) is gone: loading screen, Google page or sign-in screen = no more taps.
+* Only if the login screen stays on screen WITHOUT a break for 5 real seconds after the tap, Google is tapped again (alternating node click / real touch, max 8 taps).
+* The "tap by position" fallback also waits real time (3 s) instead of counting ticks. These waits do not change with the Speed slider.
+
+## v2.50 (wait on "Checking info" / "Getting account info")
+Slow Google loading no longer restarts the account:
+* "Checking info" and "Getting account info" are only waited on. The REPEAT watchdog (6 min) is pushed back for as long as either text is on screen (`OverlayService.loadingAlive()`).
+* "Getting account info" waits 240 s (was 35 s) before the Back + retry (`stuck_s` in `Cfg.java`); step 6 waits up to 10 min (was 3) after tapping Google.
+* "Checking info" now counts as busy in `handleFinish`, so the pair is not removed from the pool while Google is still checking.
+* "I agree" is not re-pressed / the Mako bubble is not dragged again while Google is loading after the tap.
+The "Something went wrong" error handling (Back, then new clone) is unchanged.
+
+## v2.51 (Recents / restart on the "Google services" spinner)
+The REPEAT watchdog ran 6 min from the START of an account, so on a slow net it fired while Google was still on the "Google services" spinner (no "Checking info" text there) and the tool closed the app via Recents.
+* Watchdog is now 10 min and is pushed back every time "Checking info", "Getting account info" or "Google services" is on screen.
+* The toast of a restart always names the reason ("Stuck for 10 min", "Confirm did not work", ...).
+
+## v2.52 (HOST CODE button)
+New **HOST CODE** button at the bottom of the floating tool (under MOTHER CODE / REPEAT). It pastes the Host code saved in the app's "Codes" card into the focused field,
+exactly like MOTHER CODE does with the Mother code (toast "Save a Host code in the app first" if none is saved).
+
+## v2.9
+REPEAT fix: before the next account the tool now looks in Recents for the "Multiple App" / "Mako" card by its title and swipes only that card away (it scrolls Recents if the card is not on screen). If the card is not there it closes nothing and goes Home, so the card of another app in front is never removed.
+
+## v2.10
+Profile tap on the Mako home screen is now ONE real tap (the extra node click that doubled the first tap is gone). It is sent at once; a retry is sent only if the home screen is still visible after ~0.9 s, and never when the first tap already opened the profile page. Reward popup waits shortened (retap 1.5 s -> 0.7 s, close pause 0.4 s -> 0.12 s).
+
+## v2.55 (REPEAT: Home -> clear Recents -> new mission)
+With REPEAT ON, when a mission ends the tool now: (1) presses **Home**, (2) opens **Recents** and removes EVERY "Multiple App" / "Mako" card (several cards in a row, up to 15; it scrolls Recents if needed), (3) goes Home and only then starts the new mission.
+If a swipe does not remove a card on your phone, the same card is retried with (a) the accessibility "dismiss" action, (b) a short fast flick from the top of the card, before giving up. Other apps' cards are never touched.
+
+## v2.56 (org blocks the account - drop it, don't retry)
+New screen handled: Google's **"Couldn't sign you in / Your sign-in settings don't meet your organization's 2-Step Verification policy"** (also matches "Contact your admin for more info."). Retrying with the same email never works here, so instead of pressing TRY AGAIN the tool now:
+1. Removes that email/password pair from the pool for good (it is not reusable).
+2. Closes the app via Recents and opens a brand-new Mako clone.
+3. Signs in with the NEXT email from the pool, same as REPEAT normally starting a new mission.
+If the pool is empty after removing it, the tool stops and shows a toast instead of looping.
+
+## v2.57 (Choose an account - tap the pending email)
+Google sometimes shows **"Choose an account to continue to Mako"** with the pending email already listed (plus "Add another account"), instead of a fresh "Work email" box - it does not happen every time. The tool now taps that email's row to sign in with it; it prefers the pool's current pending email if it's on screen, otherwise the one account row shown.
+
+## v2.58 (Recents: card would not swipe away on some phones)
+On phones where the Multiple App card in Recents ignores the swipe (the card stays after every try), the tool now tries more ways before giving up:
+1. normal swipe up, 2. accessibility "dismiss" action, 3. short fast flick, 4. NEW slow two-part finger drag (press, move, hold, release),
+5. NEW last resort: **Force stop of Multiple App** (opens its App info, presses Force stop and OK). The Mako clones run inside Multiple App so they stop too; this tool and other apps are never touched. ("Close all" is NOT used, it would close this tool.)
+It gives up (toast + Home) only after all 5 ways failed.
+
+## v2.59 (message "The user has already bound the invitation code" = mission finished)
+If Mako shows the bottom message **"The user has already bound the invitation code"** (after Confirm, or at any point of the profile / Bind steps), the tool now treats the account as DONE:
+it stops tapping Confirm at once and starts the normal "mission finished" flow (REPEAT: Home -> clear Multiple App -> next account). Before, it kept pressing Confirm and ended with "Confirm did not work".
+The message is read from the screen text and from the Android toast event (the accessibility service now also listens to notification/toast events: turn the Email Pool accessibility service OFF and ON once after installing).
+Profile tap is unchanged: ONE tap per visit of the home screen, retried only while the home screen is still visible.
+
+## v2.56 (wait longer on "Checking info")
+"Checking info" could take 20-60 s and the tool left it too early: `handleFinish` called the sign-in finished (and removed the pair from the pool)
+6 s after the password screen disappeared whenever the "Checking info" text was not readable.
+* That grace is now 60 s of real time (`FINISH_GRACE_MS`); a next screen (I agree / Google services / Gender / ...) still finishes it at once.
+* Sign-in screen wait after tapping Google (`signin_s`) 18 s -> 30 s.
+
+## v2.57 (never close the app before the code is bound)
+* Once Mako's Home or Profile screen has been seen for an account (`pastLogin`), the tool never clears Recents / starts a new clone until **Bind Invitation Code** really worked.
+  The REPEAT watchdog ("Stuck for 10 min") no longer restarts the account in that state, and the Google-error / org-block handlers are off.
+* If the Mother code does not paste, Confirm does not work or the Bind row is not found: Back closes the Bind dialog, the **Home** tab is tapped
+  (node "Home" in the bottom bar, else a tap at `home_x/home_y` = 12.5 % / 90.2 % in `Cfg.java`), then the normal chain runs again (profile icon -> scroll -> Bind row -> paste -> Confirm).
+  It retries until it works; STOP cancels.
+* Before the sign-in is finished (Google error, org block) the old restart behaviour is unchanged.
+
+## v2.58 (sign-in failed -> same clone, no new clone)
+* A failed sign-in (Google "Something went wrong" after the Back retries, "Getting account info" stuck after 3 Backs, or the 10-min watchdog before login) no longer makes a **new clone**:
+  the app is closed via Recents, Multiple App is opened and the **same clone** (number remembered in `lastCloneNo`) is opened again with the same mail/pass.
+  If the number is not on screen the list is scrolled; at the bottom the newest clone is taken.
+* Patience: the Google error must stay on screen 15 s (real time) before any action, 25 s between actions (was 1.5 s / 8 s); Back retries 3, then up to 6 reopen-same-clone rounds.
+* Org-policy block: the blocked mail is still dropped, but the next mail is tried in the same clone.
+* Account creation by REPEAT after a finished mission is unchanged (a new clone per new account).
+
+## v2.59 (org-policy block: skip the mail, TRY AGAIN, next mail)
+On "Couldn't sign you in / 2-Step Verification policy / Contact your admin":
+* the blocked mail is removed from the pool and the stock at once (`OverlayService.dropBlockedMail()`), the tool stops if the pool is empty;
+* **TRY AGAIN** is pressed (node click, then real taps, max 3) and the usual sign-in chain (COPY MAIL / PASTE / NEXT) enters the next mail on Google's sign-in screen. No app restart.
+* only if TRY AGAIN does not leave the block screen after 3 presses: close the app and open the SAME clone with the next mail (v2.58 behaviour).
+All other problems still retry the same mail in the same clone.
+
+## v2.60 (YES counter + CLEAR on the floating tool)
+New bottom row: **YES n** (lime) adds 1 per tap and shows the count on the button (1, 2, 3 ...), **CLEAR** sets it back to 0.
+The count is saved on the phone (`overlay` prefs, key `quick_yes`) and survives a restart. It is separate from the sheet YES / NO (✔ ✘) above.
+
+## v2.61 (app update system: admin uploads, users update with one tap)
+**Admin:** Admin card > *Publish app update* > Choose APK & publish. The app reads the version from the APK itself, checks it is this app, uploads it to your Apps Script (stored in your Drive).
+**Users:** every ~30 s the phone asks the server. A higher `versionCode` => a notification "Update available" + an *Update available* card at the top of the app.
+Tapping the notification or *Update now* downloads the APK (progress bar + notification) and opens Android's installer once; the new build installs over the old one (same signing key).
+* First time only: Android asks to allow "Install unknown apps" for Email Pool; after allowing, the update continues by itself.
+* "Important update" makes the card un-dismissable text only (no skip); notification is shown once per version.
+* **Every new build must raise `versionCode` in `app/build.gradle`** (now 64 / 2.64). Users on an older build than 2.64 must install this build by hand once.
+* Server: paste `server/UpdateServer.gs`, add the one `u_` line to `doGet` and the one `u_up` line at the top of your existing `doPost`, run `uSetup` once (Drive permission), redeploy as a new version. Steps are at the top of that file.
+* The admin can also publish from `keygen.html` (card 5): it reads versionCode / name from the APK and uploads it.
+
+## v2.67 (Mother accounts go to the admin + Claim -> balance)
+* Every **YES** on a pending email = a **mother account** (once per email). It is sent to the admin (name, email, password) with `r_madd`; if offline it is kept and retried
+  (`Tally` key `munsent`, retried on every YES upload and every ~30 s pull). The sheet upload is unchanged.
+* **Admin page**: Admin card > *Mother accounts page*. Lists every mother account (newest first) with **Copy name / mail / pass / all** and a **Claim** button.
+  Top of the page: total, claimed, and *amount per claim* (**Set amount**).
+* **Claim** (`r_mclaim`) marks the account claimed once and stores the CURRENT amount with it; that amount is added to the balance of the phone that sent the account.
+  Later amount changes never change old claims.
+* **Phone card** *Mother accounts & Balance*: mother accounts, claimed, balance (= sum of its claimed accounts, read from the server with `r_mine`).
+* Server (`RemoteInbox.gs`): new sheet tab `mothers` (auto-created), new actions `r_madd`, `r_mine`, `r_mlist`, `r_mclaim`, `r_mrate`.
+  If your deployed script is older than this file, paste the new functions + the 5 `case` lines in `handleRemote`, then Deploy > New version.
+
+## v2.68 (Mother accounts page: sheet layout, Copy + Claim)
+* The *Mother accounts page* (Admin card) now shows every mother account in the same column order as the sheet: **email | yes | password | name**.
+* **Copy** puts the whole row on the clipboard tab-separated, so pasting into a sheet fills the 4 columns at once. Small **Mail / Pass / Name** buttons copy one value.
+* **Claim** (unchanged) marks it claimed once and credits the current amount to the sending phone. **Copy all (sheet)** at the top copies every row, one per line.
+* `versionCode` 68 / 2.68.
+
+## v2.69 (Balance system with admin control)
+Balance of a phone = **earned** (claimed mother accounts) **+ adjustments - payouts**.
+* **Mother accounts page > Balances tab** (admin): every phone with name, mothers, claimed, earned, adjust, paid and balance (biggest first); totals *Owed / Paid out / Phones* on top.
+  Per phone: type an amount (+ optional note) then **Add**, **Subtract** or **Pay out** (cannot pay more than the balance); **History** shows its ledger.
+* **Accounts tab**: **Claim** now has an optional amount box (empty = current *Per claim* amount); claimed accounts have **Undo claim** (tap twice).
+* **Phone card** shows Earned / Adjustments / Paid out and the last payouts / adjustments.
+* Server (`RemoteInbox.gs`): new sheet tab `ledger` (auto-created), new actions `r_munclaim`, `r_blist`, `r_badj`, `r_bpay`, `r_bhist`; `r_mclaim` accepts `v`; `r_mine` also returns earned / adj / paid / hist.
+  Paste the new file over the old one, then **Deploy > Manage deployments > Edit > New version > Deploy**.
+* versionCode 69 / 2.69.
+
+## v2.70 (Admin panel: separate page)
+* Admin card > **Open Admin panel**: one full page with two tabs.
+  * **Users**: every phone with name, device ID, access time left, queue, last seen, app version, mother accounts, earned / adjust / paid / **balance**.
+    Per phone: **✎ Rename** (your own name, the phone never overwrites it), **＋ Add / － Subtract / Pay out** (+ note), **History**, **Give time / Remove access**. Search box on top.
+  * **Mother accounts**: Copy (row / mail / pass / name) and **Claim** (tap twice). Claim adds the amount to the owner's balance AND removes the account from the list
+    (a copy is kept in the sheet tab `claimed_archive`; the balance line is kept in `ledger` as type `claim`). The same email is never accepted again.
+* Server: new `r_aall`; `r_mclaim` now moves the account out; `rTotals_` / `rMAdd_` know the `claim` ledger lines. Paste the new `Code.gs`, then Deploy > New version.
+* versionCode 70 / 2.70.
+
+## v2.71 (Account status: Working / Paid / Rejected + user balance page)
+* Every mother account now has a **status**: **Pending** (default) -> **Working** -> **Paid** or **Rejected**. Only the admin changes it, and it can be changed again at any time.
+  * **Paid**: the amount (typed amount, or *Per claim*) is added to the owner's balance (ledger line type `claim`). Leaving *Paid* later takes it back (negative `claim` line).
+  * **Rejected**: a **reason is required** and the owner sees it.
+  * Accounts are no longer removed from the list; filter chips: All / Pending / Working / Paid / Rejected.
+* **Admin panel > Mother accounts**: buttons **Working / Paid (tap twice) / Reject (reason box) / Pending** per account.
+* **User**: Balance card > **Open my balance & account status** = separate page with Balance (earned / adjustments / paid out), counters per status, every account with its status (+ amount or reject reason) and the balance history. Works offline with the last saved data.
+* Server: new file `server/MotherStatus.gs` (actions `r_slist`, `r_sset`, `r_smine`; sheet `mothers` gets columns I status, J reason, K statusTs automatically).
+  Paste it into Apps Script, add the 3 `case` lines (see top of the file) to `handleRemote`, make sure `rTotals_` adds ledger lines of type `claim` to `earned`
+  (`else if (l.t === 'claim') t.earned += l.a;` next to the `adj` / `pay` lines), then **Deploy > New version**.
+* versionCode 71 / 2.71.

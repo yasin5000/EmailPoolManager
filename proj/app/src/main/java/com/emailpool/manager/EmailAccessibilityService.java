@@ -1,0 +1,1643 @@
+package com.emailpool.manager;
+
+import android.accessibilityservice.AccessibilityService;
+import android.os.Bundle;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+/**
+ * Lets the floating PASTE buttons insert text into whichever editable field has input focus
+ * in another app. Android offers no other way to do this.
+ */
+public class EmailAccessibilityService extends AccessibilityService {
+    public static final int OK = 0, NO_FIELD = 1, FAILED = 2;
+    static volatile EmailAccessibilityService instance;
+
+    private AccessibilityNodeInfo lastEditable;
+    private final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int findToken;
+
+    interface Done { void run(boolean ok); }
+
+    void cancelFind() { findToken++; }
+
+    /** Goes to the home screen, then looks for an icon/label with this text and taps it. */
+    void openAppByLabel(final String label, final Done done) {
+        final int token = ++findToken;
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        final int[] tries = {0};
+        postS(new Runnable() {
+            @Override public void run() {
+                if (token != findToken) return;
+                if (tapLabel(label)) { done.run(true); return; }
+                if (++tries[0] >= 8) { done.run(false); return; }
+                postS(this, 600);
+            }
+        }, 900);
+    }
+
+    private boolean tapLabel(String label) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+        java.util.List<AccessibilityNodeInfo> hits = root.findAccessibilityNodeInfosByText(label);
+        for (AccessibilityNodeInfo n : hits) {
+            CharSequence t = n.getText(), d = n.getContentDescription();
+            boolean match = (t != null && t.toString().trim().equalsIgnoreCase(label))
+                    || (d != null && d.toString().trim().equalsIgnoreCase(label));
+            if (!match) continue;
+            AccessibilityNodeInfo x = n;
+            while (x != null && !x.isClickable()) x = x.getParent();
+            if (x != null && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
+        }
+        return false;
+    }
+
+
+
+    // ------------------------------------------------------------------ clone "Mako" in Multiple App
+
+    private int step, tries, plusTaps;
+    private long deadlineAt, signinBy, signinHard, lastGoogleTap;
+    private long loginSince, step5Since;                    // real-time clocks (NOT scaled by the speed): Google is re-tapped only if the tap clearly did nothing
+    private int googleTaps;
+    private static long signinWait() { return Cfg.i("signin_s") * 1000L; }   // wait for the sign-in screen after tapping Google
+    private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
+
+    /** Delayed post, scaled by the Settings page speed (higher speed = shorter wait). */
+    private void postS(Runnable r, long d) { h.postDelayed(r, Cfg.ms(d)); }
+
+    private void toast(String m) { if (!Cfg.on("t_toast")) return; h.post(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_SHORT).show()); }
+
+    private void walk(AccessibilityNodeInfo n, java.util.List<AccessibilityNodeInfo> out, int depth) {
+        if (n == null || depth > 40) return;
+        out.add(n);
+        for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), out, depth + 1);
+    }
+
+    private java.util.List<AccessibilityNodeInfo> allNodes() {
+        java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
+        walk(getRootInActiveWindow(), l, 0);
+        return l;
+    }
+
+    private static boolean isField(AccessibilityNodeInfo n) {
+        return n.isEditable() || String.valueOf(n.getClassName()).contains("EditText");
+    }
+
+    private static String norm(CharSequence c) {
+        if (c == null) return "";
+        return c.toString().replace('\u00a0', ' ').replace('\u200b', ' ').replace('\u2019', '\'')
+                .replaceAll("\\s+", " ").trim().toLowerCase();
+    }
+
+    private static boolean labelIs(AccessibilityNodeInfo n, String label, boolean exact) {
+        String l = norm(label);
+        for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            String t = norm(c);
+            if (t.isEmpty()) continue;
+            if (exact ? t.equals(l) : t.contains(l)) return true;
+        }
+        return false;
+    }
+
+    /** Non-field nodes whose label matches. */
+    private java.util.List<AccessibilityNodeInfo> byLabel(java.util.List<AccessibilityNodeInfo> all, String label, boolean exact) {
+        java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) if (!isField(n) && labelIs(n, label, exact)) r.add(n);
+        return r;
+    }
+
+    /** The blue bottom button: "Clone Apps" before ticking, "Clone (1)" / "Clone (2)"… after. */
+    private java.util.List<AccessibilityNodeInfo> cloneButtons(java.util.List<AccessibilityNodeInfo> all) {
+        java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) {
+            if (isField(n)) continue;
+            for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+                if (c != null && c.toString().trim().toLowerCase().matches("clone( apps| ?\\(\\d+\\))")) { r.add(n); break; }
+            }
+        }
+        return r;
+    }
+
+    private void tapAt(float x, float y) {
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, y);
+        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms"))).build(), null, null);
+    }
+
+    private void clickNode(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo x = n;
+        while (x != null && !x.isClickable()) x = x.getParent();
+        if (x != null && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        android.graphics.Rect r = new android.graphics.Rect();
+        n.getBoundsInScreen(r);
+        tapAt(r.centerX(), r.centerY());
+    }
+
+    private static boolean hasLabelInside(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 6) return false;
+        CharSequence a = n.getText(), d = n.getContentDescription();
+        if ((a != null && a.toString().trim().length() > 0) || (d != null && d.toString().trim().length() > 0
+                && !d.toString().toLowerCase().contains("add") && !d.toString().contains("+"))) return true;
+        for (int i = 0; i < n.getChildCount(); i++) if (hasLabelInside(n.getChild(i), depth + 1)) return true;
+        return false;
+    }
+
+    /** The round "+" button at the bottom centre of Multiple App's main screen. Clone cards also sit down there,
+     *  so only a small, roughly square, label-less clickable counts; the one nearest the horizontal centre wins. */
+    private void tapPlus(java.util.List<AccessibilityNodeInfo> all) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        android.graphics.Rect r = new android.graphics.Rect();
+        AccessibilityNodeInfo best = null;
+        float bestDist = Float.MAX_VALUE;
+        for (AccessibilityNodeInfo n : all) {
+            if (!n.isClickable() || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            if (r.centerY() < dm.heightPixels * 0.70f || r.width() <= 0 || r.height() <= 0) continue;
+            if (r.width() > dm.widthPixels * 0.25f || r.height() > dm.widthPixels * 0.25f) continue;
+            if (Math.abs(r.width() - r.height()) > r.width() * 0.35f) continue;           // roughly round / square
+            if (hasLabelInside(n, 0)) continue;                                            // clone cards carry a name
+            float dist = Math.abs(r.centerX() - dm.widthPixels / 2f);
+            if (dist > dm.widthPixels * 0.25f) continue;
+            if (dist < bestDist) { bestDist = dist; best = n; }
+        }
+        if (best != null && best.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        if (best != null) { best.getBoundsInScreen(r); tapAt(r.centerX(), r.centerY()); return; }
+        tapAt(dm.widthPixels * Cfg.pct("plus_x"), dm.heightPixels * Cfg.pct("plus_y"));   // fallback: where the + sits on screen
+    }
+
+    /** Clone icons in the main list: matching labels that sit inside a clickable card (not the section header). */
+    private java.util.List<AccessibilityNodeInfo> cloneItems(java.util.List<AccessibilityNodeInfo> all, String label) {
+        java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : byLabel(all, label, false)) {
+            AccessibilityNodeInfo x = n;
+            while (x != null && !x.isClickable()) x = x.getParent();
+            if (x == null) continue;
+            android.graphics.Rect a = new android.graphics.Rect(), b = new android.graphics.Rect();
+            x.getBoundsInScreen(a);
+            boolean dup = false;
+            for (AccessibilityNodeInfo y : r) { y.getBoundsInScreen(b); if (a.equals(b)) { dup = true; break; } }
+            if (!dup) r.add(x);                                  // "Mako" + "2" in one card -> one entry
+        }
+        return r;
+    }
+
+    private java.util.List<android.graphics.Rect> rectsOf(java.util.List<AccessibilityNodeInfo> l) {
+        java.util.List<android.graphics.Rect> out = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : l) { android.graphics.Rect r = new android.graphics.Rect(); n.getBoundsInScreen(r); out.add(r); }
+        return out;
+    }
+
+    // ---- long clone lists: the newest clone is far below the screen, so scroll to the bottom and pick the highest number
+
+    private String cSig;
+    private int cSame, cSwipes, maxBefore, rescans;
+
+    private void resetListScroll() { cSig = null; cSame = 0; cSwipes = 0; }
+
+    /** Called once per poll tick: scrolls the clone list one step further down. Returns true when the bottom is reached. */
+    private boolean scrollListTick(java.util.List<AccessibilityNodeInfo> all) {
+        String sig = screenSig();
+        cSame = (cSig != null && sig.equals(cSig)) ? cSame + 1 : 0;
+        cSig = sig;
+        if (cSame >= 2 || cSwipes >= 30) return true;                 // same screen twice in a row = bottom
+        cSwipes++;
+        boolean done = false;
+        AccessibilityNodeInfo best = null;
+        int bestArea = 0;
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : all) {
+            if (!n.isScrollable() || !n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            int area = r.width() * r.height();
+            if (area > bestArea) { bestArea = area; best = n; }
+        }
+        if (best != null) done = best.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        if (!done) {                                                   // no scroll action: real swipe up
+            try {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                android.graphics.Path path = new android.graphics.Path();
+                path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_from"));
+                path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_to"));
+                dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                        new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(300))).build(), null, null);
+            } catch (Exception ignored) { }
+        }
+        return false;
+    }
+
+    private void collectText(AccessibilityNodeInfo n, StringBuilder sb, int depth) {
+        if (n == null || depth > 6) return;
+        CharSequence t = n.getText();
+        if (t == null || t.length() == 0) t = n.getContentDescription();
+        if (t != null && t.length() > 0) sb.append(t).append(' ');
+        for (int i = 0; i < n.getChildCount(); i++) collectText(n.getChild(i), sb, depth + 1);
+    }
+
+    /** "Mako" -> 1, "Mako 14" (name + number in one card) -> 14. */
+    private int cloneNumber(AccessibilityNodeInfo card) {
+        StringBuilder sb = new StringBuilder();
+        collectText(card, sb, 0);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,4})\\s*$").matcher(norm(sb));
+        return m.find() ? Integer.parseInt(m.group(1)) : 1;
+    }
+
+    private int maxCloneNumber(java.util.List<AccessibilityNodeInfo> all, String label) {
+        int max = 0;
+        for (AccessibilityNodeInfo c : cloneItems(all, label)) max = Math.max(max, cloneNumber(c));
+        return max;
+    }
+
+    /**
+     * In Multiple App: tap +, search the app, tick it, press "Clone Apps", then open the NEW clone
+     * (the "Mako" entry that was not on the list before). Existing clones are never reused.
+     */
+    void cloneAndOpen(final String label, final String pkg, final Done done) { runClone(label, pkg, done, 0); }
+
+    /** Sign-in failed: open the SAME clone again (the one made for this account) instead of making a new one. */
+    void reopenClone(final String label, final String pkg, final Done done) { runClone(label, pkg, done, lastCloneNo); }
+
+    /** Number of the clone made / opened for the current account (0 = none yet). */
+    volatile int lastCloneNo;
+    private int reuseNo;
+
+    private void runClone(final String label, final String pkg, final Done done, final int reuse) {
+        final int token = ++findToken;
+        reuseNo = reuse;
+        if (reuse == 0) lastCloneNo = 0;
+        pastLogin = false; bindRetryToken++;
+        googleTaps = 0; lastGoogleTap = 0; step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
+        resetListScroll(); maxBefore = 0; rescans = 0;
+        deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
+        postS(new Runnable() {
+            @Override public void run() {
+                if (token != findToken) return;
+                if (android.os.SystemClock.uptimeMillis() > deadlineAt) { toast("Timed out at step " + step); done.run(false); return; }
+                try { if (poll(label, pkg, done)) return; } catch (Exception e) { toast("Error: " + e.getMessage()); }
+                postS(this, 600);
+            }
+        }, 2500);
+    }
+
+    /** Takes the next email from the pool and types it into the "Work email" field. The pair stays in the pool
+     *  (COPY PASS removes it later, as usual); lastEmail is set so PASTE MAIL also works. */
+    private void fillEmail(java.util.List<AccessibilityNodeInfo> all, final Done done) {
+        QueueStore.Pair p = OverlayService.stock(this);                         // the tool's own stock: the SAME pair on every retry
+        if (p == null) { toast("Queue is empty - no email to paste"); done.run(false); return; }
+        final String email = p.email;
+        QueueStore.lastEmail = email;
+        try {
+            ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                    .setPrimaryClip(android.content.ClipData.newPlainText("email", email));
+        } catch (Exception ignored) { }
+        AccessibilityNodeInfo f = null;
+        for (AccessibilityNodeInfo n : all) if (isField(n)) { f = n; break; }
+        if (f == null) { toast("Email field not found"); done.run(false); return; }
+        final AccessibilityNodeInfo field = f;
+        field.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        field.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        postS(() -> {
+            Bundle a = new Bundle();
+            a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, email);
+            boolean ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a)
+                    || field.performAction(AccessibilityNodeInfo.ACTION_PASTE);
+            toast(ok ? "Email pasted" : "Could not paste the email");
+            done.run(ok);
+        }, 400);
+    }
+
+    private void startSigninWait() {
+        tries = 0; step = 6; lastGoogleTap = android.os.SystemClock.uptimeMillis(); loginSince = 0; step5Since = 0;
+        signinBy = android.os.SystemClock.uptimeMillis() + signinWait();
+        signinHard = android.os.SystemClock.uptimeMillis() + 600_000;      // Google may be slow ("Checking info" / "Getting account info"): wait up to 10 minutes
+        deadlineAt = signinBy + 2000;
+    }
+
+    /** One polling tick. Returns true when the whole flow is finished. */
+    private boolean poll(String label, String pkg, Done done) {
+        if (step == 6 && android.os.SystemClock.uptimeMillis() > signinBy) {
+            long t = android.os.SystemClock.uptimeMillis();
+            java.util.List<AccessibilityNodeInfo> a2 = allNodes();
+            boolean loading = !byLabel(a2, "Checking info", false).isEmpty() || !byLabel(a2, "Getting account info", false).isEmpty();
+            boolean mako = !byLabel(a2, "More options", false).isEmpty() && !byLabel(a2, "Google", true).isEmpty();
+            if (mako && googleTaps < 8) { signinBy = t + 5000; deadlineAt = signinBy + 2000; return false; }   // login screen still there: the re-tap above keeps trying
+            if ((loading || !mako) && t < signinHard) { signinBy = t + 5000; deadlineAt = signinBy + 2000; return false; } // Google is only slow ("Checking info"): keep waiting, no message
+            done.run(true);                                  // hand over: the screen handlers (sign-in, stuck, finish ...) carry on by themselves
+            return true;
+        }
+        java.util.List<AccessibilityNodeInfo> all = allNodes();
+        if (all.size() < 3) return false;
+        AccessibilityNodeInfo rt = all.get(0);
+        String cur = String.valueOf(rt.getPackageName());
+        if (cur.equals(getPackageName())) return false;
+        if (step < 5 && pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
+        boolean onSearch = !cloneButtons(all).isEmpty();
+        switch (step) {
+            case 0:                                             // main screen: remember existing clones, press +
+                if (reuseNo > 0) { resetListScroll(); rescans = 0; tries = 0; step = 4; return false; }   // same clone again: no +, no new clone
+                if (onSearch) { step = 1; return false; }
+                if (!scrollListTick(all)) return false;          // scroll to the bottom first, so we know the highest clone number
+                maxBefore = maxCloneNumber(all, label);
+                resetListScroll(); rescans = 0;
+                tapPlus(all);
+                plusTaps++; tries = 0; step = 1;
+                return false;
+            case 1:                                             // wait for the add-apps screen, type the name
+                if (!onSearch) {
+                    if (++tries > 5) { tries = 0; if (plusTaps >= 3) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
+                    return false;
+                }
+                for (AccessibilityNodeInfo n : all) if (isField(n)) {
+                    Bundle a = new Bundle();
+                    a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, label.toLowerCase());
+                    n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a);
+                    break;
+                }
+                tries = 0; step = 2;
+                return false;
+            case 2: {                                           // tick the app in the filtered list
+                java.util.List<AccessibilityNodeInfo> hit = byLabel(all, label, true);
+                if (hit.isEmpty()) { if (++tries > 10) { toast(label + " not found in the list"); done.run(false); return true; } return false; }
+                clickNode(hit.get(0));
+                tries = 0; step = 3;
+                return false;
+            }
+            case 3: {                                           // press Clone Apps
+                java.util.List<AccessibilityNodeInfo> b = cloneButtons(all);
+                if (b.isEmpty()) return false;
+                clickNode(b.get(0));
+                tries = 0; step = 4;
+                return false;
+            }
+            case 4: {                                           // wait for the new clone, scroll down to it, open it
+                if (reuseNo > 0) {                               // re-open the SAME clone (found by its number while scrolling the list)
+                    AccessibilityNodeInfo hit = null;
+                    for (AccessibilityNodeInfo c : cloneItems(all, label)) if (cloneNumber(c) == reuseNo) { hit = c; break; }
+                    if (hit == null) {
+                        if (!scrollListTick(all)) return false;       // not on screen yet: keep scrolling
+                        int mx = maxCloneNumber(all, label);          // bottom reached and not seen: the newest clone is the one we made
+                        int top = Integer.MIN_VALUE; android.graphics.Rect rr = new android.graphics.Rect();
+                        for (AccessibilityNodeInfo c : cloneItems(all, label)) { if (cloneNumber(c) != mx) continue; c.getBoundsInScreen(rr); if (rr.top >= top) { top = rr.top; hit = c; } }
+                        if (hit == null) { if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
+                        reuseNo = mx; lastCloneNo = mx;
+                    }
+                    clickNode(hit);
+                    toast("Opened the SAME " + label + " clone again (" + reuseNo + ")");
+                    deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
+                    tries = 0; step = 5;
+                    return false;
+                }
+                if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
+                if (!scrollListTick(all)) return false;          // not at the bottom yet: keep scrolling
+                int maxNow = maxCloneNumber(all, label);
+                if (maxNow <= maxBefore) {                       // new clone not listed yet (still being created): look again
+                    if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }
+                    resetListScroll();
+                    return false;
+                }
+                AccessibilityNodeInfo pickNode = null;
+                int pickTop = Integer.MIN_VALUE;
+                android.graphics.Rect r = new android.graphics.Rect();
+                for (AccessibilityNodeInfo c : cloneItems(all, label)) {
+                    if (cloneNumber(c) != maxNow) continue;
+                    c.getBoundsInScreen(r);
+                    if (r.top >= pickTop) { pickTop = r.top; pickNode = c; }
+                }
+                if (pickNode == null) { resetListScroll(); return false; }
+                clickNode(pickNode);
+                lastCloneNo = maxNow;
+                toast("Opened new " + label + " clone (" + maxNow + ")");
+                deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
+                tries = 0; step = 5;
+                return false;
+            }
+            case 5: {                                           // Mako login screen: press "Google"
+                java.util.List<AccessibilityNodeInfo> g = byLabel(all, "Google", true);
+                boolean loginScreen = !byLabel(all, "More options", false).isEmpty()
+                        || !byLabel(all, "Terms Of Service", false).isEmpty();
+                if (!g.isEmpty()) {
+                    AccessibilityNodeInfo gn = g.get(0);
+                    android.graphics.Rect gr = new android.graphics.Rect();
+                    gn.getBoundsInScreen(gr);
+                    // 1st try: node click; next tries alternate with a REAL touch on the button (Mako ignores some node clicks)
+                    if (googleTaps % 2 == 0 || gr.width() <= 0) clickNode(gn); else tapAt(gr.centerX(), gr.centerY());
+                    googleTaps++;
+                    toast("Tapped Google");
+                    startSigninWait();
+                    return false;
+                }
+                tries++;
+                // screen is the Mako login but exposes no "Google" text: tap by position after 3 ticks (otherwise after 15)
+                long nowT = android.os.SystemClock.uptimeMillis();
+                if (step5Since == 0) step5Since = nowT;
+                boolean byPos = loginScreen ? nowT - step5Since >= 3000 : (nowT - step5Since >= 12000 && byLabel(all, "Multiple", false).isEmpty());
+                if (byPos) {
+                    android.util.DisplayMetrics dm = realDm();
+                    tapAt(dm.widthPixels * Cfg.pct("google_x"), dm.heightPixels * Cfg.pct("google_y"));
+                    googleTaps++; step5Since = 0;
+                    toast("Tapped Google (by position)");
+                    startSigninWait();
+                }
+                return false;
+            }
+            case 6: {                                           // "Checking info…" -> wait for the work-account sign-in screen
+                if (!byLabel(all, "Sign in with your work account", false).isEmpty()
+                        || !byLabel(all, "Work email", false).isEmpty()) {
+                    done.run(true);                              // handleSignIn() now pastes the mail (verified) and presses NEXT
+                    return true;
+                }
+                // Tap once, then CHECK: the tap worked as soon as the Mako login screen is gone (loading / Google page / sign-in).
+                // Only if the login screen stays on screen, without a break, for 5 s after the tap, the tap did nothing -> tap again (max 8).
+                long nowL = android.os.SystemClock.uptimeMillis();
+                boolean loginOn = !byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty();
+                if (!loginOn) { loginSince = 0; return false; }                         // tap worked: never tap again
+                if (loginSince == 0) loginSince = Math.max(nowL, lastGoogleTap);
+                if (nowL - loginSince > 5000 && googleTaps < 8) { loginSince = 0; step5Since = 0; tries = 0; step = 5; }
+                return false;
+            }
+            default: return false;
+        }
+    }
+
+    // ------------------------------------------------------------------ Gender screen: pick Male, press Continue
+
+    private long lastGenderCheck, lastGenderDone, lastAgreeDone, lastServicesTap, lastRewardTap;
+    private boolean genderBusy;
+
+    private long lastGenderTap;
+    private int servicesTry, genderTry;
+
+    /** Floating tool running: handles Google terms, Google services, reward popup and Mako's Gender screen. */
+    private void maybeHandleGender() {
+        if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
+        long now = android.os.SystemClock.uptimeMillis();
+        if (inCheck || now - lastGenderCheck < Math.max(250L, Cfg.ms(400L))) return;                      // throttle
+        inCheck = true;
+        try { runScreenChecks(now); }
+        finally { inCheck = false; lastGenderCheck = android.os.SystemClock.uptimeMillis(); }   // throttle counts from the END of a pass
+    }
+
+    private boolean inCheck;
+
+    private void runScreenChecks(long now) {
+        if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
+        java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
+        if (!pastLogin) {                                                           // Mako home / profile on screen = signed in: from now on the app is NEVER closed before the code is bound
+            boolean homeNow = false;
+            for (AccessibilityNodeInfo hn : byLabel(wn, "Start Random Call", false)) if (hn.isVisibleToUser()) { homeNow = true; break; }
+            if (homeNow || isProfileScreen(wn)) pastLogin = true;
+        }
+        if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
+        if (!pastLogin && Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
+        if (!pastLogin && Cfg.on("t_error") && handleAdminBlock(now)) return;                                        // org blocks this account: drop the email, try a new one
+        handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
+        handleFinish(now);                                                        // sign-in done -> pair leaves the pool
+        if (Cfg.on("t_stuck")) handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
+        if (Cfg.on("t_agree") && handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
+        if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
+        if (Cfg.on("t_agree") && handleChooseAccount(now)) return;                                     // "Choose an account" (happens sometimes): tap the pending email's row
+        if (handleReward(now)) return;                                            // Newbie Reward popup
+        if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
+    }
+
+    /** Google's slow-loading screens: "Checking info" and "Getting account info". The tool just waits on them. */
+    private boolean loadingVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "Checking info", false).isEmpty() || !byLabel(all, "Getting account info", false).isEmpty();
+    }
+
+    private boolean sawPass;
+    private long clearSince;
+    /** After the password screen is gone, wait this long (real time) for a next screen before calling the sign-in finished.
+     *  "Checking info" can last 20-60 s and its text is not always readable, so 6 s was far too short. */
+    private static final long FINISH_GRACE_MS = 60_000L;
+
+    /** STOP pressed: forget half-finished state so the next PLAY starts clean. */
+    void resetAuto() {
+        sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
+        genderBusy = false;
+        lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
+    }
+
+    /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
+     *  went away for good (a later screen such as I agree / Google services / Gender appeared, or 6 s with no sign-in screen). */
+    private void handleFinish(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return;
+        boolean pass = !byLabel(all, "Show password", false).isEmpty() && !byLabel(all, "Forgot password", false).isEmpty();
+        if (pass) { sawPass = true; clearSince = 0; return; }
+        if (!sawPass) return;
+        boolean busy = (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty())
+                || loadingVisible(all)
+                || googleErrorVisible(all);                                       // error screen is NOT a finished sign-in
+        if (busy) { clearSince = 0; return; }
+        boolean next = !byLabel(all, "I agree", true).isEmpty() || !byLabel(all, "Google services", false).isEmpty()
+                || !byLabel(all, "Newbie Reward", false).isEmpty() || !byLabel(all, "Start Random Call", false).isEmpty()
+                || (!byLabel(all, "Male", true).isEmpty() && !byLabel(all, "Female", true).isEmpty());
+        if (clearSince == 0) clearSince = now;
+        if (next || now - clearSince > FINISH_GRACE_MS) {
+            sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;     // a sign-in worked: the error-retry budget is full again
+            OverlayService.finishStock();
+            toast("Sign-in done - pair removed from the pool");
+        }
+    }
+
+    // ------------------------------------------------------------------ Google "Something went wrong": Back + retry, then close app + new clone
+
+    private static int maxBack() { return Cfg.i("back_retries"); }       // Back + same mail/pass, this many times
+    private static int maxRestarts() { return Cfg.i("app_restarts"); }   // then: close app + new clone, this many times in a row
+
+    private volatile boolean resetBusy;
+    private long errSince, lastErrAct, lastErrSeen;
+    private int errBacks, errRestarts;
+
+    /** "Something went wrong - There was a problem communicating with Google servers - Try again later." */
+    private boolean googleErrorVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "communicating with Google servers", false).isEmpty()
+                || (!byLabel(all, "Something went wrong", false).isEmpty() && !byLabel(all, "Try again later", false).isEmpty());
+    }
+
+    /** Error screen on for 1.5 s. The pair stays in the tool's stock the whole time.
+     *  1-3: press Back, the sign-in screens are filled again with the SAME mail/pass.
+     *  After that: close the app from Recents, open Multiple App, make a NEW clone and sign in again with the same pair. */
+    private boolean handleGoogleError(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        if (!googleErrorVisible(all)) {
+            errSince = 0;
+            if (lastErrSeen != 0 && now - lastErrSeen > 90_000) { errBacks = 0; lastErrSeen = 0; }   // it moved on: fresh budget
+            return false;
+        }
+        lastErrSeen = now;
+        if (errSince == 0) errSince = now;
+        if (now - errSince < 15_000L) return true;                                         // must stay on screen 15 s (real time): could be a flash / slow net
+        if (now - lastErrAct < 25_000L) return true;                                       // give the last action plenty of time to work
+        lastErrAct = now;
+        errSince = 0;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;  // not finished: refill from the stock
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+        if (errBacks < maxBack()) {
+            errBacks++;
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            toast("Google error - Back, same mail/pass again (" + errBacks + "/" + maxBack() + ")");
+            return true;
+        }
+        if (errRestarts >= maxRestarts()) {
+            toast("Google error again after " + maxRestarts() + " app restarts - stopped. Check the internet, then press PLAY.");
+            return true;
+        }
+        errRestarts++;
+        errBacks = 0;
+        resetBusy = true;
+        toast("Still failing - closing the app, new clone (" + errRestarts + "/" + maxRestarts() + ")");
+        OverlayService.onGoogleError();
+        return true;
+    }
+
+    /** Stops every screen handler and forgets the half-finished sign-in state before the app is closed and the same clone is reopened. */
+    void beginReset() {
+        resetBusy = true;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0; errSince = 0;
+    }
+
+    /** Called by OverlayService when it could not start the restart (so the other handlers may run again). */
+    void errorResetFinished() { resetBusy = false; }
+
+    private long adminSince, lastAdminAct;
+
+    /** Google's "Couldn't sign you in / Your sign-in settings don't meet your organization's 2-Step Verification policy"
+     *  screen. Unlike "Something went wrong", retrying with the SAME email never helps - the org has blocked it - so
+     *  this email is dropped from the pool for good and a brand-new account is started with the next one. */
+    private boolean adminBlockVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "Couldn't sign you in", false).isEmpty()
+                && (!byLabel(all, "2-Step Verification", false).isEmpty() || !byLabel(all, "Contact your admin", false).isEmpty());
+    }
+
+    private int adminTries;
+    private boolean adminDropped;
+
+    /** Org-policy block: this mail is dead. Drop it, press TRY AGAIN (back to Google's sign-in screen) and the next mail is entered there
+     *  (handleSignIn: COPY MAIL / PASTE / NEXT). No app restart. If TRY AGAIN does not get us off this screen after 3 presses,
+     *  fall back to closing the app and opening the SAME clone with the next mail. */
+    private boolean handleAdminBlock(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        if (!adminBlockVisible(all)) { adminSince = 0; adminTries = 0; adminDropped = false; return false; }
+        if (adminSince == 0) { adminSince = now; return true; }                   // could be a flash while loading
+        if (now - adminSince < Cfg.ms(1500L)) return true;
+        if (now - lastAdminAct < Cfg.ms(4000L)) return true;                       // give the last action time to work
+        lastAdminAct = now;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+        errBacks = 0; errSince = 0; lastErrSeen = 0;                               // this is not the "Something went wrong" budget
+        if (!adminDropped) {
+            adminDropped = true;
+            toast("Blocked by the organization's policy - this email is skipped");
+            if (!OverlayService.dropBlockedMail()) return true;                    // pool empty: tool stopped
+        }
+        if (adminTries < 3) {
+            for (AccessibilityNodeInfo n : byLabel(all, "Try again", true)) {
+                if (!n.isVisibleToUser()) continue;
+                press(n, adminTries, 0);                                           // node click, then real taps
+                adminTries++;
+                toast("Tapped TRY AGAIN - next email");
+                return true;
+            }
+            adminTries++;                                                          // button not readable: count the try, fall back soon
+            return true;
+        }
+        resetBusy = true;                                                          // TRY AGAIN did not work: close the app, same clone, next mail
+        adminSince = 0; adminTries = 0;
+        OverlayService.onAdminBlocked();
+        return true;
+    }
+
+    /** Opens Recents, FINDS the card of "Multiple App" / "Mako" (by its title) and swipes exactly that card away, then goes Home.
+     *  It never swipes a blind spot: if the card is not on screen it scrolls Recents to look for it, and if it is really not
+     *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
+    void closeAppViaRecents(final Done done) {
+        final int token = ++findToken;
+        recentsLastX = -1; recentsLastY = -1; recentsSame = 0;
+        performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
+        postS(() -> {
+            if (token != findToken) { resetBusy = false; return; }
+            performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
+            postS(() -> recentsStep(token, 0, 0, 0, done), 1500);                 // 3) remove every Multiple App / Mako card
+        }, 1000);
+    }
+
+    private float recentsLastX = -1, recentsLastY = -1;
+    private int recentsSame;
+    private AccessibilityNodeInfo recentNode;
+
+    /** Asks the card (or one of its parents) to dismiss itself - works on phones where the swipe gesture is ignored. */
+    private boolean dismissViaNode(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo x = n;
+        for (int i = 0; x != null && i < 8; i++, x = x.getParent()) {
+            try { if (x.performAction(AccessibilityNodeInfo.ACTION_DISMISS)) return true; } catch (Exception ignored) { }
+        }
+        return false;
+    }
+
+    private void recentsGoHome(final int token, final Done done) {
+        performGlobalAction(GLOBAL_ACTION_HOME);
+        postS(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
+    }
+
+    /** One step of the Recents clean-up: find the card -> swipe it; not visible -> scroll / wait; give up -> Home. */
+    private void recentsStep(final int token, final int looks, final int scrolls, final int closed, final Done done) {
+        if (token != findToken) { resetBusy = false; return; }                    // STOP pressed
+        scanAt = 0;                                                               // force a fresh scan of the Recents screen
+        final android.graphics.Rect card = findRecentCard();
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (card != null) {
+            if (closed >= 15) { recentsGoHome(token, done); return; }             // safety: never loop forever
+            float x = card.centerX(), y = card.centerY();
+            // same card still at the same place as the last try = the last swipe did not remove it: try another way
+            if (Math.abs(x - recentsLastX) < 25 && Math.abs(y - recentsLastY) < 25) recentsSame++; else recentsSame = 0;
+            recentsLastX = x; recentsLastY = y;
+            if (recentsSame >= 6) {
+                toast("Could not remove the Multiple App card from Recents");
+                recentsGoHome(token, done);
+                return;
+            }
+            final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // next card (Multiple App + several Mako clones)
+            if (recentsSame == 1) {                                               // way 2: ask the card to dismiss itself
+                if (recentNode != null && dismissViaNode(recentNode)) { postS(again, 900); return; }
+            }
+            if (recentsSame == 4) {                                               // way 5 (last resort): Force Stop "Multiple App"
+                // Never "Close all": that would also kill this tool. Force stop only touches Multiple App (+ its Mako clones).
+                forceStopMultipleApp(() -> recentsGoHome(token, done));
+                return;
+            }
+            if (recentsSame == 3) {                                               // way 4: slow real "finger drag" (press, move, hold, release)
+                slowDragUp(card, x, y, dm, again);
+                return;
+            }
+            android.graphics.Path p = new android.graphics.Path();
+            long dur; 
+            if (recentsSame == 2) {                                               // way 3: short fast flick from the upper part of the card
+                float sy = Math.max(card.top + 10f, Math.min(y, card.top + card.height() * 0.3f));
+                p.moveTo(x, sy); p.lineTo(x, Math.max(1f, sy - dm.heightPixels * 0.35f)); dur = 100;
+            } else {                                                              // way 1: normal swipe up from the card centre
+                p.moveTo(x, y); p.lineTo(x, Math.max(1f, y - dm.heightPixels * 0.55f)); dur = Cfg.swipe(220);
+            }
+            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(),
+                    new GestureResultCallback() {
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
+                    }, null);
+            if (!ok) recentsGoHome(token, done);
+            return;
+        }
+        if (looks < 3) {                                                          // Recents may still be animating in: look again
+            postS(() -> recentsStep(token, looks + 1, scrolls, closed, done), 500);
+            return;
+        }
+        if (scrolls < 4) {                                                        // card not on screen: scroll the Recents list and look again
+            android.graphics.Path p = new android.graphics.Path();
+            float y = dm.heightPixels * 0.45f;
+            boolean older = scrolls < 2;                                          // first 2 tries one way, then the other way
+            p.moveTo(dm.widthPixels * (older ? 0.2f : 0.8f), y);
+            p.lineTo(dm.widthPixels * (older ? 0.8f : 0.2f), y);
+            final Runnable next = () -> recentsStep(token, 2, scrolls + 1, closed, done);
+            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(),
+                    new GestureResultCallback() {
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
+                    }, null);
+            if (!ok) recentsGoHome(token, done);
+            return;
+        }
+        if (closed == 0) toast("Multiple App card not found in Recents - nothing closed");
+        recentsGoHome(token, done);                                               // already closed (or not shown): do not touch other apps
+    }
+
+    /** Opens Settings > App info of "Multiple App" and presses Force stop + OK. The Mako clones live inside that app, so they stop too.
+     *  This tool and every other app stay untouched. If the button is greyed out (app not running) it simply goes on. */
+    private void forceStopMultipleApp(final Runnable after) {
+        String pkg = null;
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            android.content.Intent q = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                if (getPackageName().equals(ri.activityInfo.packageName)) continue;
+                String l = String.valueOf(ri.loadLabel(pm)).trim();
+                if (l.equalsIgnoreCase("Multiple App")) { pkg = ri.activityInfo.packageName; break; }
+            }
+        } catch (Exception ignored) { }
+        if (pkg == null) { toast("Multiple App not found for Force stop"); after.run(); return; }
+        try {
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + pkg)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) { toast("Could not open App info"); after.run(); return; }
+        final int[] n = {0};
+        final boolean[] pressed = {false};
+        postS(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+                    if (pressed[0]) {                                                  // confirm dialog: OK / Force stop
+                        for (AccessibilityNodeInfo x : all) {
+                            if (isField(x)) continue;
+                            String id = x.getViewIdResourceName();
+                            boolean btn1 = id != null && id.endsWith(":id/button1");
+                            if (btn1 || labelIs(x, "OK", true) || labelIs(x, "Force stop", true) || labelIs(x, "Stop", true)) {
+                                if (x.isClickable() || btn1) { clickNode(x); postS(after, 900); return; }
+                            }
+                        }
+                        if (n[0] >= 6) { postS(after, 300); return; }
+                    } else {
+                        for (AccessibilityNodeInfo x : all) {
+                            if (isField(x)) continue;
+                            if (labelIs(x, "Force stop", false) || labelIs(x, "Force close", false)) {
+                                if (!x.isEnabled()) { postS(after, 300); return; }      // not running: nothing to stop
+                                clickNode(x); pressed[0] = true; n[0] = 0;
+                                postS(this, 700);
+                                return;
+                            }
+                        }
+                        // button is below the fold on small screens: scroll the App info page
+                        if (n[0] % 3 == 2) {
+                            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                            android.graphics.Path p = new android.graphics.Path();
+                            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
+                            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
+                            dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
+                        }
+                    }
+                } catch (Exception ignored) { }
+                if (++n[0] >= 10) { toast("Force stop button not found"); after.run(); return; }
+                postS(this, 700);
+            }
+        }, 1200);
+    }
+
+    /** Two-part drag with a short hold, like a real finger: some ROMs ignore a one-shot straight swipe. */
+    private void slowDragUp(android.graphics.Rect card, float x, float y, android.util.DisplayMetrics dm, final Runnable after) {
+        final float sy = Math.max(card.top + 20f, Math.min(y, card.top + card.height() * 0.6f));
+        final float mid = Math.max(1f, sy - dm.heightPixels * 0.12f), end = Math.max(1f, sy - dm.heightPixels * 0.6f);
+        android.graphics.Path p1 = new android.graphics.Path(), p2 = new android.graphics.Path();
+        p1.moveTo(x, sy); p1.lineTo(x, mid);
+        p2.moveTo(x, mid); p2.lineTo(x, end);
+        android.accessibilityservice.GestureDescription.StrokeDescription s1 =
+                new android.accessibilityservice.GestureDescription.StrokeDescription(p1, 0, 350, true);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, 150, false);
+        boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
+                        boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                                new GestureResultCallback() {
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
+                                }, null);
+                        if (!ok2) postS(after, 900);
+                    }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 900); }
+                }, null);
+        if (!ok) postS(after, 900);
+    }
+
+    /** The Recents card (screen rect) of "Multiple App" / "Mako", or null. Prefers the card nearest the screen centre. */
+    private android.graphics.Rect findRecentCard() {
+        try {
+            final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            final long screenArea = (long) dm.widthPixels * dm.heightPixels;
+            android.graphics.Rect best = null;
+            recentNode = null;
+            float bestDist = Float.MAX_VALUE;
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                if (isField(n)) continue;
+                if (!(labelIs(n, "Multiple App", false) || labelIs(n, "Mako", false))) continue;
+                android.graphics.Rect r = new android.graphics.Rect();
+                n.getBoundsInScreen(r);
+                if (r.isEmpty() || r.centerX() < 0 || r.centerX() > dm.widthPixels
+                        || r.centerY() < 0 || r.centerY() > dm.heightPixels) continue;      // off screen
+                // the title is only a small label: climb to the whole card (but never the full-screen container)
+                android.graphics.Rect card = new android.graphics.Rect(r);
+                AccessibilityNodeInfo x = n.getParent();
+                for (int i = 0; x != null && i < 6; i++, x = x.getParent()) {
+                    android.graphics.Rect pr = new android.graphics.Rect();
+                    x.getBoundsInScreen(pr);
+                    long area = (long) pr.width() * pr.height();
+                    if (area > screenArea * 0.85 || pr.width() > dm.widthPixels * 0.95) break;
+                    card.set(pr);
+                }
+                if (card.height() < dm.heightPixels * 0.15) {                         // no card container exposed: aim below the title
+                    int cy = Math.min(dm.heightPixels - 5, r.bottom + (int) (dm.heightPixels * 0.15f));
+                    card = new android.graphics.Rect(r.centerX() - 5, cy - 5, r.centerX() + 5, cy + 5);
+                }
+                float dist = Math.abs(card.centerX() - dm.widthPixels / 2f);
+                if (dist < bestDist) { bestDist = dist; best = card; recentNode = n; }
+            }
+            return best;
+        } catch (Exception e) { return null; }
+    }
+
+    private long stuckSince, stuckSeen;
+    private int stuckRetries;
+
+    /** "Getting account info…" can hang. After the stuck wait (4 min) press Back (the password screen returns and is filled again with the
+     *  SAME pair); at most 3 retries per hang, then it stops and shows a toast. */
+    private void handleStuck(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return;
+        boolean on = !byLabel(all, "Getting account info", false).isEmpty();
+        if (!on) {
+            stuckSince = 0;
+            if (stuckSeen != 0 && now - stuckSeen > 60_000) { stuckRetries = 0; stuckSeen = 0; }   // moved on for good
+            return;
+        }
+        stuckSeen = now;
+        if (stuckSince == 0) { stuckSince = now; return; }
+        if (now - stuckSince < Cfg.i("stuck_s") * 1000L) return;
+        stuckSince = now;
+        if (stuckRetries >= 3) {                           // 3 Backs did not help: close the app and open the SAME clone again, same mail
+            stuckSince = 0; stuckSeen = 0; stuckRetries = 0; sawPass = false;
+            beginReset();
+            toast("Still stuck on 'Getting account info' - closing the app, same clone again");
+            OverlayService.onGoogleError();
+            return;
+        }
+        stuckRetries++;
+        sawPass = false;                                   // not finished: the pair stays in the tool's stock
+        performGlobalAction(GLOBAL_ACTION_BACK);
+        toast("Stuck loading - Back and retry (" + stuckRetries + "/3)");
+    }
+
+    private boolean signinShown, passShown;
+
+    /** Taps the "Email or phone" box so it has input focus (PASTE MAIL needs a focused field). */
+    boolean focusEmailField() {
+        try {
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                if (!isField(n) || !n.isVisibleToUser()) continue;
+                n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                boolean clicked = n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                if (!clicked || !n.isFocused()) {                       // web fields: a node click is not always enough -> real tap too
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    n.getBoundsInScreen(r);
+                    tapAt(r.centerX(), r.centerY());
+                }
+                return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    /** True when the focused / only text field on screen now contains {@code text} (i.e. the paste really landed). */
+    boolean fieldHasText(String text) {
+        try {
+            AccessibilityNodeInfo t = findInputTarget();
+            if (t == null || text == null) return false;
+            t.refresh();
+            String got = norm(t.getText());
+            if (t.isPassword()) return got.length() == norm(text).length() && !got.contains("enter your password");
+            return got.contains(norm(text));
+        } catch (Exception e) { return false; }
+    }
+
+    /** Google Sign in screen still showing (Forgot email? + Create account)? */
+    boolean signinVisible() {
+        return isSigninScreen(allWindowNodes());
+    }
+
+    /** Google "Email or phone" screen (Forgot email? + Create account) OR the "Sign in with your work account" / Work email screen. */
+    private boolean isSigninScreen(java.util.List<AccessibilityNodeInfo> all) {
+        if (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty()) return true;
+        return !byLabel(all, "Sign in with your work account", false).isEmpty();
+    }
+
+    /** Google password screen (Show password / Forgot password?) showing? */
+    boolean passwordVisible() {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        return !byLabel(all, "Show password", false).isEmpty() && !byLabel(all, "Forgot password", false).isEmpty();
+    }
+
+    /** Presses the NEXT button (attempt 0: node click, 1: real tap, 2: real tap again). False if no NEXT on screen. */
+    boolean tapNext(int attempt) {
+        try {
+            java.util.List<AccessibilityNodeInfo> nx = byLabel(allWindowNodes(), "Next", true);
+            if (nx.isEmpty()) return false;
+            press(nx.get(0), attempt, 0);
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    /** Google "Sign in" screen (Email or phone / Forgot email? / Create account): press COPY MAIL once per appearance. */
+    private void handleSignIn() {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return;                                               // nothing readable: keep the state
+        boolean onPass = !byLabel(all, "Show password", false).isEmpty()
+                && !byLabel(all, "Forgot password", false).isEmpty();
+        if (!onPass) passShown = false;
+        else if (!passShown && Cfg.on("t_password")) {                                                    // password screen: COPY PASS, paste, NEXT once
+            passShown = true;
+            OverlayService.autoCopyPass();
+            toast("Password screen: COPY PASS, then PASTE");
+            return;
+        }
+        boolean on = isSigninScreen(all);
+        if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
+        if (signinShown || !Cfg.on("t_signin")) return;                                                  // already clicked for this screen
+        signinShown = true;
+        OverlayService.autoCopyMail();
+        toast("Sign-in screen: COPY MAIL, then PASTE");
+    }
+
+    /** Attempt 0: click the node (or its clickable parent); 1: real tap on its centre; 2: real tap {@code up} px above it. */
+    private void press(AccessibilityNodeInfo n, int attempt, int up) {
+        int m = attempt % 3;
+        if (m == 0) { clickNode(n); return; }
+        android.graphics.Rect r = new android.graphics.Rect();
+        n.getBoundsInScreen(r);
+        tapAt(r.centerX(), r.centerY() - (m == 2 ? up : 0));
+    }
+
+    /** Google services screen: press MORE (scrolls down), then ACCEPT once it appears. */
+    private boolean handleServices(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return false;
+        if (byLabel(all, "Google services", false).isEmpty()) return false;
+        if (byLabel(all, "Back up device data", false).isEmpty() && byLabel(all, "Accept", false).isEmpty()) return false;
+        if (now - lastServicesTap < Cfg.ms(1200L)) return true;
+        java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
+        java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
+        AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
+        if (t == null) return true;
+        lastServicesTap = now;
+        press(t, servicesTry++, 0);
+        toast(!acc.isEmpty() ? "Tapped ACCEPT" : "Tapped MORE");
+        return true;
+    }
+
+    // ---- Mako home screen: (optional) Newbie Reward popup -> tap EMPTY area -> then ALWAYS the profile icon (bottom-right)
+    private boolean rewardSeen;            // popup was shown during this visit of the home screen
+    private int rewardTry, profileTries;
+    private long popupGoneAt, lastProfileTap, lastFilterBack;
+
+    /** Home screen ("Start Random Call"):
+     *  - "7 Days Newbie Reward" popup shown  -> tap an EMPTY spot outside the popup until it is gone, then tap the profile icon.
+     *  - no popup -> no waiting, tap NOTHING else, just the profile icon at once.
+     *  The profile icon is tapped once per visit of the home screen (retried only if the home screen is still there). */
+    private boolean handleReward(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return false;
+        boolean popup = false;                                 // only a VISIBLE popup counts (a stale hidden node must not cause taps)
+        for (AccessibilityNodeInfo pn : byLabel(all, "Newbie Reward", false)) if (pn.isVisibleToUser()) { popup = true; break; }
+        if (popup && !Cfg.on("t_reward")) return true;         // reward-popup closing switched OFF in Settings: touch nothing
+        if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
+        boolean home = false;                                  // only a VISIBLE home label counts: a stale node while the profile page opens must not cause another tap
+        for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
+        if (profileBusy) {                                     // scrolling / binding on the profile page: nothing else touches the screen
+            if (alreadyBoundSeen(all)) finishAlreadyBound();
+            return true;
+        }
+        // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
+        if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
+            if (now - lastFilterBack >= Cfg.ms(1500L)) {
+                lastFilterBack = now;
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                toast("Filter screen: pressed Back");
+            }
+            profileTries = 0; lastProfileTap = now;            // let the sheet close before the profile tap
+            return true;
+        }
+        if (!popup && !home && !profileScrolled && Cfg.on("t_scroll") && isProfileScreen(all)) {
+            startProfileScroll();                              // profile page just opened -> scroll all the way down
+            return true;
+        }
+        if (popup) {
+            rewardSeen = true; popupGoneAt = 0; profileTries = 0;
+            if (now - lastRewardTap < Cfg.ms(700L)) return true;
+            lastRewardTap = now;
+            closeRewardPopup(all, rewardTry++);
+            toast("Reward popup: tapped empty area");
+            return true;
+        }
+        if (!home) {                                           // not on the home screen (profile page, other screens): reset
+            rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0;
+            return false;
+        }
+        // home screen, no popup on screen right now
+        profileScrolled = false;                               // a new visit of the home screen -> profile page will be scrolled again
+        if (rewardSeen) {                                      // popup has just closed -> tiny pause for its close animation
+            if (popupGoneAt == 0) popupGoneAt = now;
+            if (now - popupGoneAt < Cfg.ms(120L)) return true;
+        }                                                      // no popup: NO waiting, profile is tapped at once
+        if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
+            if (now - lastProfileTap > 6000) profileTries = 0;
+            return true;
+        }
+        // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
+        // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
+        if (now - lastProfileTap < Cfg.ms(400L)) return true;                    // never two taps back to back
+        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(900L)) return true;
+        if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
+        lastProfileTap = now;
+        tapProfile(all, profileTries++);
+        return true;
+    }
+
+    /** Taps a blank spot OUTSIDE the popup to close it. The spot is always in the TOP part of the screen (never near the
+     *  Location / Filter bar or the Start button) and is never on a clickable element. Every 4th try falls back to the X
+     *  at the popup's top-right corner. Uses the real screen size. */
+    private void closeRewardPopup(java.util.List<AccessibilityNodeInfo> all, int attempt) {
+        android.util.DisplayMetrics dm = realDm();
+        float W = dm.widthPixels, H = dm.heightPixels;
+        if (attempt % 4 == 3) {                                // fallback: the X at the popup's top-right corner
+            for (AccessibilityNodeInfo t : byLabel(all, "Newbie Reward", false)) {
+                if (!t.isVisibleToUser()) continue;
+                android.graphics.Rect tr = new android.graphics.Rect();
+                t.getBoundsInScreen(tr);
+                float xx = tr.centerX() + W * 0.33f, yy = tr.centerY() - H * 0.027f;
+                if (yy > H * 0.05f && yy < H * 0.5f && xx < W * 0.97f) { tapAt(xx, yy); return; }
+            }
+        }
+        float[][] spots = {{Cfg.pct("close_x"), Cfg.pct("close_y")}, {0.70f, 0.06f}, {0.08f, 0.14f}, {0.92f, 0.14f}, {0.30f, 0.09f}, {0.70f, 0.09f}};
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (int i = 0; i < spots.length; i++) {
+            float[] sp = spots[(attempt + i) % spots.length];
+            float x = W * sp[0], y = H * sp[1];
+            boolean onClickable = false;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isClickable() || !n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(r);
+                if (r.width() > W * 0.9f) continue;            // full-screen scrim/container: ignore
+                if (r.contains((int) x, (int) y)) { onClickable = true; break; }
+            }
+            if (!onClickable) { tapAt(x, y); return; }
+        }
+        tapAt(W * Cfg.pct("close_x"), H * Cfg.pct("close_y"));
+    }
+
+    // ---- Profile page: scroll all the way down (once per visit)
+
+    private boolean profileScrolled, profileBusy;
+    private int pSwipes, pSame;
+    private String pSig = "";
+
+    /** Mako profile page: "Sign in & Tasks", "My Settings", "Get Tokens" ... (no home-screen label, no popup). */
+    private boolean isProfileScreen(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "My Settings", false).isEmpty() || !byLabel(all, "Sign in & Tasks", false).isEmpty()
+                || !byLabel(all, "Get Tokens", false).isEmpty();
+    }
+
+    /** What is on screen now (every visible text + its vertical position). Unchanged after a swipe = bottom reached. */
+    private String screenSig() {
+        StringBuilder sb = new StringBuilder();
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : allWindowNodes()) {
+            if (!n.isVisibleToUser()) continue;
+            CharSequence t = n.getText();
+            if (t == null || t.toString().trim().isEmpty()) continue;
+            n.getBoundsInScreen(r);
+            sb.append(t).append('@').append(r.top).append(';');
+        }
+        return sb.toString();
+    }
+
+    private void startProfileScroll() {
+        profileBusy = true; pSwipes = 0; pSame = 0;
+        toast("Profile opened - scrolling down");
+        postS(() -> { pSig = screenSig(); profileSwipeStep(); }, 600);   // let the page finish loading
+    }
+
+    private void profileSwipeStep() {
+        try {
+            if (pSwipes++ >= 15) { finishProfileScroll(); return; }
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_from"));       // start on the vertical list (not the sideways Sign-in row)
+            path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_to"));
+            final Runnable check = this::profileSwipeCheck;
+            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(350))).build(),
+                    new GestureResultCallback() {
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
+                    }, null);
+            if (!ok) postS(check, 600);
+        } catch (Exception e) { finishProfileScroll(); }
+    }
+
+    private void profileSwipeCheck() {
+        try {
+            String sig = screenSig();
+            pSame = sig.equals(pSig) ? pSame + 1 : 0;                           // same twice in a row = at the very bottom
+            pSig = sig;
+            if (pSame >= 2) finishProfileScroll(); else profileSwipeStep();
+        } catch (Exception e) { finishProfileScroll(); }
+    }
+
+    private void finishProfileScroll() {
+        profileScrolled = true;                                // (profileBusy stays true until the Bind row has been tapped)
+        toast("Profile page: scrolled to the bottom");
+        postS(() -> { if (Cfg.on("t_bind")) tapBindInvitation(0); else profileBusy = false; }, 500);
+    }
+
+    // ---- "The user has already bound the invitation code" (a toast at the bottom) = this account is DONE -> next mission
+    private volatile long alreadyBoundAt;
+
+    private boolean alreadyBoundSeen(java.util.List<AccessibilityNodeInfo> all) {
+        if (alreadyBoundAt != 0 && System.currentTimeMillis() - alreadyBoundAt < 8000) return true;
+        try { if (all != null) for (AccessibilityNodeInfo n : all) if (!isField(n) && labelIs(n, "already bound", false)) return true; }
+        catch (Exception ignored) { }
+        return false;
+    }
+
+    /** Message seen: stop touching the screen, count the mission as finished (REPEAT then starts the next account). */
+    private void finishAlreadyBound() {
+        alreadyBoundAt = 0;
+        profileBusy = false;
+        toast("Already bound - mission finished");
+        OverlayService.missionDone();
+    }
+
+    // ---- Bind did not work: NEVER close the app. Go back to Mako's Home, open the profile again and redo Bind Invitation Code.
+    /** True once the Mako home / profile screen was seen for this account (signed in). Until the code is bound the app is never closed from here on. */
+    volatile boolean pastLogin;
+    private int bindRetryToken, bindRetries;
+
+    boolean bindBusy() { return profileBusy; }
+
+    void retryBind(String why) {
+        final int token = ++bindRetryToken;
+        bindRetries++;
+        profileBusy = true;                                    // nothing else touches the screen while we walk back to Home
+        toast(why + " - back to Home, then Profile again (try " + bindRetries + ")");
+        postS(() -> goHomeForBind(token, 0), 800);
+    }
+
+    private void goHomeForBind(final int token, final int n) {
+        if (token != bindRetryToken) return;                   // STOP / new mission
+        if (!OverlayService.running || !OverlayService.autoOn) { profileBusy = false; return; }
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+            boolean home = false;
+            for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
+            if (home) {                                        // back on Home: the normal chain (profile tap -> scroll -> Bind row -> paste -> Confirm) runs again
+                profileScrolled = false; profileTries = 0; lastProfileTap = 0; rewardSeen = false; rewardTry = 0; popupGoneAt = 0;
+                profileBusy = false;
+                return;
+            }
+            boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+            if (dialog) {
+                performGlobalAction(GLOBAL_ACTION_BACK);       // close the Bind dialog (the keyboard may take the first Back)
+            } else {
+                android.util.DisplayMetrics dm = realDm();
+                AccessibilityNodeInfo tab = null;
+                for (AccessibilityNodeInfo h : byLabel(all, "Home", true)) {
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    h.getBoundsInScreen(r);
+                    if (h.isVisibleToUser() && r.centerY() > dm.heightPixels * 0.75f) { tab = h; break; }
+                }
+                if (tab != null && n % 2 == 0) clickNode(tab);
+                else tapAt(dm.widthPixels * Cfg.pct("home_x"), dm.heightPixels * Cfg.pct("home_y"));   // bottom-left tab
+            }
+        } catch (Exception ignored) { }
+        postS(() -> goHomeForBind(token, n + 1), 1500);        // never gives up by itself; STOP cancels
+    }
+
+    private boolean bindFieldVisible(java.util.List<AccessibilityNodeInfo> all) {
+        for (AccessibilityNodeInfo n : all) if (isField(n) && n.isVisibleToUser()) return true;
+        return false;
+    }
+
+    /** Bind dialog is open: tap its input box and put the saved MOTHER code in it (same as the floating MOTHER CODE button). Confirm is NOT pressed. */
+    private void fillBindCode(int attempt) {
+        if (alreadyBoundSeen(null)) { finishAlreadyBound(); return; }
+        final String code = Codes.mother(this);
+        if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; return; }
+        focusEmailField();                                     // taps the only text box (node click + real tap)
+        postS(() -> {
+            try { pasteIntoFocused(code); } catch (Exception ignored) { }
+            postS(() -> {
+                boolean ok = fieldHasText(code);
+                if (!ok && attempt < 2) fillBindCode(attempt + 1);
+                else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else profileBusy = false; }
+                else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
+            }, 500);
+        }, 600);
+    }
+
+    /** Presses Confirm in the Bind dialog (only after the code really is in the box). Retried (real tap) while the dialog is still showing. */
+    private void tapBindConfirm(int attempt) {
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+            boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+            if (!dialog && attempt >= 1) {                                         // dialog closed after Confirm was tapped = code bound
+                profileBusy = false;
+                OverlayService.missionDone();                                      // mission finished: automation stops by itself
+                return;
+            }
+            if (!dialog || attempt >= 3) { OverlayService.missionFailed("Confirm did not work"); return; }   // (no dialog / Confirm did not work)
+            for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) {
+                if (!n.isVisibleToUser()) continue;
+                if (attempt == 0) { try { clickNode(n); } catch (Exception ignored) { } }
+                else {
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    n.getBoundsInScreen(r);
+                    tapAt(r.centerX(), r.centerY());
+                }
+                toast("Tapped Confirm");
+                break;
+            }
+            postS(() -> tapBindConfirm(attempt + 1), 1500);
+        } catch (Exception e) { profileBusy = false; }
+    }
+
+    /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */
+    private void tapBindInvitation(int attempt) {
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+            if (!byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all)) {   // the Bind Invitation Code dialog is open
+                fillBindCode(0);
+                return;
+            }
+            AccessibilityNodeInfo row = null;
+            for (AccessibilityNodeInfo n : byLabel(all, "Bind Invitation Code", false)) if (n.isVisibleToUser()) { row = n; break; }
+            if (row == null || attempt >= 3 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
+                if (row == null || attempt >= 3) { OverlayService.missionFailed("Bind row did not open"); return; }   // never leave the profile page idle
+                profileBusy = false; return;
+            }
+            android.util.DisplayMetrics dm = realDm();
+            android.graphics.Rect r = new android.graphics.Rect();
+            row.getBoundsInScreen(r);
+            if (attempt == 0) { try { clickNode(row); } catch (Exception ignored) { } }
+            tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
+            toast("Tapped Bind Invitation Code");
+            postS(() -> tapBindInvitation(attempt + 1), 1500);
+        } catch (Exception e) { profileBusy = false; }
+    }
+
+    /** REAL screen size in pixels (includes the navigation bar). getResources().getDisplayMetrics() leaves the nav bar out,
+     *  so fractions of it land too high on screen - gestures use real screen coordinates. */
+    private android.util.DisplayMetrics realDm() {
+        android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+        try {
+            ((android.view.WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(m);
+            if (m.widthPixels > 0 && m.heightPixels > 0) return m;
+        } catch (Exception ignored) { }
+        return getResources().getDisplayMetrics();
+    }
+
+    /** Finds the profile tab: the RIGHT-MOST item of Mako's bottom tab bar (video / heart / chat / profile).
+     *  Found by position, never by letter or colour, so it works for every account. Clickable nodes are preferred, but if the
+     *  app does not flag its tabs as clickable any small visible node in the tab-bar band counts. The phone's own
+     *  navigation bar (systemui) is ignored. */
+    private AccessibilityNodeInfo findProfileTab(java.util.List<AccessibilityNodeInfo> all) {
+        android.util.DisplayMetrics dm = realDm();
+        android.graphics.Rect r = new android.graphics.Rect();
+        AccessibilityNodeInfo best = null;
+        for (int pass = 0; pass < 2 && best == null; pass++) {
+            int bestX = -1;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isVisibleToUser()) continue;
+                if (pass == 0 && !n.isClickable()) continue;
+                if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+                n.getBoundsInScreen(r);
+                if (r.centerY() < dm.heightPixels * 0.84f || r.centerY() > dm.heightPixels * 0.975f) continue;   // tab bar band only
+                if (r.width() <= 0 || r.width() > dm.widthPixels * 0.30f) continue;
+                if (r.height() <= 0 || r.height() > dm.heightPixels * 0.12f) continue;
+                if (r.centerX() > bestX) { bestX = r.centerX(); best = n; }
+            }
+            if (best != null && bestX <= dm.widthPixels * 0.70f) best = null;                               // must really be on the right
+        }
+        return best;
+    }
+
+    /** Taps the profile tab with a REAL touch (a node click often "succeeds" without doing anything). Each retry uses a
+     *  slightly different spot: the node centre, then the usual spot, then a bit lower / further right. */
+    private void tapProfile(java.util.List<AccessibilityNodeInfo> all, int attempt) {
+        android.util.DisplayMetrics dm = realDm();
+        float W = dm.widthPixels, H = dm.heightPixels;
+        AccessibilityNodeInfo tab = findProfileTab(all);
+        float x, y;
+        if (tab != null && attempt % 3 != 1) {
+            android.graphics.Rect r = new android.graphics.Rect();
+            tab.getBoundsInScreen(r);
+            x = r.centerX(); y = r.centerY();
+        } else {
+            final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
+            float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}};
+            float[] sp = spots[attempt % spots.length];
+            x = W * sp[0]; y = H * sp[1];
+        }
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(x, y);
+        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40)).build(), null, null);
+        toast("Tapped profile");
+    }
+
+    /** Mako "Gender" screen: Male/Female are shown first (no Continue yet); after Male is picked Continue appears. */
+    private boolean handleGender(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return false;
+        java.util.List<AccessibilityNodeInfo> male = byLabel(all, "Male", true);     // exact: never matches "Female"
+        java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
+        if (male.isEmpty() || female.isEmpty()) return false;
+        if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
+        if (now - lastGenderTap < Cfg.ms(1500L)) return true;
+        lastGenderTap = now;
+        java.util.List<AccessibilityNodeInfo> cont = byLabel(all, "Continue", true);
+        if (!cont.isEmpty()) {
+            press(cont.get(0), genderTry++, 0);
+            toast("Gender screen: Continue");
+        } else {
+            press(male.get(0), genderTry++, 110);                      // 3rd try taps the avatar above the label
+            toast("Gender screen: Male selected");
+        }
+        return true;
+    }
+
+    /** Nodes of every app window except our own (the active-window root alone can miss the terms screen). */
+    private java.util.List<AccessibilityNodeInfo> scanCache;
+    private long scanAt;
+
+    private java.util.List<AccessibilityNodeInfo> allWindowNodes() {
+        long t0 = android.os.SystemClock.uptimeMillis();
+        if (scanCache != null && t0 - scanAt < 100) return new java.util.ArrayList<>(scanCache);   // same tick: do not scan again
+        java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;   // keyboard keys: slow to read, never needed
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
+                walk(r, l, 0);
+            }
+        } catch (Exception ignored) { }
+        if (l.isEmpty()) {
+            AccessibilityNodeInfo r = getRootInActiveWindow();
+            if (r != null && !getPackageName().equals(String.valueOf(r.getPackageName()))) walk(r, l, 0);
+        }
+        scanCache = l; scanAt = android.os.SystemClock.uptimeMillis();
+        return new java.util.ArrayList<>(l);
+    }
+
+    private long agreeBusyUntil;
+
+    /** A small window (e.g. Mako's floating bubble) that sits on top of {@code target}; its screen rect, or null. */
+    private android.graphics.Rect findBlocker(android.graphics.Rect target) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        long screenArea = (long) dm.widthPixels * dm.heightPixels;
+        android.graphics.Rect wb = new android.graphics.Rect(), best = null;
+        long bestArea = Long.MAX_VALUE;
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r != null && getPackageName().equals(String.valueOf(r.getPackageName()))) continue;   // our own tool
+                w.getBoundsInScreen(wb);
+                if (wb.width() <= 0 || wb.height() <= 0) continue;
+                if (wb.width() > dm.widthPixels * 0.6f || (long) wb.width() * wb.height() > screenArea * 0.25f) continue;   // real app windows / bars are big
+                if (!android.graphics.Rect.intersects(wb, target)) continue;
+                long area = (long) wb.width() * wb.height();
+                if (area < bestArea) { bestArea = area; best = new android.graphics.Rect(wb); }
+            }
+        } catch (Exception ignored) { }
+        return best;
+    }
+
+    /** Press-and-hold the blocker, then drag it straight up the screen, and run {@code after} when the drag is over. */
+    private void dragAway(android.graphics.Rect b, final Runnable after) {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final float sx = b.centerX(), sy = b.centerY(), ty = dm.heightPixels * Cfg.pct("drag_to");
+        final android.graphics.Path hold = new android.graphics.Path(), move = new android.graphics.Path();
+        hold.moveTo(sx, sy);
+        move.moveTo(sx, sy);
+        move.lineTo(sx, ty);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s1 =
+                new android.accessibilityservice.GestureDescription.StrokeDescription(hold, 0, Cfg.i("hold_ms"), true);   // press and hold
+        boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
+                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
+                        boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                                new GestureResultCallback() {
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
+                                }, null);
+                        if (!ok2) after.run();
+                    }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { after.run(); }
+                }, null);
+        if (!ok) after.run();
+    }
+
+    private void pressAgree() {
+        try {
+            java.util.List<AccessibilityNodeInfo> a1 = byLabel(allWindowNodes(), "I agree", true);
+            if (a1.isEmpty()) return;
+            clickNode(a1.get(0));
+            toast("Tapped I agree");
+            postS(() -> {
+                try {
+                    java.util.List<AccessibilityNodeInfo> a2 = byLabel(allWindowNodes(), "I agree", true);
+                    if (a2.isEmpty()) return;                              // gone: the click worked
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    a2.get(0).getBoundsInScreen(r);
+                    if (r.width() > 0) tapAt(r.centerX(), r.centerY());   // still there: real tap on the button
+                } catch (Exception ignored) { }
+            }, 1200);
+        } catch (Exception ignored) { }
+    }
+
+    private long chooseBusyUntil;
+
+    /** Google's "Choose an account to continue to Mako" screen. It does not always appear (e.g. after a Back/retry
+     *  Google may remember the account instead of showing a fresh "Work email" box) - when it does, this taps the
+     *  pending email's row to sign in with it, instead of "Add another account". */
+    private boolean handleChooseAccount(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        if (byLabel(all, "Choose an account", false).isEmpty()) return false;
+        if (byLabel(all, "Add another account", false).isEmpty()) return false;   // make sure this really is the chooser
+        if (now < chooseBusyUntil) return true;
+        AccessibilityNodeInfo row = findAccountRow(all);
+        if (row == null) return true;                                            // list may still be rendering: keep polling
+        chooseBusyUntil = now + Cfg.ms(4000);
+        final android.graphics.Rect r = new android.graphics.Rect();
+        row.getBoundsInScreen(r);
+        clickNode(row);
+        toast("Choosing the account to continue");
+        postS(() -> {
+            try {
+                if (byLabel(allWindowNodes(), "Choose an account", false).isEmpty()) return;   // gone: the click worked
+                if (r.width() > 0) tapAt(r.centerX(), r.centerY());                              // still there: real tap
+            } catch (Exception ignored) { }
+        }, 1200);
+        return true;
+    }
+
+    /** The account row (an email-looking label, never "Add another account"). Prefers the pool's pending email if its
+     *  text is on screen, otherwise the first account row found - the chooser normally lists just the one account. */
+    private AccessibilityNodeInfo findAccountRow(java.util.List<AccessibilityNodeInfo> all) {
+        String want = norm(QueueStore.lastEmail);
+        AccessibilityNodeInfo fallback = null;
+        for (AccessibilityNodeInfo n : all) {
+            if (isField(n)) continue;
+            String t = norm(n.getText());
+            if (t.isEmpty() || !t.contains("@") || t.contains("add another account")) continue;
+            if (!want.isEmpty() && t.equals(want)) return n;
+            if (fallback == null) fallback = n;
+        }
+        return fallback;
+    }
+
+    /** Google "Welcome" terms screen: slide our tool up, drag Mako's floating bubble off the button, then tap "I agree". */
+    private boolean handleAgree(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
+        if (agree.isEmpty()) return false;
+        if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
+        if (now < agreeBusyUntil) return true;
+        if (loadingVisible(all)) { agreeBusyUntil = now + 2000; return true; }      // I agree was pressed, Google is loading: just wait
+        final android.graphics.Rect ar = new android.graphics.Rect();
+        agree.get(0).getBoundsInScreen(ar);
+        final long wait = OverlayService.dragToTop() ? 500 : 0;
+        agreeBusyUntil = now + Cfg.ms(wait + 4000);                                   // one sequence at a time; if it failed, it runs again
+        postS(() -> {
+            try {
+                final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
+                if (blocker == null) { pressAgree(); return; }
+                toast("Dragging the floating bubble away");
+                dragAway(blocker, this::pressAgree);
+            } catch (Exception e) { pressAgree(); }
+        }, wait);
+        return true;
+    }
+
+    /** Re-checks the screen every ~0.9 s so a screen that loads late is never missed (events alone can be throttled away). */
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            try { maybeHandleGender(); } catch (Exception ignored) { }
+            h.postDelayed(this, Cfg.i("poll_ms"));
+        }
+    };
+
+    @Override protected void onServiceConnected() { Cfg.init(this); instance = this; h.removeCallbacks(ticker); h.post(ticker); }
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        int type = e.getEventType();
+        if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {            // toasts arrive here
+            try {
+                StringBuilder sb = new StringBuilder();
+                for (CharSequence c : e.getText()) if (c != null) sb.append(c).append(' ');
+                if (norm(sb.toString()).contains("already bound")) alreadyBoundAt = System.currentTimeMillis();
+            } catch (Exception ignored) { }
+            return;
+        }
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            maybeHandleGender();
+            return;
+        }
+        AccessibilityNodeInfo src = e.getSource();
+        if (src != null && src.isEditable() && !getPackageName().equals(String.valueOf(src.getPackageName()))) {
+            lastEditable = src;   // remember the last field the user focused
+        }
+    }
+
+    @Override public void onInterrupt() { }
+
+    @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacks(ticker); instance = null; lastEditable = null; return super.onUnbind(i); }
+
+    @Override public void onDestroy() { h.removeCallbacks(ticker); instance = null; super.onDestroy(); }
+
+    /**
+     * Pastes {@code text} into the currently focused editable field. The caller must already
+     * have put {@code text} on the system clipboard so ACTION_PASTE inserts the right value;
+     * if the field refuses paste, this falls back to setting the text directly.
+     */
+    int pasteIntoFocused(String text) {
+        AccessibilityNodeInfo target = findInputTarget();
+        if (target == null) return NO_FIELD;
+
+        // SET_TEXT first: it works in Chrome/WebView pages (Google sign-in) where ACTION_PASTE often returns false.
+        if (text != null) {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            if (target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return OK;
+        }
+        if (target.performAction(AccessibilityNodeInfo.ACTION_PASTE)) return OK;
+        return FAILED;
+    }
+
+    /** Finds the field to type into: focused input in ANY app window, then the last field the user focused,
+     *  then the only visible text field on screen. (The old code only looked at the active window, which is
+     *  often not the one holding the focus, so PASTE MAIL did nothing.) */
+    private AccessibilityNodeInfo findInputTarget() {
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
+                AccessibilityNodeInfo f = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && isField(f)) return f;
+            }
+        } catch (Exception ignored) { }
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        java.util.List<AccessibilityNodeInfo> visible = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) {
+            if (!isField(n) || !n.isVisibleToUser()) continue;
+            if (n.isFocused()) return n;
+            visible.add(n);
+        }
+        try {
+            if (lastEditable != null && lastEditable.refresh() && lastEditable.isVisibleToUser()) return lastEditable;
+        } catch (Exception ignored) { }
+        return visible.size() == 1 ? visible.get(0) : null;
+    }
+}
