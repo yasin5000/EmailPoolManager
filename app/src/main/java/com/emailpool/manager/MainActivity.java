@@ -414,6 +414,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String cfg() { return Cfg.json(); }
         @JavascriptInterface public void setCfg(String key, double value) { Cfg.set(key, value); }
         @JavascriptInterface public void resetCfg() { Cfg.reset(); }
+        /** Settings: which clone app PLAY opens ("Multiple App" or "Clone Master"). */
+        @JavascriptInterface public String getCloneApp() { return Cfg.cloneApp(); }
+        @JavascriptInterface public String setCloneApp(String v) { Cfg.setCloneApp(v); return Cfg.cloneApp(); }
 
         @JavascriptInterface public String codes() {
             try {

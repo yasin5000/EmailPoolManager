@@ -417,3 +417,10 @@ Balance of a phone = **earned** (claimed mother accounts) **+ adjustments - payo
 * Admin panel > Mother accounts: the amount box is on its own line and **Working / Paid / Reject / Pending** share the next row, so none of them can be pushed out of view.
 * Server `Code.gs` is the full v2.71+ script (includes `r_slist`, `r_sset`, `r_smine`). Paste it, then Deploy > Manage deployments > Edit > New version.
 * versionCode 73 / 2.73.
+
+## v2.74 (Settings > Clone app: Multiple App / Clone Master)
+* **Settings** (gear) has a new top card **Clone app** with two choices and a **Save** button.
+  * **Multiple App** (default): PLAY works as before (opens Multiple App, clones a new Mako, opens it).
+  * **Clone Master**: PLAY opens the **Clone Master** app, taps the first **Mako** icon of its list (no cloning, no + button) and then the same Mako flow runs (Google login, mail / password, bind code, repeat).
+* The choice is kept when you press *Reset all* (that only resets the speeds). Recents / Force stop clean-up also handles the chosen app.
+* versionCode 74 / 2.74.

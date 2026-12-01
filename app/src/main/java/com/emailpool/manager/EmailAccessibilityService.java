@@ -253,10 +253,13 @@ public class EmailAccessibilityService extends AccessibilityService {
      * In Multiple App: tap +, search the app, tick it, press "Clone Apps", then open the NEW clone
      * (the "Mako" entry that was not on the list before). Existing clones are never reused.
      */
-    void cloneAndOpen(final String label, final String pkg, final Done done) { runClone(label, pkg, done, 0); }
+    void cloneAndOpen(final String label, final String pkg, final Done done) { masterMode = Cfg.cloneMaster(); runClone(label, pkg, done, 0); }
 
     /** Sign-in failed: open the SAME clone again (the one made for this account) instead of making a new one. */
-    void reopenClone(final String label, final String pkg, final Done done) { runClone(label, pkg, done, lastCloneNo); }
+    void reopenClone(final String label, final String pkg, final Done done) { masterMode = Cfg.cloneMaster(); runClone(label, pkg, done, lastCloneNo); }
+
+    /** true = Clone Master mode: Mako clones already exist in Clone Master, so nothing is cloned - the first Mako icon is just opened. */
+    private boolean masterMode;
 
     /** Number of the clone made / opened for the current account (0 = none yet). */
     volatile int lastCloneNo;
@@ -333,6 +336,29 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (cur.equals(getPackageName())) return false;
         if (step < 5 && pkg != null && !cur.equals(pkg)) return false;     // wait until Multiple App is in front
         boolean onSearch = !cloneButtons(all).isEmpty();
+        if (masterMode && step == 0) {                          // Clone Master: open the first "Mako" icon of its list, then the normal Mako flow (step 5) takes over
+            AccessibilityNodeInfo hit = null; android.graphics.Rect hr = new android.graphics.Rect(), br = new android.graphics.Rect();
+            for (AccessibilityNodeInfo n : byLabel(all, label, true)) {
+                n.getBoundsInScreen(br);
+                if (br.isEmpty() || !n.isVisibleToUser()) continue;
+                if (hit == null || br.top < hr.top - 10 || (Math.abs(br.top - hr.top) <= 10 && br.left < hr.left)) { hit = n; hr.set(br); }
+            }
+            if (hit == null) {
+                ++tries;
+                if (tries > 40) { toast(label + " not found in Clone Master"); done.run(false); return true; }
+                return false;
+            }
+            AccessibilityNodeInfo x = hit; while (x != null && !x.isClickable()) x = x.getParent();
+            android.util.DisplayMetrics dm0 = getResources().getDisplayMetrics();
+            boolean small = false;
+            if (x != null) { x.getBoundsInScreen(br); small = br.width() > 0 && br.width() < dm0.widthPixels * 0.40f; }
+            if (!(small && x.performAction(AccessibilityNodeInfo.ACTION_CLICK))) tapAt(hr.centerX(), hr.centerY());
+            lastCloneNo = 1;                                   // so a failed sign-in re-opens this same clone
+            toast("Opened " + label + " in Clone Master");
+            deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
+            tries = 0; step = 5;
+            return false;
+        }
         switch (step) {
             case 0:                                             // main screen: remember existing clones, press +
                 if (reuseNo > 0) { resetListScroll(); rescans = 0; tries = 0; step = 4; return false; }   // same clone again: no +, no new clone
@@ -767,10 +793,10 @@ public class EmailAccessibilityService extends AccessibilityService {
             for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
                 if (getPackageName().equals(ri.activityInfo.packageName)) continue;
                 String l = String.valueOf(ri.loadLabel(pm)).trim();
-                if (l.equalsIgnoreCase("Multiple App")) { pkg = ri.activityInfo.packageName; break; }
+                if (l.equalsIgnoreCase(Cfg.cloneApp())) { pkg = ri.activityInfo.packageName; break; }
             }
         } catch (Exception ignored) { }
-        if (pkg == null) { toast("Multiple App not found for Force stop"); after.run(); return; }
+        if (pkg == null) { toast(Cfg.cloneApp() + " not found for Force stop"); after.run(); return; }
         try {
             startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + pkg)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -853,7 +879,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             float bestDist = Float.MAX_VALUE;
             for (AccessibilityNodeInfo n : allWindowNodes()) {
                 if (isField(n)) continue;
-                if (!(labelIs(n, "Multiple App", false) || labelIs(n, "Mako", false))) continue;
+                if (!(labelIs(n, "Multiple App", false) || labelIs(n, "Clone Master", false) || labelIs(n, "Mako", false))) continue;
                 android.graphics.Rect r = new android.graphics.Rect();
                 n.getBoundsInScreen(r);
                 if (r.isEmpty() || r.centerX() < 0 || r.centerX() > dm.widthPixels

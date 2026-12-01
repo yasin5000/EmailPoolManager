@@ -71,7 +71,9 @@ public class OverlayService extends Service {
     private static final long WATCHDOG_MS = 10 * 60_000L;
     private final Runnable watchdog = () -> restartCycle("Stuck for 10 min");
     private int findTries;
-    private static final String TARGET_APP = "Multiple App", CLONE_APP = "Mako";
+    private static final String CLONE_APP = "Mako";
+    /** The app PLAY opens first: "Multiple App" or "Clone Master" (Settings > Clone app). */
+    private static String target() { return Cfg.cloneApp(); }
     private TextView statsView, pendView;
     private long lastTap;
     private SharedPreferences prefs;
@@ -662,7 +664,7 @@ public class OverlayService extends Service {
         if (launch != null) {
             try {
                 startActivity(launch);
-                Toast.makeText(this, "Opening " + TARGET_APP, Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Opening " + target(), Toast.LENGTH_SHORT).show();
                 startClone(launch.getComponent() == null ? null : launch.getComponent().getPackageName());
                 return;
             } catch (Exception ignored) { }
@@ -670,22 +672,22 @@ public class OverlayService extends Service {
         // Not in the launcher list: go Home and tap the "Multiple App" icon on screen via Accessibility.
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s != null) {
-            Toast.makeText(this, "Searching home screen for " + TARGET_APP + "…", Toast.LENGTH_SHORT).show();
-            s.openAppByLabel(TARGET_APP, ok -> main.post(() -> {
+            Toast.makeText(this, "Searching home screen for " + target() + "…", Toast.LENGTH_SHORT).show();
+            s.openAppByLabel(target(), ok -> main.post(() -> {
                 if (ok) { startClone(null); return; }
-                Toast.makeText(this, TARGET_APP + " not found", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, target() + " not found", Toast.LENGTH_LONG).show();
                 playing = false;
                 updatePlayState();
             }));
         } else {
-            Toast.makeText(this, TARGET_APP + " not found. Turn on Email Pool in Accessibility to search the screen.",
+            Toast.makeText(this, target() + " not found. Turn on Email Pool in Accessibility to search the screen.",
                     Toast.LENGTH_LONG).show();
             playing = false;
             updatePlayState();
         }
     }
 
-    /** Inside Multiple App: clone "Mako" and open the new clone. */
+    /** Inside Multiple App: clone "Mako" and open the new clone. Inside Clone Master: open the existing Mako clone (no cloning). */
     private void startClone(String pkg) {
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) {
@@ -716,8 +718,8 @@ public class OverlayService extends Service {
         for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
             if (getPackageName().equals(ri.activityInfo.packageName)) continue;
             String label = String.valueOf(ri.loadLabel(pm)).trim();
-            if (label.equalsIgnoreCase(TARGET_APP)) { best = ri; break; }
-            if (best == null && label.toLowerCase().contains(TARGET_APP.toLowerCase())) best = ri;
+            if (label.equalsIgnoreCase(target())) { best = ri; break; }
+            if (best == null && label.toLowerCase().contains(target().toLowerCase())) best = ri;
         }
         if (best == null) return null;
         return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)

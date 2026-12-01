@@ -267,7 +267,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 </div>
 
 <div id="settings" hidden>
-  <div class="sbar"><button class="ghost small" id="set-back">← Back</button><b>Speed</b><button class="ghost small" id="set-reset">Reset all</button></div>
+  <div class="sbar"><button class="ghost small" id="set-back">← Back</button><b>Settings</b><button class="ghost small" id="set-reset">Reset all</button></div>
   <div class="card"><div class="hint">Changes are saved at once and used by the very next click. Press <b>STOP</b> then <b>PLAY</b> in the floating tool if you want a running job to start fresh with them.</div></div>
   <div id="set-body"></div>
 </div>
@@ -1037,10 +1037,30 @@ function setBg(id){
 
 /* ---------------- Settings page ---------------- */
 function fmtNum(v,step){ return step<1 ? (+v).toFixed(1) : String(Math.round(v)); }
+function cloneAppCard(){
+  const card=document.createElement('div'); card.className='card';
+  const h=document.createElement('h2'); h.textContent='Clone app'; card.appendChild(h);
+  const hint=document.createElement('div'); hint.className='hint';
+  hint.innerHTML='Which app <b>PLAY</b> opens. <b>Multiple App</b>: clones a new Mako each time. <b>Clone Master</b>: opens the Mako clone that is already in Clone Master (nothing is cloned), then the same Mako login / bind steps run.';
+  card.appendChild(hint);
+  let saved='Multiple App', sel;
+  try{ saved=N.getCloneApp()||saved; }catch(e){}
+  sel=saved;
+  const row=document.createElement('div'); row.className='actions'; row.style.flexWrap='wrap';
+  const st=document.createElement('div'); st.className='hint';
+  const btns={};
+  const paint=()=>{ Object.keys(btns).forEach(k=>{ btns[k].className=(k===sel?'primary':'ghost')+' small'; btns[k].textContent=(k===sel?'● ':'○ ')+k; }); };
+  ['Multiple App','Clone Master'].forEach(k=>{ const b=document.createElement('button'); b.onclick=()=>{ sel=k; st.textContent=''; paint(); }; btns[k]=b; row.appendChild(b); });
+  const sv=document.createElement('button'); sv.className='primary small'; sv.textContent='Save';
+  sv.onclick=()=>{ let r=sel; try{ r=N.setCloneApp(sel)||sel; }catch(e){} saved=r; sel=r; paint(); st.textContent='Saved: PLAY will open '+r+'. Press STOP then PLAY if a job is running.'; st.style.color='var(--ok)'; };
+  row.appendChild(sv); card.appendChild(row); card.appendChild(st); paint();
+  return card;
+}
 function buildSettings(){
   const body=$('set-body'); body.textContent='';
   let groups=[]; try{ groups=JSON.parse(N.cfg()); }catch(e){}
   if(!groups.length){ body.innerHTML='<div class="card"><div class="empty">Settings are available inside the app.</div></div>'; return; }
+  body.appendChild(cloneAppCard());
   groups.forEach(g=>{
     const card=document.createElement('div'); card.className='card';
     const h=document.createElement('h2'); h.textContent=g.title; card.appendChild(h);

@@ -17,6 +17,9 @@ final class Cfg {
 
     static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 5f, SPEED_DEF = 65f;
 
+    // ---- which clone app PLAY opens: "Multiple App" (default: clones Mako itself) or "Clone Master" (opens an existing Mako clone)
+    static final String APP_MULTIPLE = "Multiple App", APP_MASTER = "Clone Master";
+
     private static SharedPreferences sp;
 
     static void init(Context c) {
@@ -121,7 +124,19 @@ final class Cfg {
         sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
     }
 
+    static String cloneApp() {
+        String v = sp == null ? APP_MULTIPLE : sp.getString("clone_app", APP_MULTIPLE);
+        return APP_MASTER.equals(v) ? APP_MASTER : APP_MULTIPLE;
+    }
+
+    static boolean cloneMaster() { return APP_MASTER.equals(cloneApp()); }
+
+    static void setCloneApp(String v) {
+        if (sp == null) return;
+        sp.edit().putString("clone_app", APP_MASTER.equalsIgnoreCase(v == null ? "" : v.trim()) ? APP_MASTER : APP_MULTIPLE).apply();
+    }
+
     static void reset() {
-        if (sp != null) sp.edit().clear().apply();
+        if (sp != null) { String keep = cloneApp(); sp.edit().clear().putString("clone_app", keep).apply(); }   // Reset all = speeds only; the chosen clone app stays
     }
 }
