@@ -45,6 +45,7 @@ final class Remote {
     static synchronized int pull(Context c) {
         if (!LicenseServer.configured()) return -1;
         Context app = c.getApplicationContext();
+        Updater.check(app, false);                              // new app version published by the admin? (notification + card)
         int total = 0;
         try {
             for (int round = 0; round < 20; round++) {

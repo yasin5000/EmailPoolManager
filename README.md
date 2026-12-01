@@ -354,3 +354,13 @@ All other problems still retry the same mail in the same clone.
 ## v2.60 (YES counter + CLEAR on the floating tool)
 New bottom row: **YES n** (lime) adds 1 per tap and shows the count on the button (1, 2, 3 ...), **CLEAR** sets it back to 0.
 The count is saved on the phone (`overlay` prefs, key `quick_yes`) and survives a restart. It is separate from the sheet YES / NO (✔ ✘) above.
+
+## v2.61 (app update system: admin uploads, users update with one tap)
+**Admin:** Admin card > *Publish app update* > Choose APK & publish. The app reads the version from the APK itself, checks it is this app, uploads it to your Apps Script (stored in your Drive).
+**Users:** every ~30 s the phone asks the server. A higher `versionCode` => a notification "Update available" + an *Update available* card at the top of the app.
+Tapping the notification or *Update now* downloads the APK (progress bar + notification) and opens Android's installer once; the new build installs over the old one (same signing key).
+* First time only: Android asks to allow "Install unknown apps" for Email Pool; after allowing, the update continues by itself.
+* "Important update" makes the card un-dismissable text only (no skip); notification is shown once per version.
+* **Every new build must raise `versionCode` in `app/build.gradle`** (now 64 / 2.64). Users on an older build than 2.64 must install this build by hand once.
+* Server: paste `server/UpdateServer.gs`, add the one `u_` line to `doGet` and the one `u_up` line at the top of your existing `doPost`, run `uSetup` once (Drive permission), redeploy as a new version. Steps are at the top of that file.
+* The admin can also publish from `keygen.html` (card 5): it reads versionCode / name from the APK and uploads it.

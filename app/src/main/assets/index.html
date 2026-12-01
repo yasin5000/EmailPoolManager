@@ -109,6 +109,14 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 </header>
 <div id="main">
 
+<div class="card" id="upd" hidden>
+  <div class="lic-top"><h2>Update available</h2><span id="upd-ver" class="pill on"></span></div>
+  <div class="sub" id="upd-notes"></div>
+  <div class="bar" id="upd-bar" style="display:none"><i id="upd-fill"></i></div>
+  <div class="actions"><button class="primary" id="upd-go">Update now</button></div>
+  <div id="upd-msg" class="hint"></div>
+</div>
+
 <div class="card" id="lic">
   <div class="lic-top"><h2>Activation</h2><span id="lic-pill" class="pill">Not activated</span></div>
   <div class="time none" id="lic-time">No active key</div>
@@ -169,6 +177,14 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div class="actions"><button class="primary" id="ad-load">Save &amp; load users</button></div>
   <div id="ad-list"></div>
   <div id="ad-msg" class="hint"></div>
+  <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
+    <b>Publish app update</b>
+    <div class="hint">Build the new APK with a higher versionCode, pick it here: every user gets a notification and updates with one tap.</div>
+    <input class="key" id="up-notes" placeholder="What is new (optional, short)" spellcheck="false" maxlength="200">
+    <label class="hint" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="up-force"> Important update (users cannot dismiss it)</label>
+    <div class="actions"><button class="primary" id="up-pick">Choose APK &amp; publish</button></div>
+    <div id="up-msg" class="hint"></div>
+  </div>
 </div>
 
 <div class="card">
@@ -280,7 +296,26 @@ function render(){
     li.append(a,f,x);ul.appendChild(li);
   });
 }
-window.onNative = ()=>{ render(); renderTally(); };
+window.onNative = ()=>{ render(); renderTally(); renderUpd(); };
+
+// ---- App update (user side) ----
+function renderUpd(){
+  if(!N.updateInfo) return;
+  let u; try{ u=JSON.parse(N.updateInfo()); }catch(e){ return; }
+  $('upd').hidden=!u.avail;
+  if(!u.avail) return;
+  $('upd-ver').textContent='v'+(u.name||u.code);
+  $('upd-notes').textContent=(u.notes?u.notes+' • ':'')+'You have v'+(u.curName||u.cur)+'.';
+  const busy=u.state==='downloading'||u.state==='installing';
+  $('upd-bar').style.display=u.state==='downloading'?'':'none';
+  $('upd-fill').style.width=u.pct+'%';
+  $('upd-go').disabled=busy;
+  $('upd-go').textContent=u.state==='downloading'?('Downloading '+u.pct+'%'):u.state==='installing'?'Opening installer…':(u.state==='error'||u.state==='perm')?'Try again':'Update now';
+  $('upd-msg').style.color=u.state==='error'?'#f87171':'var(--mut)';
+  $('upd-msg').textContent=u.msg||'';
+}
+$('upd-go').onclick=()=>{ N.startUpdate(); setTimeout(renderUpd,300); };
+
 
 function renderTally(){
   let t; try{ t=JSON.parse(N.tally()); }catch(e){ return; }
@@ -341,6 +376,12 @@ $('t-paste').onclick=()=>{ const c=N.clipboard(); if(c) $('t-sheet').value=c.tri
       wrap.append(row,ctl); box.appendChild(wrap);
     });
   };
+  $('up-pick').onclick=()=>{ N.saveAdminKey($('ad-key').value.trim()); $('up-msg').style.color='var(--mut)'; $('up-msg').textContent='Choose the APK…'; N.pickApk($('up-notes').value, $('up-force').checked); };
+  window.onApkPublished=r=>{
+    const m=$('up-msg');
+    if(r.ok){ m.style.color='var(--ok)'; m.textContent='Published v'+(r.name||r.code)+'. Users will be notified within ~30 s.'; }
+    else { m.style.color='#f87171'; m.textContent=r.msg||'Failed'; }
+  };
   window.onGranted=r=>{
     if(r.ok){ msg('Done.','var(--ok)'); N.loadUsers(); }
     else msg(r.msg||'Failed','#f87171');
@@ -388,7 +429,7 @@ $('clear').onclick=function(){
   if(!armed){armed=true;this.textContent='Tap again to confirm';setTimeout(()=>{armed=false;this.textContent='Clear all'},3000);return}
   armed=false;this.textContent='Clear all';N.clear();render();
 };
-render(); renderTally();
+render(); renderTally(); renderUpd();
 /* ================= live backgrounds ================= */
 const fxc=$('fx'), fctx=fxc.getContext('2d'), wrap=$('bgwrap');
 let W=0,H=0,raf=0,lastTs=0,curFx=null,ptr={x:-999,y:-999};

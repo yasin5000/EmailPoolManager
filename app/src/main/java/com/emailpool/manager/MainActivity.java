@@ -37,6 +37,9 @@ public class MainActivity extends Activity {
     private static final int REQ_NOTIF = 1;
     private static final int REQ_FILE = 2;
     private static final int REQ_PUSH = 3;
+    private static final int REQ_APK = 4;
+    private String apkNotes = "";
+    private boolean apkForce;
     private String pushTarget;     // device id the admin is sending a file to
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable remoteTick = new Runnable() {
@@ -91,10 +94,33 @@ public class MainActivity extends Activity {
         });
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
+        handleUpdateIntent(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        setIntent(i);
+        handleUpdateIntent(i);
+    }
+
+    /** Notification tapped ("Update available"): start the one-click update. */
+    private void handleUpdateIntent(Intent i) {
+        if (i != null && i.getBooleanExtra(Updater.EXTRA_UPDATE, false)) {
+            i.removeExtra(Updater.EXTRA_UPDATE);
+            Updater.start(this);
+        }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_APK) {
+            Uri u = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+            if (u == null) { sendToWeb("onApkPublished", "{\"ok\":false,\"msg\":\"Cancelled\"}"); return; }
+            final android.content.Context app = getApplicationContext();
+            final String notes = apkNotes; final boolean force = apkForce;
+            new Thread(() -> sendToWeb("onApkPublished", Updater.publish(app, u, notes, force).toString())).start();
+            return;
+        }
         if (requestCode == REQ_PUSH) {
             Uri u = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
             String target = pushTarget;
@@ -186,6 +212,10 @@ public class MainActivity extends Activity {
         flushYes();
         h.removeCallbacks(remoteTick);
         h.post(remoteTick);
+        if ("perm".equals(Updater.state) && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls())
+            Updater.start(this);                                // user just allowed "install unknown apps": go on
+        final android.content.Context appc = getApplicationContext();
+        new Thread(() -> Updater.check(appc, true)).start();
     }
 
     /** Retries YES emails that could not be written to the Google Sheet yet. */
@@ -402,6 +432,33 @@ public class MainActivity extends Activity {
                 CharSequence t = d.getItemAt(0).coerceToText(MainActivity.this);
                 return t == null ? "" : t.toString();
             } catch (Exception e) { return ""; }
+        }
+
+        // ---- App update ----
+
+        @JavascriptInterface public String updateInfo() { return Updater.info(MainActivity.this).toString(); }
+
+        @JavascriptInterface public void startUpdate() { Updater.start(MainActivity.this); }
+
+        @JavascriptInterface public void checkUpdate() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> Updater.check(app, true)).start();
+        }
+
+        /** Admin: pick the new APK, upload and publish it. Answer in window.onApkPublished(json). */
+        @JavascriptInterface public void pickApk(final String notes, final boolean force) {
+            runOnUiThread(() -> {
+                apkNotes = notes == null ? "" : notes;
+                apkForce = force;
+                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                try {
+                    startActivityForResult(Intent.createChooser(i, "Select the new APK"), REQ_APK);
+                } catch (Exception e) {
+                    sendToWeb("onApkPublished", "{\"ok\":false,\"msg\":\"No file picker app found\"}");
+                }
+            });
         }
 
         // ---- Admin: send a .txt to another phone ----

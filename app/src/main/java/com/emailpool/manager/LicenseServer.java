@@ -54,5 +54,42 @@ final class LicenseServer {
         }
     }
 
+    /** Blocking POST (text body) -> JSON, for big uploads such as the APK. Call from a background thread only. */
+    static JSONObject post(Map<String, String> params, byte[] body) throws IOException {
+        StringBuilder q = new StringBuilder(URL).append(URL.contains("?") ? '&' : '?');
+        boolean first = true;
+        for (Map.Entry<String, String> e : params.entrySet()) {
+            if (!first) q.append('&');
+            first = false;
+            q.append(URLEncoder.encode(e.getKey(), "UTF-8")).append('=')
+                    .append(URLEncoder.encode(e.getValue() == null ? "" : e.getValue(), "UTF-8"));
+        }
+        HttpURLConnection c = (HttpURLConnection) new URL(q.toString()).openConnection();
+        try {
+            c.setConnectTimeout(20_000);
+            c.setReadTimeout(180_000);
+            c.setInstanceFollowRedirects(true);          // Apps Script answers the POST through a redirect (followed as GET)
+            c.setDoOutput(true);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            try (java.io.OutputStream o = c.getOutputStream()) { o.write(body); }   // no streaming mode: redirects must work
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            try {
+                return new JSONObject(out.toString("UTF-8"));
+            } catch (Exception e) {
+                throw new IOException("Bad reply from server");
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
     private LicenseServer() { }
 }
