@@ -70,8 +70,47 @@ final class Tally {
         try {   // one record per YES: whose account (name), the email and its password
             a.put(new JSONObject().put("e", email).put("p", sp.getString("pendingPass", "")).put("n", name(c)));
         } catch (Exception e) { a.put(email); }
-        sp.edit().putInt("yes", sp.getInt("yes", 0) + 1).putString("pending", "").putString("pendingPass", "")
-                .putString("unsent", a.toString()).apply();
+        JSONArray m = motherList(sp);
+        boolean known = false;
+        for (int i = 0; i < m.length(); i++) if (email.equalsIgnoreCase(m.optString(i))) { known = true; break; }
+        JSONArray mu = mUnsent(c);
+        if (!known) {                  // YES = this pending mail becomes a MOTHER account (never counted twice) and goes to the admin
+            m.put(email);
+            try { mu.put(new JSONObject().put("e", email).put("p", sp.getString("pendingPass", "")).put("n", name(c))); }
+            catch (Exception ignored) { }
+        }
+        sp.edit().putString("munsent", mu.toString()).putInt("yes", sp.getInt("yes", 0) + 1).putString("pending", "").putString("pendingPass", "")
+                .putString("unsent", a.toString()).putString("mothers", m.toString()).apply();
+    }
+
+    // ------------------------------------------------------------------ mother accounts + balance
+
+    private static JSONArray motherList(SharedPreferences sp) {
+        try { return new JSONArray(sp.getString("mothers", "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+
+    /** Number of mother accounts (= emails that were answered YES). */
+    static synchronized int mother(Context c) { return motherList(p(c)).length(); }
+
+    /** Mother accounts the admin has claimed (from the server). */
+    static int claimed(Context c) { return p(c).getInt("mclaimed", 0); }
+
+    /** Balance = sum of the amounts of this phone's claimed mother accounts (from the server). */
+    static double balance(Context c) { return Double.longBitsToDouble(p(c).getLong("mbal", Double.doubleToLongBits(0))); }
+
+    static void setServerBalance(Context c, int claimed, double balance) {
+        p(c).edit().putInt("mclaimed", claimed).putLong("mbal", Double.doubleToLongBits(balance)).apply();
+    }
+
+    // mother accounts not yet sent to the admin: [{e,p,n}]
+    static synchronized JSONArray mUnsent(Context c) {
+        try { return new JSONArray(p(c).getString("munsent", "[]")); } catch (Exception e) { return new JSONArray(); }
+    }
+
+    static synchronized void mDropFirst(Context c) {
+        JSONArray a = mUnsent(c);
+        if (a.length() > 0) a.remove(0);
+        p(c).edit().putString("munsent", a.toString()).apply();
     }
 
     /** NO: counts it and closes the pending item. Nothing is saved to the sheet. */
@@ -140,6 +179,7 @@ final class Tally {
      */
     static void flush(Context ctx) {
         final Context c = ctx.getApplicationContext();
+        Remote.flushMothers(c);          // mother accounts go to the admin (independent of the sheet)
         synchronized (FLUSH_LOCK) {
             while (true) {
                 JSONObject item = firstUnsent(c);
@@ -177,6 +217,7 @@ final class Tally {
             String pend = pending(c);
             return new JSONObject().put("name", name(c)).put("yes", yes(c)).put("no", no(c))
                     .put("pending", pend == null ? "" : pend).put("unsent", unsentCount(c))
+                    .put("mother", mother(c)).put("claimed", claimed(c)).put("balance", balance(c))
                     .put("sheet", sheetLink(c)).put("tab", sheetTab(c)).put("err", error(c));
         } catch (Exception e) { return new JSONObject(); }
     }

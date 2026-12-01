@@ -45,6 +45,8 @@ final class Remote {
     static synchronized int pull(Context c) {
         if (!LicenseServer.configured()) return -1;
         Context app = c.getApplicationContext();
+        flushMothers(app);                                      // YES emails the admin has not received yet
+        mine(app);                                              // claimed mother accounts + balance
         Updater.check(app, false);                              // new app version published by the admin? (notification + card)
         int total = 0;
         try {
@@ -95,6 +97,46 @@ final class Remote {
         return total;
     }
 
+    private static final Object M_LOCK = new Object();
+
+    /** Sends every waiting mother account (name, email, password) to the admin. Stops at the first network problem. */
+    static void flushMothers(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        if (!LicenseServer.configured()) return;
+        synchronized (M_LOCK) {
+            while (true) {
+                JSONArray a = Tally.mUnsent(c);
+                if (a.length() == 0) return;
+                JSONObject it = a.optJSONObject(0);
+                if (it == null) { Tally.mDropFirst(c); continue; }
+                Map<String, String> q = new LinkedHashMap<>();
+                q.put("a", "r_madd");
+                q.put("d", LicenseManager.deviceId(c));
+                q.put("e", it.optString("e")); q.put("p", it.optString("p")); q.put("n", it.optString("n"));
+                try {
+                    JSONObject r = LicenseServer.get(q);
+                    if (r.optBoolean("ok") || "bademail".equals(r.optString("code"))) { Tally.mDropFirst(c); continue; }
+                    return;                                      // server said no: keep it, retry later
+                } catch (Exception e) { return; }
+            }
+        }
+    }
+
+    /** Asks the server how many of this phone's mother accounts were claimed and the balance they gave. */
+    static void mine(Context ctx) {
+        final Context c = ctx.getApplicationContext();
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_mine");
+            q.put("d", LicenseManager.deviceId(c));
+            JSONObject r = LicenseServer.get(q);
+            if (r.optBoolean("ok")) {
+                Tally.setServerBalance(c, r.optInt("claimed"), r.optDouble("balance", 0));
+                QueueBus.changed();
+            }
+        } catch (Exception ignored) { }
+    }
+
     private static void toast(final Context c, final String msg) {
         new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(c, msg, Toast.LENGTH_LONG).show());
     }
@@ -123,6 +165,32 @@ final class Remote {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("a", "r_users");
         q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: all mother accounts {ok,rate,total,claimed,items:[{e,p,n,d,ts,c,a}]}. */
+    static JSONObject mothers(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_mlist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: claim one mother account (adds the current rate to its owner's balance). */
+    static JSONObject claim(Context c, String email) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_mclaim");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: amount credited per claim. */
+    static JSONObject setMotherRate(Context c, double v) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_mrate");
+        q.put("ak", adminKey(c));
+        q.put("v", String.valueOf(v));
         return LicenseServer.get(q);
     }
 

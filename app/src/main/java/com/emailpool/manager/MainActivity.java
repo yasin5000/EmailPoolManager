@@ -478,6 +478,48 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        // ---- Admin: mother accounts page ----
+
+        /** Answer in window.onMothers(json). */
+        @JavascriptInterface public void loadMothers() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.mothers(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onMothers", json);
+            }).start();
+        }
+
+        /** Answer in window.onMClaim(json). */
+        @JavascriptInterface public void claimMother(final String email) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.claim(app, email).put("e", email).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onMClaim", json);
+            }).start();
+        }
+
+        /** Answer in window.onMRate(json). */
+        @JavascriptInterface public void setMotherRate(final double v) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.setMotherRate(app, v).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onMRate", json);
+            }).start();
+        }
+
+        @JavascriptInterface public void copyText(String t) {
+            try {
+                ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                        .setPrimaryClip(ClipData.newPlainText("value", t == null ? "" : t));
+            } catch (Exception ignored) { }
+        }
+
         /** Admin: give a phone `days` days of access (0 = lifetime). Answer in window.onGranted(json). */
         @JavascriptInterface public void grant(final String deviceId, final int days) {
             final android.content.Context app = getApplicationContext();

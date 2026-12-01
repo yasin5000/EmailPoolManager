@@ -160,6 +160,12 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="t-msg" class="hint"></div>
 </div>
 
+<div class="card" id="bal">
+  <h2>Mother accounts &amp; Balance</h2>
+  <div class="tcount"><div><b id="b-mother">0</b><small>Mother accounts</small></div><div><b id="b-claimed">0</b><small>Claimed</small></div><div><b id="b-bal">0</b><small>Balance</small></div></div>
+  <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. When the admin <b>claims</b> it, its amount is added to your balance.</div>
+</div>
+
 <div class="card">
   <h2>Add email : password pairs</h2>
   <button class="primary" id="upload">Upload .txt file</button>
@@ -181,6 +187,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 <div class="card" id="admin" style="display:none">
   <h2>Admin: send .txt to users</h2>
   <div class="actions"><button class="primary" id="ad-load">Load users</button><button class="ghost" id="ad-lock">Lock admin</button></div>
+  <div class="actions"><button class="primary" id="m-open">Mother accounts page</button></div>
   <div id="ad-list"></div>
   <div id="ad-msg" class="hint"></div>
   <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
@@ -209,6 +216,17 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 
 </div><!-- /main -->
 
+<div id="mothers" hidden>
+  <div class="sbar"><button class="ghost small" id="m-back">← Back</button><b>Mother accounts</b><button class="ghost small" id="m-refresh">Refresh</button></div>
+  <div class="card">
+    <div class="tcount"><div><b id="m-total">0</b><small>Total</small></div><div><b id="m-claimed">0</b><small>Claimed</small></div><div><b id="m-rate">0</b><small>Per claim</small></div></div>
+    <input class="key" id="m-rate-in" type="number" inputmode="decimal" step="any" min="0" placeholder="Amount added to the owner's balance per claim" autocomplete="off">
+    <div class="actions"><button class="primary" id="m-rate-set">Set amount</button></div>
+    <div id="m-msg" class="hint"></div>
+  </div>
+  <div id="m-list"></div>
+</div>
+
 <div id="settings" hidden>
   <div class="sbar"><button class="ghost small" id="set-back">← Back</button><b>Speed</b><button class="ghost small" id="set-reset">Reset all</button></div>
   <div class="card"><div class="hint">Changes are saved at once and used by the very next click. Press <b>STOP</b> then <b>PLAY</b> in the floating tool if you want a running job to start fresh with them.</div></div>
@@ -228,7 +246,7 @@ const N = window.Native || {  // browser preview mock
   _exp:0,
   license(){const r=this._exp-Date.now();return JSON.stringify(Object.assign({device:'Preview phone • a1b2c3',server:true},r>0?{state:1,lifetime:false,expiry:this._exp,remaining:r}:{state:this._exp?2:0}))},
   activate(k){setTimeout(()=>window.onActivate(k.trim()?(this._exp=Date.now()+3600e3,{ok:true,msg:'Activated (preview)'}):{ok:false,msg:'Invalid key'}),600);return JSON.stringify({pending:true})},
-  _t:{name:'',yes:0,no:0,pending:'',unsent:0,sheet:'',tab:'',err:''},
+  _t:{name:'',yes:0,no:0,pending:'',unsent:0,sheet:'',tab:'',err:'',mother:0,claimed:0,balance:0},
   tally(){return JSON.stringify(this._t)},setName(n){this._t.name=n.trim()},resetTally(){this._t.yes=this._t.no=0},
   setSheet(l,t){if(l&&!/\/d\/[\w-]{20,}/.test(l))return JSON.stringify({ok:false,msg:'That is not a Google Sheets link'});this._t.sheet=l;this._t.tab=t;return '{"ok":true}'},retryUpload(){},
   clipboard(){return ''},codes(){return JSON.stringify(this._c||{})},saveCodes(h,m){this._c={host:h,mother:m}},
@@ -326,6 +344,8 @@ $('upd-go').onclick=()=>{ N.startUpdate(); setTimeout(renderUpd,300); };
 function renderTally(){
   let t; try{ t=JSON.parse(N.tally()); }catch(e){ return; }
   $('t-yes').textContent=t.yes; $('t-no').textContent=t.no;
+  const fm=x=>(Math.round((+x||0)*100)/100).toString();
+  $('b-mother').textContent=t.mother||0; $('b-claimed').textContent=t.claimed||0; $('b-bal').textContent=fm(t.balance);
   $('t-pend').textContent=t.pending?'1':'–'; $('t-pend').title=t.pending||'';
   const ae=document.activeElement;
   if(ae!==$('t-name') && $('t-name').value!==t.name) $('t-name').value=t.name;
@@ -735,6 +755,49 @@ function setBg(id){
   $('c-host').value=c.host||''; $('c-mother').value=c.mother||'';
   $('c-save').onclick=()=>{ N.saveCodes($('c-host').value.trim(), $('c-mother').value.trim()); $('c-msg').textContent='Saved. The floating MOTHER CODE button pastes the Mother code.'; };
   $('c-paste').onclick=()=>{ const t=(N.clipboard()||'').trim(); if(t) $('c-mother').value=t; else $('c-msg').textContent='Clipboard is empty.'; };
+})();
+
+
+/* ---------------- Admin: Mother accounts page ---------------- */
+(function(){
+  if(!N.loadMothers) return;
+  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fm=x=>(Math.round((+x||0)*100)/100).toString();
+  const msg=(t,c)=>{ const m=$('m-msg'); m.style.color=c||'var(--mut)'; m.textContent=t||''; };
+  let rows=[];
+  const show=on=>{ $('main').hidden=on; $('mothers').hidden=!on; if(on){ msg('Loading…'); N.loadMothers(); } window.scrollTo(0,0); };
+  $('m-open').onclick=()=>show(true);
+  $('m-back').onclick=()=>show(false);
+  $('m-refresh').onclick=()=>{ msg('Loading…'); N.loadMothers(); };
+  $('m-rate-set').onclick=()=>{ const v=parseFloat($('m-rate-in').value); if(isNaN(v)||v<0){ msg('Enter an amount (0 or more)','#f87171'); return; } msg('Saving…'); N.setMotherRate(v); };
+  function copy(t,label){ N.copyText(t); msg('Copied '+label,'var(--ok)'); }
+  function draw(){
+    const box=$('m-list'); box.textContent='';
+    if(!rows.length){ box.innerHTML='<div class="card"><div class="empty">No mother accounts yet</div></div>'; return; }
+    rows.forEach(m=>{
+      const c=document.createElement('div'); c.className='card';
+      c.innerHTML='<div><b>'+esc(m.n||'(no name)')+'</b> '+(m.c?'<span class="pill" style="color:var(--ok)">Claimed +'+fm(m.a)+'</span>':'')+'</div>'
+        +'<div class="hint" style="word-break:break-all">'+esc(m.e)+'</div><div class="hint" style="word-break:break-all">'+esc(m.p||'—')+'</div>'
+        +'<div class="actions"></div>';
+      const act=c.querySelector('.actions');
+      [['Copy name',m.n,'name'],['Copy mail',m.e,'mail'],['Copy pass',m.p,'password'],['Copy all',(m.n||'')+'|'+m.e+'|'+(m.p||''),'name | mail | password']].forEach(x=>{
+        const b=document.createElement('button'); b.className='ghost small'; b.textContent=x[0]; b.onclick=()=>copy(x[1]||'',x[2]); act.appendChild(b);
+      });
+      if(!m.c){ const b=document.createElement('button'); b.className='primary small'; b.textContent='Claim'; b.onclick=()=>{ b.disabled=true; msg('Claiming…'); N.claimMother(m.e); }; act.appendChild(b); }
+      box.appendChild(c);
+    });
+  }
+  window.onMothers=r=>{
+    if(!r.ok){ msg(r.msg||'Error','#f87171'); return; }
+    rows=r.items||[]; $('m-total').textContent=r.total; $('m-claimed').textContent=r.claimed; $('m-rate').textContent=fm(r.rate);
+    if(document.activeElement!==$('m-rate-in')) $('m-rate-in').value=r.rate?fm(r.rate):'';
+    msg(''); draw();
+  };
+  window.onMClaim=r=>{
+    if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadMothers(); return; }
+    msg(r.dup?'Already claimed':'Claimed: +'+fm(r.amount)+' added to the owner\'s balance','var(--ok)'); N.loadMothers();
+  };
+  window.onMRate=r=>{ if(r.ok){ msg('Amount per claim set to '+fm(r.rate),'var(--ok)'); N.loadMothers(); } else msg(r.msg||'Error','#f87171'); };
 })();
 
 /* ---------------- Settings page ---------------- */

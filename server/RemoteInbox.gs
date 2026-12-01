@@ -25,6 +25,11 @@ function handleRemote(e) {
       case 'r_ack':   return rJson_(rAck_(p));
       case 'r_users': return rJson_(rUsers_(p));
       case 'r_push':  return rJson_(rPush_(p));
+      case 'r_madd':   return rJson_(rMAdd_(p));     // phone: a YES email = mother account, goes to the admin
+      case 'r_mine':   return rJson_(rMine_(p));     // phone: how many of its mothers were claimed + balance
+      case 'r_mlist':  return rJson_(rMList_(p));    // admin: list of mother accounts
+      case 'r_mclaim': return rJson_(rMClaim_(p));   // admin: claim one -> adds the rate to its owner's balance
+      case 'r_mrate':  return rJson_(rMRate_(p));    // admin: amount credited per claim
     }
     return rJson_({ok: false, msg: 'Unknown action'});
   } catch (err) {
@@ -150,4 +155,102 @@ function rPush_(p) {
   if (ib.getLastRow() > 5000) return {ok: false, msg: 'Inbox is full - wait for phones to download'};
   ib.appendRow([Utilities.getUuid(), d, t, Date.now()]);
   return {ok: true};
+}
+
+
+// ---------------------------------------------------------------- mother accounts + claim / balance
+// Sheet "mothers" (created automatically):  A email | B password | C name | D device | E ts | F claimed | G amount | H claimedTs
+// Server additions: add the 5 cases above to handleRemote (already done in this file), then Deploy > New version.
+
+function rMS_(ss) {
+  var sh = ss.getSheetByName('mothers');
+  if (!sh) {
+    sh = ss.insertSheet('mothers');
+    sh.appendRow(['email', 'password', 'name', 'device', 'ts', 'claimed', 'amount', 'claimedTs']);
+    sh.getRange('A:D').setNumberFormat('@');   // plain text, so nothing is treated as a formula
+  }
+  return sh;
+}
+
+function rMRateGet_() {
+  return Number(PropertiesService.getScriptProperties().getProperty('M_RATE')) || 0;
+}
+
+/** Phone: one YES email (name, email, password). Same email twice is ignored. */
+function rMAdd_(p) {
+  var email = String(p.e || '').trim().toLowerCase();
+  var d = String(p.d || '');
+  if (!email || email.indexOf('@') < 1) return {ok: false, code: 'bademail', msg: 'No email'};
+  if (!d) return {ok: false, msg: 'No device'};
+  var sh = rMS_(rSS_());
+  var last = sh.getLastRow();
+  if (last > 1) {
+    var col = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (var i = 0; i < col.length; i++) {
+      if (String(col[i][0]).trim().toLowerCase() === email) return {ok: true, dup: true};
+    }
+  }
+  sh.appendRow([email, String(p.p || ''), String(p.n || ''), d, Date.now(), '', 0, '']);
+  return {ok: true};
+}
+
+/** Phone: its own totals. balance = sum of the amounts of its CLAIMED mother accounts. */
+function rMine_(p) {
+  var d = String(p.d || '');
+  var sh = rMS_(rSS_());
+  var last = sh.getLastRow();
+  var total = 0, claimed = 0, bal = 0;
+  if (last > 1) {
+    sh.getRange(2, 4, last - 1, 4).getValues().forEach(function (r) {
+      if (String(r[0]) !== d) return;
+      total++;
+      if (String(r[2]) === 'yes') { claimed++; bal += Number(r[3]) || 0; }
+    });
+  }
+  return {ok: true, total: total, claimed: claimed, balance: bal};
+}
+
+/** Admin: newest first (max 300). */
+function rMList_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var sh = rMS_(rSS_());
+  var last = sh.getLastRow();
+  var rows = last > 1 ? sh.getRange(2, 1, last - 1, 8).getValues() : [];
+  var total = rows.length, claimed = 0;
+  var items = rows.map(function (r) {
+    var c = String(r[5]) === 'yes';
+    if (c) claimed++;
+    return {e: String(r[0]), p: String(r[1]), n: String(r[2]), d: String(r[3]),
+            ts: Number(r[4]) || 0, c: c, a: Number(r[6]) || 0};
+  });
+  items.sort(function (a, b) { return b.ts - a.ts; });
+  return {ok: true, rate: rMRateGet_(), total: total, claimed: claimed, items: items.slice(0, 300)};
+}
+
+/** Admin: claim one mother account (once). The CURRENT rate is stored with it and counts for its owner. */
+function rMClaim_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var email = String(p.e || '').trim().toLowerCase();
+  var sh = rMS_(rSS_());
+  var last = sh.getLastRow();
+  if (last < 2) return {ok: false, msg: 'Not found'};
+  var col = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (var i = 0; i < col.length; i++) {
+    if (String(col[i][0]).trim().toLowerCase() !== email) continue;
+    var row = i + 2;
+    if (String(sh.getRange(row, 6).getValue()) === 'yes') return {ok: true, dup: true, amount: Number(sh.getRange(row, 7).getValue()) || 0};
+    var rate = rMRateGet_();
+    sh.getRange(row, 6, 1, 3).setValues([['yes', rate, Date.now()]]);
+    return {ok: true, amount: rate};
+  }
+  return {ok: false, msg: 'Not found'};
+}
+
+/** Admin: amount added to the owner's balance for each claim from now on. */
+function rMRate_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var v = Number(p.v);
+  if (isNaN(v) || v < 0 || v > 1000000) return {ok: false, msg: 'Bad amount'};
+  PropertiesService.getScriptProperties().setProperty('M_RATE', String(v));
+  return {ok: true, rate: v};
 }

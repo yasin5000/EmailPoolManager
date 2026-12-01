@@ -364,3 +364,14 @@ Tapping the notification or *Update now* downloads the APK (progress bar + notif
 * **Every new build must raise `versionCode` in `app/build.gradle`** (now 64 / 2.64). Users on an older build than 2.64 must install this build by hand once.
 * Server: paste `server/UpdateServer.gs`, add the one `u_` line to `doGet` and the one `u_up` line at the top of your existing `doPost`, run `uSetup` once (Drive permission), redeploy as a new version. Steps are at the top of that file.
 * The admin can also publish from `keygen.html` (card 5): it reads versionCode / name from the APK and uploads it.
+
+## v2.67 (Mother accounts go to the admin + Claim -> balance)
+* Every **YES** on a pending email = a **mother account** (once per email). It is sent to the admin (name, email, password) with `r_madd`; if offline it is kept and retried
+  (`Tally` key `munsent`, retried on every YES upload and every ~30 s pull). The sheet upload is unchanged.
+* **Admin page**: Admin card > *Mother accounts page*. Lists every mother account (newest first) with **Copy name / mail / pass / all** and a **Claim** button.
+  Top of the page: total, claimed, and *amount per claim* (**Set amount**).
+* **Claim** (`r_mclaim`) marks the account claimed once and stores the CURRENT amount with it; that amount is added to the balance of the phone that sent the account.
+  Later amount changes never change old claims.
+* **Phone card** *Mother accounts & Balance*: mother accounts, claimed, balance (= sum of its claimed accounts, read from the server with `r_mine`).
+* Server (`RemoteInbox.gs`): new sheet tab `mothers` (auto-created), new actions `r_madd`, `r_mine`, `r_mlist`, `r_mclaim`, `r_mrate`.
+  If your deployed script is older than this file, paste the new functions + the 5 `case` lines in `handleRemote`, then Deploy > New version.
