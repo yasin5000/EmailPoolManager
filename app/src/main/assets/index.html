@@ -101,6 +101,16 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 .sw input:checked+i{background:#22c55e}
 .sw input:checked+i::after{left:23px}
 .sdef{color:var(--mut);font-size:11px}
+.stp{font-size:11px;font-weight:700;padding:3px 9px;border-radius:99px;white-space:nowrap;background:#ffffff12;color:var(--mut)}
+.stp.working{background:#f59e0b22;color:var(--warn)}.stp.paid{background:#22c55e22;color:var(--ok)}.stp.rejected{background:#ef444422;color:#f87171}
+.fl{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.fl button{padding:6px 11px;font-size:12px;border-radius:99px;background:#ffffff12}.fl button.on{background:linear-gradient(90deg,var(--a),var(--b))}
+.rsn{color:#f87171;font-size:12px;margin-top:4px;word-break:break-word}
+.t4{grid-template-columns:repeat(4,1fr)!important}.t4 b{font-size:18px!important}
+.bnum{font-size:40px;font-weight:800;line-height:1.1;color:var(--ok)}
+.btn-red{background:linear-gradient(90deg,#ef4444,#f97316)}
+.actions.st{flex-wrap:wrap;align-items:stretch}.actions.st input{flex:1 1 100%;width:100%!important;box-sizing:border-box}.actions.st button{flex:1 1 22%;min-width:72px;display:inline-block!important;visibility:visible!important}.actions.st button[disabled]{opacity:.45}.actions.rj{flex-wrap:wrap}.actions.rj input{flex:1 1 100%!important}
+
 </style></head><body>
 <div id="bgwrap"><div id="photo"></div><canvas id="fx"></canvas><div id="flick"></div><div id="sweep"></div><div id="scan"></div><div id="shade"></div></div>
 <header>
@@ -162,10 +172,11 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 
 <div class="card" id="bal">
   <h2>Mother accounts &amp; Balance</h2>
-  <div class="tcount"><div><b id="b-mother">0</b><small>Mother accounts</small></div><div><b id="b-claimed">0</b><small>Claimed</small></div><div><b id="b-bal">0</b><small>Balance</small></div></div>
+  <div class="tcount"><div><b id="b-mother">0</b><small>Mother accounts</small></div><div><b id="b-claimed">0</b><small>Paid</small></div><div><b id="b-bal">0</b><small>Balance</small></div></div>
   <div class="hint" id="b-detail"></div>
   <div id="b-hist"></div>
-  <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. When the admin <b>claims</b> it, its amount is added to your balance.</div>
+  <div class="actions"><button class="primary" id="my-open">Open my balance &amp; account status</button></div>
+  <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. The admin sets its status: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (amount added to your balance) or <b>Rejected</b> (with a reason).</div>
 </div>
 
 <div class="card">
@@ -218,8 +229,22 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 
 </div><!-- /main -->
 
+<div id="myacc" hidden>
+  <div class="sbar"><button class="ghost small" id="my-back">← Back</button><b>My balance</b><button class="ghost small" id="my-refresh">Refresh</button></div>
+  <div class="card">
+    <div class="sub">Balance</div>
+    <div class="bnum" id="my-bal">0</div>
+    <div class="hint" id="my-detail"></div>
+    <div class="hint" id="my-msg"></div>
+  </div>
+  <div class="card"><div class="tcount t4"><div><b id="my-n-pending">0</b><small>Pending</small></div><div><b id="my-n-working" style="color:var(--warn)">0</b><small>Working</small></div><div><b id="my-n-paid" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="my-n-rejected" style="color:#f87171">0</b><small>Rejected</small></div></div></div>
+  <div class="fl" id="my-fl"></div>
+  <div id="my-list"></div>
+  <div class="card"><h2>Balance history</h2><div id="my-hist"></div></div>
+</div>
+
 <div id="mothers" hidden>
-  <div class="sbar"><button class="ghost small" id="m-back">← Back</button><b>Admin panel</b><button class="ghost small" id="m-refresh">Refresh</button></div>
+  <div class="sbar"><button class="ghost small" id="m-back">← Back</button><b>Admin panel v2.72</b><button class="ghost small" id="m-refresh">Refresh</button></div>
   <div class="card">
     <div class="tcount"><div><b id="ap-n">0</b><small>Phones</small></div><div><b id="ap-owed">0</b><small>Owed (all)</small></div><div><b id="ap-paid">0</b><small>Paid out</small></div></div>
     <input class="key" id="m-rate-in" type="number" inputmode="decimal" step="any" min="0" placeholder="Amount added to the owner's balance per claim">
@@ -232,10 +257,11 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
     <div id="u-list"></div>
   </div>
   <div id="m-apanel" hidden>
-    <div class="card"><div class="tcount"><div><b id="m-total">0</b><small>Waiting</small></div><div><b id="m-done">0</b><small>Claimed &amp; removed</small></div><div><b id="m-rate2">0</b><small>Per claim</small></div></div>
-      <div class="actions"><button class="ghost" id="m-copyall" style="width:100%">Copy all (sheet)</button></div>
-      <div class="hint">Copy the account first, then <b>Claim</b>: the amount is added to the owner's balance and the account disappears from this list (a copy stays in the sheet tab <b>claimed_archive</b>).</div>
+    <div class="card"><div class="tcount t4"><div><b id="m-total">0</b><small>Pending</small></div><div><b id="m-working" style="color:var(--warn)">0</b><small>Working</small></div><div><b id="m-done" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="m-rej" style="color:#f87171">0</b><small>Rejected</small></div></div>
+      <div class="actions"><button class="ghost" id="m-copyall" style="width:100%">Copy shown (sheet)</button></div>
+      <div class="hint">Set the status of each account: <b>Working</b> (you are working on it), <b>Paid</b> (amount is added to the owner's balance; <b>Per claim</b> <span id="m-rate2">0</span> unless you type another amount) or <b>Reject</b> (the reason is shown to the owner). You can change a status again at any time; leaving Paid takes the amount back.</div>
     </div>
+    <div class="fl" id="m-fl"></div>
     <div id="m-list"></div>
   </div>
 </div>
@@ -365,7 +391,7 @@ function renderTally(){
     (x.hist||[]).slice(0,8).forEach(h=>{
       const d=document.createElement('div'); d.className='hint';
       const when=new Date(h.ts).toLocaleDateString();
-      d.textContent=when+'  '+(h.t==='pay'?'Paid out -':h.t==='claim'?'Mother claimed +':(h.a>=0?'Added +':'Subtracted '))+fm(Math.abs(h.a))+(h.n?'  ('+h.n+')':'');
+      d.textContent=when+'  '+(h.t==='pay'?'Paid out -':h.t==='claim'?(h.a>=0?'Account paid +':'Payment taken back -'):(h.a>=0?'Added +':'Subtracted '))+fm(Math.abs(h.a))+(h.n?'  ('+h.n+')':'');
       hb.appendChild(d);
     });
   }
@@ -783,7 +809,7 @@ function setBg(id){
 
 /* ---------------- Admin panel (separate page): users, balances, rename, mother accounts ---------------- */
 (function(){
-  if(!N.loadAdminAll) return;
+  if(!N.loadAdminAll || !N.loadStatusList) return;
   const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const fm=x=>(Math.round((+x||0)*100)/100).toString();
   const msg=(t,c)=>{ const m=$('m-msg'); m.style.color=c||'var(--mut)'; m.textContent=t||''; };
@@ -791,7 +817,7 @@ function setBg(id){
   const openHist=new Set(), openRen=new Set();
 
   const show=on=>{ $('main').hidden=on; $('mothers').hidden=!on; if(on){ reload(); } window.scrollTo(0,0); };
-  function reload(){ msg('Loading…'); N.loadAdminAll(); N.loadMothers(); }
+  function reload(){ msg('Loading…'); N.loadAdminAll(); N.loadStatusList(); }
   $('m-open').onclick=()=>show(true);
   $('m-back').onclick=()=>show(false);
   $('m-refresh').onclick=reload;
@@ -881,53 +907,131 @@ function setBg(id){
     const hb=c.querySelector('.bhist'); hb.textContent='';
     if(!(r.hist||[]).length){ hb.innerHTML='<div class="hint">No claims, adjustments or payouts yet</div>'; return; }
     r.hist.forEach(h=>{ const d=document.createElement('div'); d.className='hint';
-      const what=h.t==='pay'?'Paid out -':h.t==='claim'?'Claimed +':(h.a>=0?'Added +':'Subtracted ');
+      const what=h.t==='pay'?'Paid out -':h.t==='claim'?(h.a>=0?'Account paid +':'Payment taken back -'):(h.a>=0?'Added +':'Subtracted ');
       d.textContent=new Date(h.ts).toLocaleString()+'  '+what+fm(Math.abs(h.a))+(h.n?'  ('+h.n+')':''); hb.appendChild(d); });
   };
   const prevGranted=window.onGranted;
   window.onGranted=r=>{ if(prevGranted) prevGranted(r); if(!$('mothers').hidden){ if(r.ok) msg('Done','var(--ok)'); else msg(r.msg||'Failed','#f87171'); N.loadAdminAll(); } };
   window.onMRate=r=>{ if(r.ok){ msg('Amount per claim set to '+fm(r.rate),'var(--ok)'); N.loadAdminAll(); } else msg(r.msg||'Error','#f87171'); };
 
-  // ---------------- Mother accounts tab ----------------
+  // ---------------- Mother accounts tab (status) ----------------
+  const SL={pending:'Pending',working:'Working',paid:'Paid',rejected:'Rejected'};
+  let filt='all'; const openRej=new Set();
   const rowText=m=>[m.e,'yes',m.p||'',m.n||''].join('\t');   // sheet columns: email | yes | password | name
-  $('m-copyall').onclick=()=>{ if(!mrows.length){ msg('Nothing to copy','#f87171'); return; } copy(mrows.map(rowText).join('\n'),'all '+mrows.length+' rows'); };
+  const shown=()=>mrows.filter(m=>filt==='all'||m.s===filt);
+  $('m-copyall').onclick=()=>{ const l=shown(); if(!l.length){ msg('Nothing to copy','#f87171'); return; } copy(l.map(rowText).join('\n'),l.length+' rows'); };
+  function drawFilters(){
+    const fl=$('m-fl'); fl.textContent='';
+    [['all','All']].concat(Object.keys(SL).map(k=>[k,SL[k]])).forEach(x=>{
+      const n=x[0]==='all'?mrows.length:mrows.filter(m=>m.s===x[0]).length;
+      const b=document.createElement('button'); b.className=filt===x[0]?'on':''; b.textContent=x[1]+' ('+n+')';
+      b.onclick=()=>{ filt=x[0]; drawMothers(); }; fl.appendChild(b);
+    });
+  }
   function drawMothers(){
     const box=$('m-list'); box.textContent='';
     $('m-cnt').textContent=mrows.length?'('+mrows.length+')':'';
-    if(!mrows.length){ box.innerHTML='<div class="card"><div class="empty">No mother accounts waiting</div></div>'; return; }
-    mrows.forEach(m=>{
+    drawFilters();
+    const list=shown();
+    if(!list.length){ box.innerHTML='<div class="card"><div class="empty">No mother accounts here</div></div>'; return; }
+    list.forEach(m=>{
       const c=document.createElement('div'); c.className='card';
       c.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="word-break:break-all">'+esc(m.e)+'</b>'
-        +(m.c?'<span class="pill" style="color:var(--ok)">Old claim +'+fm(m.a)+'</span>':'')+'</div>'
+        +'<span class="stp '+m.s+'">'+SL[m.s]+(m.s==='paid'?' +'+fm(m.a):'')+'</span></div>'
         +'<div class="hint" style="word-break:break-all">yes | '+esc(m.p||'—')+' | '+esc(m.n||'(no name)')+'</div>'
-        +'<div class="hint">From: <b>'+esc(ownerName(m.d))+'</b> • '+new Date(m.ts).toLocaleString()+'</div>'
-        +'<div class="actions" style="flex-wrap:wrap"></div>';
+        +'<div class="hint">From: <b>'+esc(ownerName(m.d))+'</b> • '+new Date(m.ts).toLocaleString()+(m.st&&m.s!=='pending'?' • status changed '+new Date(m.st).toLocaleString():'')+'</div>'
+        +(m.s==='rejected'?'<div class="rsn">Reason: '+esc(m.r)+'</div>':'')
+        +'<div class="actions" style="flex-wrap:wrap"></div><div class="actions st" style="flex-wrap:wrap;align-items:center"></div><div class="actions rj" style="align-items:center"></div>';
       const act=c.querySelector('.actions');
       const cp=document.createElement('button'); cp.className='ghost small'; cp.textContent='Copy'; cp.onclick=()=>copy(rowText(m),'row (email, yes, password, name)'); act.appendChild(cp);
       [['Mail',m.e,'mail'],['Pass',m.p,'password'],['Name',m.n,'name']].forEach(x=>{
         const b=document.createElement('button'); b.className='ghost small'; b.textContent=x[0]; b.onclick=()=>copy(x[1]||'',x[2]); act.appendChild(b);
       });
+      // status buttons
+      const sb=c.querySelector('.st'), rj=c.querySelector('.rj');
       const inp=document.createElement('input'); inp.className='key'; inp.type='number'; inp.step='any'; inp.min='0'; inp.inputMode='decimal';
-      inp.placeholder=m.c?('Amount ('+fm(m.a)+')'):('Amount ('+fm(curRate)+')'); inp.style.cssText='width:100px;margin:0;padding:6px 8px;font-size:13px'; if(m.c) inp.hidden=true; act.appendChild(inp);
-      const b=document.createElement('button'); b.className='primary small'; b.textContent=m.c?'Remove':'Claim';
-      let armed=false;
-      b.onclick=()=>{
+      inp.placeholder='Amount ('+fm(m.s==='paid'?m.a:curRate)+')'; inp.style.cssText='margin:0;padding:6px 8px;font-size:13px'; inp.hidden=m.s==='paid'; sb.appendChild(inp);
+      const send=(s,v,r)=>{ msg('Saving…'); N.setMotherStatus(m.e,s,v||'',r||''); };
+      const mk=(label,cls,s,fn)=>{ const b=document.createElement('button'); b.className=cls+' small'; b.textContent=label; if(m.s===s){ b.disabled=true; }
+        b.onclick=fn; sb.appendChild(b); return b; };
+      mk('Working','ghost','working',()=>send('working'));
+      const pb=mk('Paid','primary','paid',()=>{
         const v=inp.value.trim(); if(v!==''&&(isNaN(+v)||+v<0)){ msg('Bad amount','#f87171'); return; }
-        if(!armed){ armed=true; b.textContent='Tap again: '+(m.c?'remove':'claim + remove'); setTimeout(()=>{ armed=false; b.textContent=m.c?'Remove':'Claim'; },3000); return; }
-        b.disabled=true; msg('Claiming…'); N.claimMotherAmt(m.e,v);
-      };
-      act.appendChild(b);
+        if(!pb.dataset.armed){ pb.dataset.armed=1; pb.textContent='Tap again: add '+fm(v===''?curRate:+v)+' to balance'; setTimeout(()=>{ delete pb.dataset.armed; pb.textContent='Paid'; },3000); return; }
+        send('paid',v); });
+      mk('Reject','btn-red','rejected',()=>{ openRej.add(m.e); drawMothers(); });
+      if(m.s!=='pending') mk('Pending','ghost','pending',()=>send('pending'));
+      // reject reason row
+      if(openRej.has(m.e)){
+        const ri=document.createElement('input'); ri.className='key'; ri.maxLength=200; ri.placeholder='Reject reason (required)'; ri.value=m.r||''; ri.style.cssText='flex:1;margin:0;padding:6px 8px;font-size:13px';
+        const ok=document.createElement('button'); ok.className='btn-red small'; ok.textContent='Confirm reject';
+        ok.onclick=()=>{ const r=ri.value.trim(); if(!r){ msg('Type the reject reason','#f87171'); ri.focus(); return; } openRej.delete(m.e); send('rejected','',r); };
+        const cn=document.createElement('button'); cn.className='ghost small'; cn.textContent='Cancel'; cn.onclick=()=>{ openRej.delete(m.e); drawMothers(); };
+        rj.append(ri,ok,cn);
+      }
       box.appendChild(c);
     });
   }
-  window.onMothers=r=>{
+  window.onSList=r=>{
     if(!r.ok){ msg(r.msg||'Error','#f87171'); return; }
-    mrows=r.items||[]; $('m-total').textContent=r.total; $('m-done').textContent=r.done||0; drawMothers();
+    mrows=r.items||[]; const n=r.cnt||{};
+    $('m-total').textContent=n.pending||0; $('m-working').textContent=n.working||0; $('m-done').textContent=n.paid||0; $('m-rej').textContent=n.rejected||0;
+    const ae=document.activeElement;
+    if(!(ae && $('m-list').contains(ae) && ae.tagName==='INPUT')) drawMothers();   // do not wipe what the admin is typing
+    else drawFilters();
   };
-  window.onMClaim=r=>{
-    if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadMothers(); return; }
-    msg('Claimed: +'+fm(r.amount)+' added to '+ownerName(r.d||'')+'\'s balance, account removed from the list','var(--ok)');
-    N.loadMothers(); N.loadAdminAll();
+  window.onSSet=r=>{
+    if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadStatusList(); return; }
+    msg(r.e+' → '+SL[r.s]+(r.s==='paid'?' (+'+fm(r.a)+' to '+ownerName(r.d||'')+'\'s balance)':''),'var(--ok)');
+    N.loadStatusList(); N.loadAdminAll();
+  };
+})();
+
+/* ---------------- My balance & account status (user page) ---------------- */
+(function(){
+  if(!N.loadMyAccounts) return;
+  const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fm=x=>(Math.round((+x||0)*100)/100).toString();
+  const SL={pending:'Pending',working:'Working',paid:'Paid',rejected:'Rejected'};
+  const SH={pending:'Waiting for the admin',working:'The admin is working on it',paid:'Paid: added to your balance',rejected:'Rejected'};
+  let rows=[], filt='all';
+  const show=on=>{ $('main').hidden=on; $('myacc').hidden=!on; if(on) load(); window.scrollTo(0,0); };
+  function load(){ $('my-msg').style.color='var(--mut)'; $('my-msg').textContent='Loading…'; N.loadMyAccounts(); }
+  $('my-open').onclick=()=>show(true);
+  $('my-back').onclick=()=>show(false);
+  $('my-refresh').onclick=load;
+  function drawList(){
+    const fl=$('my-fl'); fl.textContent='';
+    [['all','All']].concat(Object.keys(SL).map(k=>[k,SL[k]])).forEach(x=>{
+      const n=x[0]==='all'?rows.length:rows.filter(m=>m.s===x[0]).length;
+      const b=document.createElement('button'); b.className=filt===x[0]?'on':''; b.textContent=x[1]+' ('+n+')';
+      b.onclick=()=>{ filt=x[0]; drawList(); }; fl.appendChild(b);
+    });
+    const box=$('my-list'); box.textContent='';
+    const list=rows.filter(m=>filt==='all'||m.s===filt);
+    if(!list.length){ box.innerHTML='<div class="card"><div class="empty">No accounts here</div></div>'; return; }
+    list.forEach(m=>{
+      const c=document.createElement('div'); c.className='card';
+      c.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="word-break:break-all">'+esc(m.e)+'</b>'
+        +'<span class="stp '+m.s+'">'+SL[m.s]+(m.s==='paid'?' +'+fm(m.a):'')+'</span></div>'
+        +'<div class="hint">'+SH[m.s]+' • sent '+new Date(m.ts).toLocaleDateString()+(m.st&&m.s!=='pending'?' • updated '+new Date(m.st).toLocaleDateString():'')+'</div>'
+        +(m.s==='rejected'?'<div class="rsn">Reason: '+esc(m.r||'—')+'</div>':'');
+      box.appendChild(c);
+    });
+  }
+  window.onMyAccounts=r=>{
+    const m=$('my-msg');
+    if(!r.ok){ m.style.color='#f87171'; m.textContent=r.msg||'Error'; return; }
+    if(r.offline){ m.style.color='var(--warn)'; m.textContent=r.msg||'Offline: last saved data'; } else { m.textContent=''; }
+    $('my-bal').textContent=fm(r.balance);
+    $('my-detail').textContent='Earned '+fm(r.earned)+'  •  Adjustments '+(r.adj>0?'+':'')+fm(r.adj)+'  •  Paid out '+fm(r.paid);
+    const n=r.cnt||{}; ['pending','working','paid','rejected'].forEach(k=>$('my-n-'+k).textContent=n[k]||0);
+    rows=r.items||[]; drawList();
+    const hb=$('my-hist'); hb.textContent='';
+    if(!(r.hist||[]).length){ hb.innerHTML='<div class="hint">Nothing yet</div>'; return; }
+    r.hist.forEach(h=>{ const d=document.createElement('div'); d.className='hint';
+      const what=h.t==='pay'?'Paid out -':h.t==='claim'?(h.a>=0?'Account paid +':'Payment taken back -'):(h.a>=0?'Added +':'Subtracted ');
+      d.textContent=new Date(h.ts).toLocaleString()+'  '+what+fm(Math.abs(h.a))+(h.n?'  ('+h.n+')':''); hb.appendChild(d); });
   };
 })();
 

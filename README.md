@@ -400,3 +400,20 @@ Balance of a phone = **earned** (claimed mother accounts) **+ adjustments - payo
     (a copy is kept in the sheet tab `claimed_archive`; the balance line is kept in `ledger` as type `claim`). The same email is never accepted again.
 * Server: new `r_aall`; `r_mclaim` now moves the account out; `rTotals_` / `rMAdd_` know the `claim` ledger lines. Paste the new `Code.gs`, then Deploy > New version.
 * versionCode 70 / 2.70.
+
+## v2.71 (Account status: Working / Paid / Rejected + user balance page)
+* Every mother account now has a **status**: **Pending** (default) -> **Working** -> **Paid** or **Rejected**. Only the admin changes it, and it can be changed again at any time.
+  * **Paid**: the amount (typed amount, or *Per claim*) is added to the owner's balance (ledger line type `claim`). Leaving *Paid* later takes it back (negative `claim` line).
+  * **Rejected**: a **reason is required** and the owner sees it.
+  * Accounts are no longer removed from the list; filter chips: All / Pending / Working / Paid / Rejected.
+* **Admin panel > Mother accounts**: buttons **Working / Paid (tap twice) / Reject (reason box) / Pending** per account.
+* **User**: Balance card > **Open my balance & account status** = separate page with Balance (earned / adjustments / paid out), counters per status, every account with its status (+ amount or reject reason) and the balance history. Works offline with the last saved data.
+* Server: new file `server/MotherStatus.gs` (actions `r_slist`, `r_sset`, `r_smine`; sheet `mothers` gets columns I status, J reason, K statusTs automatically).
+  Paste it into Apps Script, add the 3 `case` lines (see top of the file) to `handleRemote`, make sure `rTotals_` adds ledger lines of type `claim` to `earned`
+  (`else if (l.t === 'claim') t.earned += l.a;` next to the `adj` / `pay` lines), then **Deploy > New version**.
+* versionCode 71 / 2.71.
+
+## v2.73 (Status buttons always visible)
+* Admin panel > Mother accounts: the amount box is on its own line and **Working / Paid / Reject / Pending** share the next row, so none of them can be pushed out of view.
+* Server `Code.gs` is the full v2.71+ script (includes `r_slist`, `r_sset`, `r_smine`). Paste it, then Deploy > Manage deployments > Edit > New version.
+* versionCode 73 / 2.73.

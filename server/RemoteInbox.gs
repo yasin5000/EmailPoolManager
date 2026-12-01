@@ -35,6 +35,9 @@ function handleRemote(e) {
       case 'r_badj':   return rJson_(rBAdj_(p));     // admin: add or subtract an amount on one phone
       case 'r_bpay':   return rJson_(rBPay_(p));     // admin: pay out (reduces the balance)
       case 'r_bhist':  return rJson_(rBHist_(p));    // admin: ledger of one phone
+      case 'r_slist':  return rJson_(sList_(p));     // admin: all mother accounts with status (MotherStatus.gs)
+      case 'r_sset':   return rJson_(sSet_(p));      // admin: change status working / paid / rejected (+ reason)
+      case 'r_smine':  return rJson_(sMine_(p));     // phone: own accounts with status + balance
     }
     return rJson_({ok: false, msg: 'Unknown action'});
   } catch (err) {
@@ -319,6 +322,7 @@ function rTotals_() {
     var t = g(l.d);
     if (l.t === 'adj') t.adj += l.a;
     else if (l.t === 'pay') t.paid += l.a;
+    else if (l.t === 'claim') t.earned += l.a;      // status "paid" (MotherStatus.gs); negative when taken back
   });
   return map;
 }

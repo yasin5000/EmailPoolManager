@@ -47,6 +47,7 @@ final class Remote {
         Context app = c.getApplicationContext();
         flushMothers(app);                                      // YES emails the admin has not received yet
         mine(app);                                              // claimed mother accounts + balance
+        myAccounts(app);                                        // accounts with status (pending / working / paid / rejected) + balance
         Updater.check(app, false);                              // new app version published by the admin? (notification + card)
         int total = 0;
         try {
@@ -194,6 +195,56 @@ final class Remote {
         q.put("a", "r_mlist");
         q.put("ak", adminKey(c));
         return LicenseServer.get(q);
+    }
+
+    /** Admin: every mother account with its status {ok,rate,total,cnt:{pending,working,paid,rejected},items:[{e,p,n,d,ts,s,a,r,st}]}. */
+    static JSONObject statusList(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_slist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: status = pending | working | paid | rejected. amount only for paid ("" = current rate), reason required for rejected. */
+    static JSONObject setStatus(Context c, String email, String status, String amount, String reason) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_sset");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        q.put("s", status);
+        if (amount != null && !amount.trim().isEmpty()) q.put("v", amount.trim());
+        if (reason != null && !reason.trim().isEmpty()) q.put("r", reason.trim());
+        return LicenseServer.get(q);
+    }
+
+    /** User page: this phone's accounts with status + balance numbers. The last good answer is kept for offline use. */
+    static JSONObject myAccounts(Context c) {
+        Context app = c.getApplicationContext();
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_smine");
+            q.put("d", LicenseManager.deviceId(app));
+            JSONObject r = LicenseServer.get(q);
+            if (r.optBoolean("ok")) {
+                Tally.setServerBalance(app, r.optJSONObject("cnt") == null ? 0 : r.optJSONObject("cnt").optInt("paid"), r.optDouble("balance", 0));
+                Tally.setAccountsCache(app, r.toString());
+                Tally.setServerExtra(app, new JSONObject().put("earned", r.optDouble("earned", 0)).put("adj", r.optDouble("adj", 0))
+                        .put("paid", r.optDouble("paid", 0)).put("hist", r.optJSONArray("hist") == null ? new JSONArray() : r.optJSONArray("hist")).toString());
+                QueueBus.changed();
+                return r;
+            }
+            return fallback(app, r.optString("msg", "Server said no"));
+        } catch (Exception e) {
+            return fallback(app, "No connection - showing the last saved data");
+        }
+    }
+
+    private static JSONObject fallback(Context c, String msg) {
+        try {
+            JSONObject o = new JSONObject(Tally.accountsCache(c));
+            if (o.optBoolean("ok")) return o.put("offline", true).put("msg", msg);
+        } catch (Exception ignored) { }
+        try { return new JSONObject().put("ok", false).put("msg", msg); } catch (Exception e) { return new JSONObject(); }
     }
 
     /** Admin: claim one mother account (adds the current rate to its owner's balance). */

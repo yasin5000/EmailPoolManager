@@ -515,6 +515,34 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** Admin: all mother accounts with status. Answer in window.onSList(json). */
+        @JavascriptInterface public void loadStatusList() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.statusList(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onSList", json);
+            }).start();
+        }
+
+        /** Admin: change a status (pending / working / paid / rejected). Answer in window.onSSet(json). */
+        @JavascriptInterface public void setMotherStatus(final String email, final String status, final String amount, final String reason) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.setStatus(app, email, status, amount, reason).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onSSet", json);
+            }).start();
+        }
+
+        /** User page: own accounts with status + balance. Answer in window.onMyAccounts(json). */
+        @JavascriptInterface public void loadMyAccounts() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> sendToWeb("onMyAccounts", Remote.myAccounts(app).toString())).start();
+        }
+
         /** Answer in window.onMClaim(json). */
         @JavascriptInterface public void claimMother(final String email) {
             final android.content.Context app = getApplicationContext();

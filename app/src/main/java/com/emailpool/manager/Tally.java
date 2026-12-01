@@ -109,6 +109,10 @@ final class Tally {
         p(c).edit().putInt("mclaimed", claimed).putLong("mbal", Double.doubleToLongBits(balance)).apply();
     }
 
+    /** Last answer of the "My accounts" page (r_smine) as JSON text, so the page also opens offline. */
+    static void setAccountsCache(Context c, String json) { p(c).edit().putString("acc_cache", json).apply(); }
+    static String accountsCache(Context c) { return p(c).getString("acc_cache", "{}"); }
+
     // mother accounts not yet sent to the admin: [{e,p,n}]
     static synchronized JSONArray mUnsent(Context c) {
         try { return new JSONArray(p(c).getString("munsent", "[]")); } catch (Exception e) { return new JSONArray(); }
