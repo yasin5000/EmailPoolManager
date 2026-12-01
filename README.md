@@ -391,3 +391,12 @@ Balance of a phone = **earned** (claimed mother accounts) **+ adjustments - payo
 * Server (`RemoteInbox.gs`): new sheet tab `ledger` (auto-created), new actions `r_munclaim`, `r_blist`, `r_badj`, `r_bpay`, `r_bhist`; `r_mclaim` accepts `v`; `r_mine` also returns earned / adj / paid / hist.
   Paste the new file over the old one, then **Deploy > Manage deployments > Edit > New version > Deploy**.
 * versionCode 69 / 2.69.
+
+## v2.70 (Admin panel: separate page)
+* Admin card > **Open Admin panel**: one full page with two tabs.
+  * **Users**: every phone with name, device ID, access time left, queue, last seen, app version, mother accounts, earned / adjust / paid / **balance**.
+    Per phone: **✎ Rename** (your own name, the phone never overwrites it), **＋ Add / － Subtract / Pay out** (+ note), **History**, **Give time / Remove access**. Search box on top.
+  * **Mother accounts**: Copy (row / mail / pass / name) and **Claim** (tap twice). Claim adds the amount to the owner's balance AND removes the account from the list
+    (a copy is kept in the sheet tab `claimed_archive`; the balance line is kept in `ledger` as type `claim`). The same email is never accepted again.
+* Server: new `r_aall`; `r_mclaim` now moves the account out; `rTotals_` / `rMAdd_` know the `claim` ledger lines. Paste the new `Code.gs`, then Deploy > New version.
+* versionCode 70 / 2.70.

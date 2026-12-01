@@ -478,6 +478,30 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        // ---- Admin panel (separate page) ----
+
+        /** Everything about every phone. Answer in window.onAdminAll(json). */
+        @JavascriptInterface public void loadAdminAll() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.adminAll(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onAdminAll", json);
+            }).start();
+        }
+
+        /** Rename a phone (admin's own name). Answer in window.onRenamed(json). */
+        @JavascriptInterface public void renameUser(final String deviceId, final String name) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.rename(app, deviceId, name).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onRenamed", json);
+            }).start();
+        }
+
         // ---- Admin: mother accounts page ----
 
         /** Answer in window.onMothers(json). */

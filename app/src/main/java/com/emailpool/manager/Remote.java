@@ -170,6 +170,24 @@ final class Remote {
         return LicenseServer.get(q);
     }
 
+    /** Admin page: every phone with access, queue, last seen, mothers and balance in ONE call (r_aall). */
+    static JSONObject adminAll(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_aall");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: own name for a phone (empty = back to the phone's own name). */
+    static JSONObject rename(Context c, String device, String name) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_rename");
+        q.put("ak", adminKey(c));
+        q.put("d", device);
+        q.put("name", name == null ? "" : name.trim());
+        return LicenseServer.get(q);
+    }
+
     /** Admin: all mother accounts {ok,rate,total,claimed,items:[{e,p,n,d,ts,c,a}]}. */
     static JSONObject mothers(Context c) throws Exception {
         Map<String, String> q = new LinkedHashMap<>();
