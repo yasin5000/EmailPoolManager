@@ -454,11 +454,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
         if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
+        if (Cfg.on("t_error") && handleAdminBlock(now)) return;                                        // org blocks this account: drop the email, try a new one
         handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
         if (Cfg.on("t_stuck")) handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
         if (Cfg.on("t_agree") && handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
         if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
+        if (Cfg.on("t_agree") && handleChooseAccount(now)) return;                                     // "Choose an account" (happens sometimes): tap the pending email's row
         if (handleReward(now)) return;                                            // Newbie Reward popup
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
     }
@@ -555,13 +557,59 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Called by OverlayService when it could not start the restart (so the other handlers may run again). */
     void errorResetFinished() { resetBusy = false; }
 
+    private long adminSince, lastAdminAct;
+
+    /** Google's "Couldn't sign you in / Your sign-in settings don't meet your organization's 2-Step Verification policy"
+     *  screen. Unlike "Something went wrong", retrying with the SAME email never helps - the org has blocked it - so
+     *  this email is dropped from the pool for good and a brand-new account is started with the next one. */
+    private boolean adminBlockVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "Couldn't sign you in", false).isEmpty()
+                && (!byLabel(all, "2-Step Verification", false).isEmpty() || !byLabel(all, "Contact your admin", false).isEmpty());
+    }
+
+    private boolean handleAdminBlock(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        if (!adminBlockVisible(all)) { adminSince = 0; return false; }
+        if (adminSince == 0) { adminSince = now; return true; }                   // could be a flash while loading
+        if (now - adminSince < Cfg.ms(1500L)) return true;
+        if (now - lastAdminAct < Cfg.ms(8000L)) return true;                       // give the restart time to kick in
+        lastAdminAct = now;
+        adminSince = 0;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+        errBacks = 0; errSince = 0; lastErrSeen = 0;                               // this is not the "Something went wrong" budget
+        resetBusy = true;
+        toast("Blocked by the organization's policy - dropping this email, trying a new one");
+        OverlayService.onAdminBlocked();
+        return true;
+    }
+
     /** Opens Recents, FINDS the card of "Multiple App" / "Mako" (by its title) and swipes exactly that card away, then goes Home.
      *  It never swipes a blind spot: if the card is not on screen it scrolls Recents to look for it, and if it is really not
      *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
     void closeAppViaRecents(final Done done) {
         final int token = ++findToken;
-        performGlobalAction(GLOBAL_ACTION_RECENTS);
-        postS(() -> recentsStep(token, 0, 0, 0, done), 1500);
+        recentsLastX = -1; recentsLastY = -1; recentsSame = 0;
+        performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
+        postS(() -> {
+            if (token != findToken) { resetBusy = false; return; }
+            performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
+            postS(() -> recentsStep(token, 0, 0, 0, done), 1500);                 // 3) remove every Multiple App / Mako card
+        }, 1000);
+    }
+
+    private float recentsLastX = -1, recentsLastY = -1;
+    private int recentsSame;
+    private AccessibilityNodeInfo recentNode;
+
+    /** Asks the card (or one of its parents) to dismiss itself - works on phones where the swipe gesture is ignored. */
+    private boolean dismissViaNode(AccessibilityNodeInfo n) {
+        AccessibilityNodeInfo x = n;
+        for (int i = 0; x != null && i < 8; i++, x = x.getParent()) {
+            try { if (x.performAction(AccessibilityNodeInfo.ACTION_DISMISS)) return true; } catch (Exception ignored) { }
+        }
+        return false;
     }
 
     private void recentsGoHome(final int token, final Done done) {
@@ -576,17 +624,33 @@ public class EmailAccessibilityService extends AccessibilityService {
         final android.graphics.Rect card = findRecentCard();
         final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         if (card != null) {
-            if (closed >= 3) { recentsGoHome(token, done); return; }              // safety: never loop forever
-            android.graphics.Path p = new android.graphics.Path();
+            if (closed >= 15) { recentsGoHome(token, done); return; }             // safety: never loop forever
             float x = card.centerX(), y = card.centerY();
-            p.moveTo(x, y);
-            p.lineTo(x, Math.max(1f, y - dm.heightPixels * 0.55f));
-            final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // maybe a 2nd card (Multiple App + Mako)
+            // same card still at the same place as the last try = the last swipe did not remove it: try another way
+            if (Math.abs(x - recentsLastX) < 25 && Math.abs(y - recentsLastY) < 25) recentsSame++; else recentsSame = 0;
+            recentsLastX = x; recentsLastY = y;
+            if (recentsSame >= 5) {
+                toast("Could not remove the Multiple App card from Recents");
+                recentsGoHome(token, done);
+                return;
+            }
+            final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // next card (Multiple App + several Mako clones)
+            if (recentsSame == 1 || recentsSame == 3) {                           // way 2: ask the card to dismiss itself
+                if (recentNode != null && dismissViaNode(recentNode)) { postS(again, 900); return; }
+            }
+            android.graphics.Path p = new android.graphics.Path();
+            long dur; 
+            if (recentsSame == 2 || recentsSame == 4) {                           // way 3: short fast flick from the upper part of the card
+                float sy = Math.max(card.top + 10f, Math.min(y, card.top + card.height() * 0.3f));
+                p.moveTo(x, sy); p.lineTo(x, Math.max(1f, sy - dm.heightPixels * 0.35f)); dur = 100;
+            } else {                                                              // way 1: normal swipe up from the card centre
+                p.moveTo(x, y); p.lineTo(x, Math.max(1f, y - dm.heightPixels * 0.55f)); dur = Cfg.swipe(220);
+            }
             boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(220))).build(),
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(),
                     new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 800); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 800); }
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
                     }, null);
             if (!ok) recentsGoHome(token, done);
             return;
@@ -621,6 +685,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             final long screenArea = (long) dm.widthPixels * dm.heightPixels;
             android.graphics.Rect best = null;
+            recentNode = null;
             float bestDist = Float.MAX_VALUE;
             for (AccessibilityNodeInfo n : allWindowNodes()) {
                 if (isField(n)) continue;
@@ -644,7 +709,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     card = new android.graphics.Rect(r.centerX() - 5, cy - 5, r.centerX() + 5, cy + 5);
                 }
                 float dist = Math.abs(card.centerX() - dm.widthPixels / 2f);
-                if (dist < bestDist) { bestDist = dist; best = card; }
+                if (dist < bestDist) { bestDist = dist; best = card; recentNode = n; }
             }
             return best;
         } catch (Exception e) { return null; }
@@ -1186,6 +1251,48 @@ public class EmailAccessibilityService extends AccessibilityService {
                 } catch (Exception ignored) { }
             }, 1200);
         } catch (Exception ignored) { }
+    }
+
+    private long chooseBusyUntil;
+
+    /** Google's "Choose an account to continue to Mako" screen. It does not always appear (e.g. after a Back/retry
+     *  Google may remember the account instead of showing a fresh "Work email" box) - when it does, this taps the
+     *  pending email's row to sign in with it, instead of "Add another account". */
+    private boolean handleChooseAccount(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 2) return false;
+        if (byLabel(all, "Choose an account", false).isEmpty()) return false;
+        if (byLabel(all, "Add another account", false).isEmpty()) return false;   // make sure this really is the chooser
+        if (now < chooseBusyUntil) return true;
+        AccessibilityNodeInfo row = findAccountRow(all);
+        if (row == null) return true;                                            // list may still be rendering: keep polling
+        chooseBusyUntil = now + Cfg.ms(4000);
+        final android.graphics.Rect r = new android.graphics.Rect();
+        row.getBoundsInScreen(r);
+        clickNode(row);
+        toast("Choosing the account to continue");
+        postS(() -> {
+            try {
+                if (byLabel(allWindowNodes(), "Choose an account", false).isEmpty()) return;   // gone: the click worked
+                if (r.width() > 0) tapAt(r.centerX(), r.centerY());                              // still there: real tap
+            } catch (Exception ignored) { }
+        }, 1200);
+        return true;
+    }
+
+    /** The account row (an email-looking label, never "Add another account"). Prefers the pool's pending email if its
+     *  text is on screen, otherwise the first account row found - the chooser normally lists just the one account. */
+    private AccessibilityNodeInfo findAccountRow(java.util.List<AccessibilityNodeInfo> all) {
+        String want = norm(QueueStore.lastEmail);
+        AccessibilityNodeInfo fallback = null;
+        for (AccessibilityNodeInfo n : all) {
+            if (isField(n)) continue;
+            String t = norm(n.getText());
+            if (t.isEmpty() || !t.contains("@") || t.contains("add another account")) continue;
+            if (!want.isEmpty() && t.equals(want)) return n;
+            if (fallback == null) fallback = n;
+        }
+        return fallback;
     }
 
     /** Google "Welcome" terms screen: slide our tool up, drag Mako's floating bubble off the button, then tap "I agree". */

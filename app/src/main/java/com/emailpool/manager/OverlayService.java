@@ -285,6 +285,33 @@ public class OverlayService extends Service {
         if (s != null) s.main.post(s::restartAfterError);
     }
 
+    /** Google refused the account for good ("...2-Step Verification policy", "Contact your admin"): retrying the SAME
+     *  email would only fail again, so it is removed from the pool and a brand-new clone signs in with the next one. */
+    static void onAdminBlocked() {
+        final OverlayService s = instance;
+        if (s != null) s.main.post(s::restartAfterAdminBlock);
+    }
+
+    private void restartAfterAdminBlock() {
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) return;
+        if (!licensed()) { a.errorResetFinished(); return; }
+        QueueStore.Pair blocked = stockPair();
+        if (blocked != null) QueueStore.get(this).remove(blocked.email);          // gone for good: the org will never accept it
+        prefs.edit().remove("stock_e").remove("stock_p").apply();                 // stock cleared: next stockPair() hands out a fresh pair
+        if (QueueStore.get(this).peek() == null) {
+            a.errorResetFinished();
+            playing = false; autoOn = false; updatePlayState();
+            Toast.makeText(this, "Email removed (blocked by admin policy) - the pool is now empty", Toast.LENGTH_LONG).show();
+            return;
+        }
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        Toast.makeText(this, "Email removed (blocked by admin policy) - trying a new one", Toast.LENGTH_LONG).show();
+        a.closeAppViaRecents(ok -> main.post(() -> { if (playing) findAndOpen(); }));
+    }
+
     /** The tool's stock pair (taken from the pool on first use, then kept until the sign-in is finished). */
     static QueueStore.Pair stock(Context c) {
         OverlayService s = instance;

@@ -295,3 +295,17 @@ REPEAT fix: before the next account the tool now looks in Recents for the "Multi
 
 ## v2.10
 Profile tap on the Mako home screen is now ONE real tap (the extra node click that doubled the first tap is gone). It is sent at once; a retry is sent only if the home screen is still visible after ~0.9 s, and never when the first tap already opened the profile page. Reward popup waits shortened (retap 1.5 s -> 0.7 s, close pause 0.4 s -> 0.12 s).
+
+## v2.55 (REPEAT: Home -> clear Recents -> new mission)
+With REPEAT ON, when a mission ends the tool now: (1) presses **Home**, (2) opens **Recents** and removes EVERY "Multiple App" / "Mako" card (several cards in a row, up to 15; it scrolls Recents if needed), (3) goes Home and only then starts the new mission.
+If a swipe does not remove a card on your phone, the same card is retried with (a) the accessibility "dismiss" action, (b) a short fast flick from the top of the card, before giving up. Other apps' cards are never touched.
+
+## v2.56 (org blocks the account - drop it, don't retry)
+New screen handled: Google's **"Couldn't sign you in / Your sign-in settings don't meet your organization's 2-Step Verification policy"** (also matches "Contact your admin for more info."). Retrying with the same email never works here, so instead of pressing TRY AGAIN the tool now:
+1. Removes that email/password pair from the pool for good (it is not reusable).
+2. Closes the app via Recents and opens a brand-new Mako clone.
+3. Signs in with the NEXT email from the pool, same as REPEAT normally starting a new mission.
+If the pool is empty after removing it, the tool stops and shows a toast instead of looping.
+
+## v2.57 (Choose an account - tap the pending email)
+Google sometimes shows **"Choose an account to continue to Mako"** with the pending email already listed (plus "Add another account"), instead of a fresh "Work email" box - it does not happen every time. The tool now taps that email's row to sign in with it; it prefers the pool's current pending email if it's on screen, otherwise the one account row shown.
