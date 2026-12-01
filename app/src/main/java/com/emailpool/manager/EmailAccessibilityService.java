@@ -629,18 +629,27 @@ public class EmailAccessibilityService extends AccessibilityService {
             // same card still at the same place as the last try = the last swipe did not remove it: try another way
             if (Math.abs(x - recentsLastX) < 25 && Math.abs(y - recentsLastY) < 25) recentsSame++; else recentsSame = 0;
             recentsLastX = x; recentsLastY = y;
-            if (recentsSame >= 5) {
+            if (recentsSame >= 6) {
                 toast("Could not remove the Multiple App card from Recents");
                 recentsGoHome(token, done);
                 return;
             }
             final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // next card (Multiple App + several Mako clones)
-            if (recentsSame == 1 || recentsSame == 3) {                           // way 2: ask the card to dismiss itself
+            if (recentsSame == 1) {                                               // way 2: ask the card to dismiss itself
                 if (recentNode != null && dismissViaNode(recentNode)) { postS(again, 900); return; }
+            }
+            if (recentsSame == 4) {                                               // way 5 (last resort): Force Stop "Multiple App"
+                // Never "Close all": that would also kill this tool. Force stop only touches Multiple App (+ its Mako clones).
+                forceStopMultipleApp(() -> recentsGoHome(token, done));
+                return;
+            }
+            if (recentsSame == 3) {                                               // way 4: slow real "finger drag" (press, move, hold, release)
+                slowDragUp(card, x, y, dm, again);
+                return;
             }
             android.graphics.Path p = new android.graphics.Path();
             long dur; 
-            if (recentsSame == 2 || recentsSame == 4) {                           // way 3: short fast flick from the upper part of the card
+            if (recentsSame == 2) {                                               // way 3: short fast flick from the upper part of the card
                 float sy = Math.max(card.top + 10f, Math.min(y, card.top + card.height() * 0.3f));
                 p.moveTo(x, sy); p.lineTo(x, Math.max(1f, sy - dm.heightPixels * 0.35f)); dur = 100;
             } else {                                                              // way 1: normal swipe up from the card centre
@@ -677,6 +686,93 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (closed == 0) toast("Multiple App card not found in Recents - nothing closed");
         recentsGoHome(token, done);                                               // already closed (or not shown): do not touch other apps
+    }
+
+    /** Opens Settings > App info of "Multiple App" and presses Force stop + OK. The Mako clones live inside that app, so they stop too.
+     *  This tool and every other app stay untouched. If the button is greyed out (app not running) it simply goes on. */
+    private void forceStopMultipleApp(final Runnable after) {
+        String pkg = null;
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            android.content.Intent q = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                if (getPackageName().equals(ri.activityInfo.packageName)) continue;
+                String l = String.valueOf(ri.loadLabel(pm)).trim();
+                if (l.equalsIgnoreCase("Multiple App")) { pkg = ri.activityInfo.packageName; break; }
+            }
+        } catch (Exception ignored) { }
+        if (pkg == null) { toast("Multiple App not found for Force stop"); after.run(); return; }
+        try {
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + pkg)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) { toast("Could not open App info"); after.run(); return; }
+        final int[] n = {0};
+        final boolean[] pressed = {false};
+        postS(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+                    if (pressed[0]) {                                                  // confirm dialog: OK / Force stop
+                        for (AccessibilityNodeInfo x : all) {
+                            if (isField(x)) continue;
+                            String id = x.getViewIdResourceName();
+                            boolean btn1 = id != null && id.endsWith(":id/button1");
+                            if (btn1 || labelIs(x, "OK", true) || labelIs(x, "Force stop", true) || labelIs(x, "Stop", true)) {
+                                if (x.isClickable() || btn1) { clickNode(x); postS(after, 900); return; }
+                            }
+                        }
+                        if (n[0] >= 6) { postS(after, 300); return; }
+                    } else {
+                        for (AccessibilityNodeInfo x : all) {
+                            if (isField(x)) continue;
+                            if (labelIs(x, "Force stop", false) || labelIs(x, "Force close", false)) {
+                                if (!x.isEnabled()) { postS(after, 300); return; }      // not running: nothing to stop
+                                clickNode(x); pressed[0] = true; n[0] = 0;
+                                postS(this, 700);
+                                return;
+                            }
+                        }
+                        // button is below the fold on small screens: scroll the App info page
+                        if (n[0] % 3 == 2) {
+                            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                            android.graphics.Path p = new android.graphics.Path();
+                            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
+                            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
+                            dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
+                        }
+                    }
+                } catch (Exception ignored) { }
+                if (++n[0] >= 10) { toast("Force stop button not found"); after.run(); return; }
+                postS(this, 700);
+            }
+        }, 1200);
+    }
+
+    /** Two-part drag with a short hold, like a real finger: some ROMs ignore a one-shot straight swipe. */
+    private void slowDragUp(android.graphics.Rect card, float x, float y, android.util.DisplayMetrics dm, final Runnable after) {
+        final float sy = Math.max(card.top + 20f, Math.min(y, card.top + card.height() * 0.6f));
+        final float mid = Math.max(1f, sy - dm.heightPixels * 0.12f), end = Math.max(1f, sy - dm.heightPixels * 0.6f);
+        android.graphics.Path p1 = new android.graphics.Path(), p2 = new android.graphics.Path();
+        p1.moveTo(x, sy); p1.lineTo(x, mid);
+        p2.moveTo(x, mid); p2.lineTo(x, end);
+        android.accessibilityservice.GestureDescription.StrokeDescription s1 =
+                new android.accessibilityservice.GestureDescription.StrokeDescription(p1, 0, 350, true);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, 150, false);
+        boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
+                        boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                                new GestureResultCallback() {
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
+                                }, null);
+                        if (!ok2) postS(after, 900);
+                    }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 900); }
+                }, null);
+        if (!ok) postS(after, 900);
     }
 
     /** The Recents card (screen rect) of "Multiple App" / "Mako", or null. Prefers the card nearest the screen centre. */
@@ -864,7 +960,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
         boolean home = false;                                  // only a VISIBLE home label counts: a stale node while the profile page opens must not cause another tap
         for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
-        if (profileBusy) return true;                          // scrolling the profile page: nothing else touches the screen
+        if (profileBusy) {                                     // scrolling / binding on the profile page: nothing else touches the screen
+            if (alreadyBoundSeen(all)) finishAlreadyBound();
+            return true;
+        }
         // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
         if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
             if (now - lastFilterBack >= Cfg.ms(1500L)) {
@@ -1008,6 +1107,24 @@ public class EmailAccessibilityService extends AccessibilityService {
         postS(() -> { if (Cfg.on("t_bind")) tapBindInvitation(0); else profileBusy = false; }, 500);
     }
 
+    // ---- "The user has already bound the invitation code" (a toast at the bottom) = this account is DONE -> next mission
+    private volatile long alreadyBoundAt;
+
+    private boolean alreadyBoundSeen(java.util.List<AccessibilityNodeInfo> all) {
+        if (alreadyBoundAt != 0 && System.currentTimeMillis() - alreadyBoundAt < 8000) return true;
+        try { if (all != null) for (AccessibilityNodeInfo n : all) if (!isField(n) && labelIs(n, "already bound", false)) return true; }
+        catch (Exception ignored) { }
+        return false;
+    }
+
+    /** Message seen: stop touching the screen, count the mission as finished (REPEAT then starts the next account). */
+    private void finishAlreadyBound() {
+        alreadyBoundAt = 0;
+        profileBusy = false;
+        toast("Already bound - mission finished");
+        OverlayService.missionDone();
+    }
+
     private boolean bindFieldVisible(java.util.List<AccessibilityNodeInfo> all) {
         for (AccessibilityNodeInfo n : all) if (isField(n) && n.isVisibleToUser()) return true;
         return false;
@@ -1015,6 +1132,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** Bind dialog is open: tap its input box and put the saved MOTHER code in it (same as the floating MOTHER CODE button). Confirm is NOT pressed. */
     private void fillBindCode(int attempt) {
+        if (alreadyBoundSeen(null)) { finishAlreadyBound(); return; }
         final String code = Codes.mother(this);
         if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; return; }
         focusEmailField();                                     // taps the only text box (node click + real tap)
@@ -1033,6 +1151,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void tapBindConfirm(int attempt) {
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
             boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
             if (!dialog && attempt >= 1) {                                         // dialog closed after Confirm was tapped = code bound
                 profileBusy = false;
@@ -1059,6 +1178,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void tapBindInvitation(int attempt) {
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
             if (!byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all)) {   // the Bind Invitation Code dialog is open
                 fillBindCode(0);
                 return;
@@ -1331,6 +1451,14 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
+        if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {            // toasts arrive here
+            try {
+                StringBuilder sb = new StringBuilder();
+                for (CharSequence c : e.getText()) if (c != null) sb.append(c).append(' ');
+                if (norm(sb.toString()).contains("already bound")) alreadyBoundAt = System.currentTimeMillis();
+            } catch (Exception ignored) { }
+            return;
+        }
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             maybeHandleGender();
             return;

@@ -309,3 +309,15 @@ If the pool is empty after removing it, the tool stops and shows a toast instead
 
 ## v2.57 (Choose an account - tap the pending email)
 Google sometimes shows **"Choose an account to continue to Mako"** with the pending email already listed (plus "Add another account"), instead of a fresh "Work email" box - it does not happen every time. The tool now taps that email's row to sign in with it; it prefers the pool's current pending email if it's on screen, otherwise the one account row shown.
+
+## v2.58 (Recents: card would not swipe away on some phones)
+On phones where the Multiple App card in Recents ignores the swipe (the card stays after every try), the tool now tries more ways before giving up:
+1. normal swipe up, 2. accessibility "dismiss" action, 3. short fast flick, 4. NEW slow two-part finger drag (press, move, hold, release),
+5. NEW last resort: **Force stop of Multiple App** (opens its App info, presses Force stop and OK). The Mako clones run inside Multiple App so they stop too; this tool and other apps are never touched. ("Close all" is NOT used, it would close this tool.)
+It gives up (toast + Home) only after all 5 ways failed.
+
+## v2.59 (message "The user has already bound the invitation code" = mission finished)
+If Mako shows the bottom message **"The user has already bound the invitation code"** (after Confirm, or at any point of the profile / Bind steps), the tool now treats the account as DONE:
+it stops tapping Confirm at once and starts the normal "mission finished" flow (REPEAT: Home -> clear Multiple App -> next account). Before, it kept pressing Confirm and ended with "Confirm did not work".
+The message is read from the screen text and from the Android toast event (the accessibility service now also listens to notification/toast events: turn the Email Pool accessibility service OFF and ON once after installing).
+Profile tap is unchanged: ONE tap per visit of the home screen, retried only while the home screen is still visible.
