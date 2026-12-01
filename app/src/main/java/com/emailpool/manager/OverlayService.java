@@ -292,23 +292,40 @@ public class OverlayService extends Service {
         if (s != null) s.main.post(s::restartAfterAdminBlock);
     }
 
+    /** Org refused this mail for good: remove it from the pool and the stock. False (and the tool stops) when no mail is left. */
+    static boolean dropBlockedMail() {
+        final OverlayService s = instance;
+        return s == null || s.dropBlocked();
+    }
+
+    private boolean dropBlocked() {
+        QueueStore.Pair blocked = stockPair();
+        if (blocked != null) QueueStore.get(this).remove(blocked.email);
+        prefs.edit().remove("stock_e").remove("stock_p").apply();
+        if (QueueStore.get(this).peek() == null) {
+            playing = false; autoOn = false; updatePlayState();
+            Toast.makeText(this, "Email removed (blocked by admin policy) - the pool is now empty", Toast.LENGTH_LONG).show();
+            return false;
+        }
+        Toast.makeText(this, "Email removed (blocked by admin policy) - trying the next one", Toast.LENGTH_SHORT).show();
+        return true;
+    }
+
     private void restartAfterAdminBlock() {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
-        QueueStore.Pair blocked = stockPair();
-        if (blocked != null) QueueStore.get(this).remove(blocked.email);          // gone for good: the org will never accept it
-        prefs.edit().remove("stock_e").remove("stock_p").apply();                 // stock cleared: next stockPair() hands out a fresh pair
+        // the blocked mail was already dropped by dropBlockedMail() (before TRY AGAIN was pressed)
         if (QueueStore.get(this).peek() == null) {
             a.errorResetFinished();
             playing = false; autoOn = false; updatePlayState();
-            Toast.makeText(this, "Email removed (blocked by admin policy) - the pool is now empty", Toast.LENGTH_LONG).show();
             return;
         }
         playing = true;
         findTries = 0;
         updatePlayState();
-        Toast.makeText(this, "Email removed (blocked by admin policy) - trying a new one", Toast.LENGTH_LONG).show();
+        reopenSame = a.lastCloneNo > 0;                                           // the clone stays: only the mail changes
+        Toast.makeText(this, "Email removed (blocked by admin policy) - trying the next one in the same clone", Toast.LENGTH_LONG).show();
         a.closeAppViaRecents(ok -> main.post(() -> { if (playing) findAndOpen(); }));
     }
 
@@ -318,11 +335,16 @@ public class OverlayService extends Service {
         return s != null ? s.stockPair() : QueueStore.get(c).peek();
     }
 
+    /** true: the next startClone() re-opens the SAME clone instead of making a new one. */
+    private boolean reopenSame;
+
     private void restartAfterError() {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
-        // The pair stays in the stock (saved on the phone): the new clone signs in with the SAME mail/pass.
+        a.beginReset();
+        reopenSame = a.lastCloneNo > 0;                  // sign-in failed: close the app, open the SAME clone again (no new clone)
+        // The pair stays in the stock (saved on the phone): the same clone signs in with the SAME mail/pass.
         playing = true;
         findTries = 0;
         updatePlayState();
@@ -369,13 +391,27 @@ public class OverlayService extends Service {
 
     static void missionFailed(String why) {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.restartCycle(why));
+        if (s != null) s.main.post(() -> {
+            EmailAccessibilityService a = EmailAccessibilityService.instance;
+            if (a != null && a.pastLogin) { a.retryBind(why); return; }   // signed in: never close the app before the code is bound
+            s.restartCycle(why);
+        });
     }
 
     private void restartCycle(String why) {
         main.removeCallbacks(watchdog);
         if (!repeatOn || nextPending || !playing) return;      // REPEAT off, already restarting, or STOP pressed
         EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a != null && !a.pastLogin && a.lastCloneNo > 0) {  // not signed in after the long wait: close the app, open the SAME clone again
+            Toast.makeText(this, why + " - closing the app, same clone again", Toast.LENGTH_LONG).show();
+            restartAfterError();
+            return;
+        }
+        if (a != null && a.pastLogin) {                        // signed in but the code is not bound yet: NEVER clear Recents, keep trying the bind
+            main.postDelayed(watchdog, WATCHDOG_MS);
+            if (!a.bindBusy()) a.retryBind(why);                 // bind already running = leave it alone
+            return;
+        }
         main.removeCallbacks(findRetry);
         if (a != null) { a.cancelFind(); a.resetAuto(); }
         autoOn = false;
@@ -551,6 +587,7 @@ public class OverlayService extends Service {
     private void doPlay() {
         if (!licensed() || debounced()) return;
         autoOn = true;                                          // from now on every screen handler is active
+        reopenSame = false;
         nextPending = false; main.removeCallbacks(nextCycle);
         playing = true;
         findTries = 0;
@@ -599,6 +636,7 @@ public class OverlayService extends Service {
             return;
         }
         autoOn = true;
+        reopenSame = false;
         playing = true;
         findTries = 0;
         updatePlayState();
@@ -656,7 +694,8 @@ public class OverlayService extends Service {
             updatePlayState();
             return;
         }
-        s.cloneAndOpen(CLONE_APP, pkg, ok -> main.post(() -> {
+        final boolean same = reopenSame; reopenSame = false;
+        EmailAccessibilityService.Done cb = ok -> main.post(() -> {
             if (!ok) {
                 playing = false; autoOn = false;
                 if (repeatOn && !nextPending) {                  // failed attempt with REPEAT on: do not stay stopped, start a fresh account
@@ -666,7 +705,8 @@ public class OverlayService extends Service {
                 }
             }
             updatePlayState();
-        }));   // ok: stays RUNNING until the mission ends, STOP or an error
+        });   // ok: stays RUNNING until the mission ends, STOP or an error
+        if (same) s.reopenClone(CLONE_APP, pkg, cb); else s.cloneAndOpen(CLONE_APP, pkg, cb);
     }
 
     private Intent findAppLauncher() {

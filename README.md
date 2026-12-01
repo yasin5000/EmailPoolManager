@@ -321,3 +321,32 @@ If Mako shows the bottom message **"The user has already bound the invitation co
 it stops tapping Confirm at once and starts the normal "mission finished" flow (REPEAT: Home -> clear Multiple App -> next account). Before, it kept pressing Confirm and ended with "Confirm did not work".
 The message is read from the screen text and from the Android toast event (the accessibility service now also listens to notification/toast events: turn the Email Pool accessibility service OFF and ON once after installing).
 Profile tap is unchanged: ONE tap per visit of the home screen, retried only while the home screen is still visible.
+
+## v2.56 (wait longer on "Checking info")
+"Checking info" could take 20-60 s and the tool left it too early: `handleFinish` called the sign-in finished (and removed the pair from the pool)
+6 s after the password screen disappeared whenever the "Checking info" text was not readable.
+* That grace is now 60 s of real time (`FINISH_GRACE_MS`); a next screen (I agree / Google services / Gender / ...) still finishes it at once.
+* Sign-in screen wait after tapping Google (`signin_s`) 18 s -> 30 s.
+
+## v2.57 (never close the app before the code is bound)
+* Once Mako's Home or Profile screen has been seen for an account (`pastLogin`), the tool never clears Recents / starts a new clone until **Bind Invitation Code** really worked.
+  The REPEAT watchdog ("Stuck for 10 min") no longer restarts the account in that state, and the Google-error / org-block handlers are off.
+* If the Mother code does not paste, Confirm does not work or the Bind row is not found: Back closes the Bind dialog, the **Home** tab is tapped
+  (node "Home" in the bottom bar, else a tap at `home_x/home_y` = 12.5 % / 90.2 % in `Cfg.java`), then the normal chain runs again (profile icon -> scroll -> Bind row -> paste -> Confirm).
+  It retries until it works; STOP cancels.
+* Before the sign-in is finished (Google error, org block) the old restart behaviour is unchanged.
+
+## v2.58 (sign-in failed -> same clone, no new clone)
+* A failed sign-in (Google "Something went wrong" after the Back retries, "Getting account info" stuck after 3 Backs, or the 10-min watchdog before login) no longer makes a **new clone**:
+  the app is closed via Recents, Multiple App is opened and the **same clone** (number remembered in `lastCloneNo`) is opened again with the same mail/pass.
+  If the number is not on screen the list is scrolled; at the bottom the newest clone is taken.
+* Patience: the Google error must stay on screen 15 s (real time) before any action, 25 s between actions (was 1.5 s / 8 s); Back retries 3, then up to 6 reopen-same-clone rounds.
+* Org-policy block: the blocked mail is still dropped, but the next mail is tried in the same clone.
+* Account creation by REPEAT after a finished mission is unchanged (a new clone per new account).
+
+## v2.59 (org-policy block: skip the mail, TRY AGAIN, next mail)
+On "Couldn't sign you in / 2-Step Verification policy / Contact your admin":
+* the blocked mail is removed from the pool and the stock at once (`OverlayService.dropBlockedMail()`), the tool stops if the pool is empty;
+* **TRY AGAIN** is pressed (node click, then real taps, max 3) and the usual sign-in chain (COPY MAIL / PASTE / NEXT) enters the next mail on Google's sign-in screen. No app restart.
+* only if TRY AGAIN does not leave the block screen after 3 presses: close the app and open the SAME clone with the next mail (v2.58 behaviour).
+All other problems still retry the same mail in the same clone.

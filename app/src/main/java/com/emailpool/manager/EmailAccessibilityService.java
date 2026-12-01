@@ -253,8 +253,20 @@ public class EmailAccessibilityService extends AccessibilityService {
      * In Multiple App: tap +, search the app, tick it, press "Clone Apps", then open the NEW clone
      * (the "Mako" entry that was not on the list before). Existing clones are never reused.
      */
-    void cloneAndOpen(final String label, final String pkg, final Done done) {
+    void cloneAndOpen(final String label, final String pkg, final Done done) { runClone(label, pkg, done, 0); }
+
+    /** Sign-in failed: open the SAME clone again (the one made for this account) instead of making a new one. */
+    void reopenClone(final String label, final String pkg, final Done done) { runClone(label, pkg, done, lastCloneNo); }
+
+    /** Number of the clone made / opened for the current account (0 = none yet). */
+    volatile int lastCloneNo;
+    private int reuseNo;
+
+    private void runClone(final String label, final String pkg, final Done done, final int reuse) {
         final int token = ++findToken;
+        reuseNo = reuse;
+        if (reuse == 0) lastCloneNo = 0;
+        pastLogin = false; bindRetryToken++;
         googleTaps = 0; lastGoogleTap = 0; step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
@@ -323,6 +335,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         boolean onSearch = !cloneButtons(all).isEmpty();
         switch (step) {
             case 0:                                             // main screen: remember existing clones, press +
+                if (reuseNo > 0) { resetListScroll(); rescans = 0; tries = 0; step = 4; return false; }   // same clone again: no +, no new clone
                 if (onSearch) { step = 1; return false; }
                 if (!scrollListTick(all)) return false;          // scroll to the bottom first, so we know the highest clone number
                 maxBefore = maxCloneNumber(all, label);
@@ -358,6 +371,23 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             }
             case 4: {                                           // wait for the new clone, scroll down to it, open it
+                if (reuseNo > 0) {                               // re-open the SAME clone (found by its number while scrolling the list)
+                    AccessibilityNodeInfo hit = null;
+                    for (AccessibilityNodeInfo c : cloneItems(all, label)) if (cloneNumber(c) == reuseNo) { hit = c; break; }
+                    if (hit == null) {
+                        if (!scrollListTick(all)) return false;       // not on screen yet: keep scrolling
+                        int mx = maxCloneNumber(all, label);          // bottom reached and not seen: the newest clone is the one we made
+                        int top = Integer.MIN_VALUE; android.graphics.Rect rr = new android.graphics.Rect();
+                        for (AccessibilityNodeInfo c : cloneItems(all, label)) { if (cloneNumber(c) != mx) continue; c.getBoundsInScreen(rr); if (rr.top >= top) { top = rr.top; hit = c; } }
+                        if (hit == null) { if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
+                        reuseNo = mx; lastCloneNo = mx;
+                    }
+                    clickNode(hit);
+                    toast("Opened the SAME " + label + " clone again (" + reuseNo + ")");
+                    deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
+                    tries = 0; step = 5;
+                    return false;
+                }
                 if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
                 if (!scrollListTick(all)) return false;          // not at the bottom yet: keep scrolling
                 int maxNow = maxCloneNumber(all, label);
@@ -376,6 +406,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 }
                 if (pickNode == null) { resetListScroll(); return false; }
                 clickNode(pickNode);
+                lastCloneNo = maxNow;
                 toast("Opened new " + label + " clone (" + maxNow + ")");
                 deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
                 tries = 0; step = 5;
@@ -452,9 +483,14 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
+        if (!pastLogin) {                                                           // Mako home / profile on screen = signed in: from now on the app is NEVER closed before the code is bound
+            boolean homeNow = false;
+            for (AccessibilityNodeInfo hn : byLabel(wn, "Start Random Call", false)) if (hn.isVisibleToUser()) { homeNow = true; break; }
+            if (homeNow || isProfileScreen(wn)) pastLogin = true;
+        }
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
-        if (Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
-        if (Cfg.on("t_error") && handleAdminBlock(now)) return;                                        // org blocks this account: drop the email, try a new one
+        if (!pastLogin && Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
+        if (!pastLogin && Cfg.on("t_error") && handleAdminBlock(now)) return;                                        // org blocks this account: drop the email, try a new one
         handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
         if (Cfg.on("t_stuck")) handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
@@ -472,11 +508,15 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private boolean sawPass;
     private long clearSince;
+    /** After the password screen is gone, wait this long (real time) for a next screen before calling the sign-in finished.
+     *  "Checking info" can last 20-60 s and its text is not always readable, so 6 s was far too short. */
+    private static final long FINISH_GRACE_MS = 60_000L;
 
     /** STOP pressed: forget half-finished state so the next PLAY starts clean. */
     void resetAuto() {
         sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
         genderBusy = false;
+        lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
     }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
@@ -495,7 +535,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 || !byLabel(all, "Newbie Reward", false).isEmpty() || !byLabel(all, "Start Random Call", false).isEmpty()
                 || (!byLabel(all, "Male", true).isEmpty() && !byLabel(all, "Female", true).isEmpty());
         if (clearSince == 0) clearSince = now;
-        if (next || now - clearSince > 6000) {
+        if (next || now - clearSince > FINISH_GRACE_MS) {
             sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;     // a sign-in worked: the error-retry budget is full again
             OverlayService.finishStock();
             toast("Sign-in done - pair removed from the pool");
@@ -530,8 +570,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         lastErrSeen = now;
         if (errSince == 0) errSince = now;
-        if (now - errSince < Cfg.ms(1500L)) return true;                                   // could be a flash while loading
-        if (now - lastErrAct < Cfg.ms(8000L)) return true;                                 // give the last action time to work
+        if (now - errSince < 15_000L) return true;                                         // must stay on screen 15 s (real time): could be a flash / slow net
+        if (now - lastErrAct < 25_000L) return true;                                       // give the last action plenty of time to work
         lastErrAct = now;
         errSince = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;  // not finished: refill from the stock
@@ -554,6 +594,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         return true;
     }
 
+    /** Stops every screen handler and forgets the half-finished sign-in state before the app is closed and the same clone is reopened. */
+    void beginReset() {
+        resetBusy = true;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0; errSince = 0;
+    }
+
     /** Called by OverlayService when it could not start the restart (so the other handlers may run again). */
     void errorResetFinished() { resetBusy = false; }
 
@@ -567,20 +614,41 @@ public class EmailAccessibilityService extends AccessibilityService {
                 && (!byLabel(all, "2-Step Verification", false).isEmpty() || !byLabel(all, "Contact your admin", false).isEmpty());
     }
 
+    private int adminTries;
+    private boolean adminDropped;
+
+    /** Org-policy block: this mail is dead. Drop it, press TRY AGAIN (back to Google's sign-in screen) and the next mail is entered there
+     *  (handleSignIn: COPY MAIL / PASTE / NEXT). No app restart. If TRY AGAIN does not get us off this screen after 3 presses,
+     *  fall back to closing the app and opening the SAME clone with the next mail. */
     private boolean handleAdminBlock(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 2) return false;
-        if (!adminBlockVisible(all)) { adminSince = 0; return false; }
+        if (!adminBlockVisible(all)) { adminSince = 0; adminTries = 0; adminDropped = false; return false; }
         if (adminSince == 0) { adminSince = now; return true; }                   // could be a flash while loading
         if (now - adminSince < Cfg.ms(1500L)) return true;
-        if (now - lastAdminAct < Cfg.ms(8000L)) return true;                       // give the restart time to kick in
+        if (now - lastAdminAct < Cfg.ms(4000L)) return true;                       // give the last action time to work
         lastAdminAct = now;
-        adminSince = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
         errBacks = 0; errSince = 0; lastErrSeen = 0;                               // this is not the "Something went wrong" budget
-        resetBusy = true;
-        toast("Blocked by the organization's policy - dropping this email, trying a new one");
+        if (!adminDropped) {
+            adminDropped = true;
+            toast("Blocked by the organization's policy - this email is skipped");
+            if (!OverlayService.dropBlockedMail()) return true;                    // pool empty: tool stopped
+        }
+        if (adminTries < 3) {
+            for (AccessibilityNodeInfo n : byLabel(all, "Try again", true)) {
+                if (!n.isVisibleToUser()) continue;
+                press(n, adminTries, 0);                                           // node click, then real taps
+                adminTries++;
+                toast("Tapped TRY AGAIN - next email");
+                return true;
+            }
+            adminTries++;                                                          // button not readable: count the try, fall back soon
+            return true;
+        }
+        resetBusy = true;                                                          // TRY AGAIN did not work: close the app, same clone, next mail
+        adminSince = 0; adminTries = 0;
         OverlayService.onAdminBlocked();
         return true;
     }
@@ -829,7 +897,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (stuckSince == 0) { stuckSince = now; return; }
         if (now - stuckSince < Cfg.i("stuck_s") * 1000L) return;
         stuckSince = now;
-        if (stuckRetries >= 3) { toast("Still stuck on 'Getting account info' after 3 retries - check the internet"); return; }
+        if (stuckRetries >= 3) {                           // 3 Backs did not help: close the app and open the SAME clone again, same mail
+            stuckSince = 0; stuckSeen = 0; stuckRetries = 0; sawPass = false;
+            beginReset();
+            toast("Still stuck on 'Getting account info' - closing the app, same clone again");
+            OverlayService.onGoogleError();
+            return;
+        }
         stuckRetries++;
         sawPass = false;                                   // not finished: the pair stays in the tool's stock
         performGlobalAction(GLOBAL_ACTION_BACK);
@@ -1125,6 +1199,52 @@ public class EmailAccessibilityService extends AccessibilityService {
         OverlayService.missionDone();
     }
 
+    // ---- Bind did not work: NEVER close the app. Go back to Mako's Home, open the profile again and redo Bind Invitation Code.
+    /** True once the Mako home / profile screen was seen for this account (signed in). Until the code is bound the app is never closed from here on. */
+    volatile boolean pastLogin;
+    private int bindRetryToken, bindRetries;
+
+    boolean bindBusy() { return profileBusy; }
+
+    void retryBind(String why) {
+        final int token = ++bindRetryToken;
+        bindRetries++;
+        profileBusy = true;                                    // nothing else touches the screen while we walk back to Home
+        toast(why + " - back to Home, then Profile again (try " + bindRetries + ")");
+        postS(() -> goHomeForBind(token, 0), 800);
+    }
+
+    private void goHomeForBind(final int token, final int n) {
+        if (token != bindRetryToken) return;                   // STOP / new mission
+        if (!OverlayService.running || !OverlayService.autoOn) { profileBusy = false; return; }
+        try {
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+            boolean home = false;
+            for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
+            if (home) {                                        // back on Home: the normal chain (profile tap -> scroll -> Bind row -> paste -> Confirm) runs again
+                profileScrolled = false; profileTries = 0; lastProfileTap = 0; rewardSeen = false; rewardTry = 0; popupGoneAt = 0;
+                profileBusy = false;
+                return;
+            }
+            boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+            if (dialog) {
+                performGlobalAction(GLOBAL_ACTION_BACK);       // close the Bind dialog (the keyboard may take the first Back)
+            } else {
+                android.util.DisplayMetrics dm = realDm();
+                AccessibilityNodeInfo tab = null;
+                for (AccessibilityNodeInfo h : byLabel(all, "Home", true)) {
+                    android.graphics.Rect r = new android.graphics.Rect();
+                    h.getBoundsInScreen(r);
+                    if (h.isVisibleToUser() && r.centerY() > dm.heightPixels * 0.75f) { tab = h; break; }
+                }
+                if (tab != null && n % 2 == 0) clickNode(tab);
+                else tapAt(dm.widthPixels * Cfg.pct("home_x"), dm.heightPixels * Cfg.pct("home_y"));   // bottom-left tab
+            }
+        } catch (Exception ignored) { }
+        postS(() -> goHomeForBind(token, n + 1), 1500);        // never gives up by itself; STOP cancels
+    }
+
     private boolean bindFieldVisible(java.util.List<AccessibilityNodeInfo> all) {
         for (AccessibilityNodeInfo n : all) if (isField(n) && n.isVisibleToUser()) return true;
         return false;
@@ -1142,7 +1262,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 boolean ok = fieldHasText(code);
                 if (!ok && attempt < 2) fillBindCode(attempt + 1);
                 else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else profileBusy = false; }
-                else { profileBusy = false; toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
+                else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
             }, 500);
         }, 600);
     }
@@ -1158,7 +1278,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 OverlayService.missionDone();                                      // mission finished: automation stops by itself
                 return;
             }
-            if (!dialog || attempt >= 3) { profileBusy = false; OverlayService.missionFailed("Confirm did not work"); return; }   // (no dialog / Confirm did not work)
+            if (!dialog || attempt >= 3) { OverlayService.missionFailed("Confirm did not work"); return; }   // (no dialog / Confirm did not work)
             for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) {
                 if (!n.isVisibleToUser()) continue;
                 if (attempt == 0) { try { clickNode(n); } catch (Exception ignored) { } }
@@ -1186,6 +1306,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             AccessibilityNodeInfo row = null;
             for (AccessibilityNodeInfo n : byLabel(all, "Bind Invitation Code", false)) if (n.isVisibleToUser()) { row = n; break; }
             if (row == null || attempt >= 3 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
+                if (row == null || attempt >= 3) { OverlayService.missionFailed("Bind row did not open"); return; }   // never leave the profile page idle
                 profileBusy = false; return;
             }
             android.util.DisplayMetrics dm = realDm();

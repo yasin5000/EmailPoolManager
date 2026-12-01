@@ -54,6 +54,8 @@ final class Cfg {
             case "google_y":     return 68.5f;
             case "close_x":      return 30f;
             case "close_y":      return 6f;
+            case "home_x":       return 12.5f;   // Mako bottom bar: Home tab (first of 4)
+            case "home_y":       return 90.2f;
             case "prof_x":       return 87.5f;
             case "prof_y":       return 90.2f;
             case "list_from":    return 72f;
@@ -63,9 +65,9 @@ final class Cfg {
             case "rec_from":     return 60f;
             case "rec_to":       return 10f;
             case "stuck_s":      return 240f;   // "Getting account info" may take long: 4 min before Back
-            case "signin_s":     return 18f;
+            case "signin_s":     return 30f;
             case "back_retries": return 3f;
-            case "app_restarts": return 3f;
+            case "app_restarts": return 6f;
             default:             return 1f;   // every automatic step (t_*) is always ON
         }
     }
