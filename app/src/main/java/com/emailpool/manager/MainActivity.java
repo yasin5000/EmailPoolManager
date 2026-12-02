@@ -419,6 +419,9 @@ public class MainActivity extends Activity {
         /** Settings: which clone app PLAY opens ("Multiple App" or "Clone Master"). */
         @JavascriptInterface public String getCloneApp() { return Cfg.cloneApp(); }
         @JavascriptInterface public String setCloneApp(String v) { Cfg.setCloneApp(v); return Cfg.cloneApp(); }
+        /** Settings: how the clone app is closed ("recents", "force" or "both"). */
+        @JavascriptInterface public String getCloseMode() { return Cfg.closeMode(); }
+        @JavascriptInterface public String setCloseMode(String v) { Cfg.setCloseMode(v); return Cfg.closeMode(); }
 
         @JavascriptInterface public String codes() {
             try {

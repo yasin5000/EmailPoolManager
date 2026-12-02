@@ -61,12 +61,21 @@ public class OverlayService extends Service {
     private LinearLayout counterBox, gridBox;
     private GradientDrawable rootBg;
     private boolean collapsed;
-    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn;
+    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn, resumeBtn;
     private boolean playing;
     private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
     private Button repeatBtn, countYesBtn, countClearBtn;
     private boolean nextPending;                                // waiting the 4 s pause before the next account
     private final Runnable nextCycle = this::startNextCycle;
+
+    /** Failed clone / open attempts in a row that were answered with "close the app and try again" instead of stopping. */
+    private int cloneRetries;
+    private static final int MAX_CLONE_RETRIES = 4;
+
+    /** Remembers that a job is running, so that after the phone killed this service and restarted it the job goes on by itself. */
+    private void persistRun() {
+        try { prefs.edit().putBoolean("auto_run", playing || nextPending).apply(); } catch (Exception ignored) { }
+    }
     /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
     private static final long WATCHDOG_MS = 10 * 60_000L;
     private final Runnable watchdog = () -> restartCycle("Stuck for 10 min");
@@ -93,6 +102,7 @@ public class OverlayService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            try { getSharedPreferences("overlay", MODE_PRIVATE).edit().putBoolean("auto_run", false).apply(); } catch (Exception ignored) { }
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
@@ -123,7 +133,21 @@ public class OverlayService extends Service {
         refresh();
         main.removeCallbacks(ticker);
         main.post(ticker);
+        if (intent == null && prefs.getBoolean("auto_run", false) && QueueStore.get(this).peek() != null) resumeAfterKill();
         return START_STICKY;   // system restarts the tool if the process is killed
+    }
+
+    /** The phone killed the tool while a job was running (battery saver / low memory) and restarted it: do not sit idle, carry on. */
+    private void resumeAfterKill() {
+        autoOn = true; reopenSame = false; playing = true; findTries = 0; cloneRetries = 0;
+        updatePlayState();
+        Toast.makeText(this, "Tool was restarted by the phone - continuing", Toast.LENGTH_LONG).show();
+        main.postDelayed(() -> {
+            if (!playing || !autoOn) return;                                       // STOP pressed meanwhile
+            final EmailAccessibilityService a = EmailAccessibilityService.instance;
+            if (a == null) { findAndOpen(); return; }
+            a.closeAppViaRecents(ok -> main.post(() -> { if (playing && autoOn) findAndOpen(); }));
+        }, 4000);
     }
 
     @Override public void onConfigurationChanged(Configuration c) {
@@ -132,6 +156,7 @@ public class OverlayService extends Service {
     }
 
     @Override public void onDestroy() {
+        try { prefs.edit().putBoolean("auto_run", false).apply(); } catch (Exception ignored) { }   // a normal stop; if the PHONE kills the process onDestroy never runs and the flag stays
         running = false;
         autoOn = false;
         nextPending = false; main.removeCallbacks(nextCycle);
@@ -378,7 +403,7 @@ public class OverlayService extends Service {
             s.playing = false;
             s.updatePlayState();
             if (s.repeatOn) {                                   // REPEAT: begin the next account after a short pause
-                s.nextPending = true;
+                s.nextPending = true; s.persistRun();
                 Toast.makeText(s, "Mission finished - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
                 s.main.postDelayed(s.nextCycle, Cfg.i("repeat_s") * 1000L);
                 return;
@@ -427,7 +452,7 @@ public class OverlayService extends Service {
         main.removeCallbacks(findRetry);
         if (a != null) { a.cancelFind(); a.resetAuto(); }
         autoOn = false;
-        nextPending = true;
+        nextPending = true; persistRun();
         Toast.makeText(this, why + " - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
         main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
     }
@@ -598,11 +623,47 @@ public class OverlayService extends Service {
         if (!licensed() || debounced()) return;
         autoOn = true;                                          // from now on every screen handler is active
         reopenSame = false;
+        cloneRetries = 0;
         nextPending = false; main.removeCallbacks(nextCycle);
         playing = true;
         findTries = 0;
         updatePlayState();
         findAndOpen();
+    }
+
+    /** RESUME: carry on from whatever screen is in front now (nothing is closed or restarted). Works after a STOP, after an error stop and while running. */
+    private void doResume() {
+        if (!licensed() || debounced()) return;
+        final EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) {
+            Toast.makeText(this, "Turn on Email Pool in Accessibility first", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (stockPair() == null) return;                         // pool empty and nothing in stock (toast shown)
+        main.removeCallbacks(findRetry); main.removeCallbacks(nextCycle); main.removeCallbacks(watchdog);
+        hideForClose(false);
+        nextPending = false;
+        autoOn = true;
+        reopenSame = false;
+        cloneRetries = 0;
+        findTries = 0;
+        playing = true;
+        updatePlayState();
+        if (repeatOn) main.postDelayed(watchdog, WATCHDOG_MS);
+        Intent launch = findAppLauncher();
+        final String pkg = launch != null && launch.getComponent() != null ? launch.getComponent().getPackageName() : null;
+        switch (a.resumeFromScreen(target(), pkg, cloneCallback())) {
+            case EmailAccessibilityService.RESUME_CLONE_APP:
+                Toast.makeText(this, "Resume: " + target() + " is open - continuing", Toast.LENGTH_SHORT).show();
+                startClone(pkg);
+                break;
+            case EmailAccessibilityService.RESUME_UNKNOWN:
+                Toast.makeText(this, "Resume: screen not recognised - opening " + target(), Toast.LENGTH_SHORT).show();
+                findAndOpen();
+                break;
+            default:                                            // handlers / login step already carrying on
+                break;
+        }
     }
 
     private void doStop() {
@@ -614,7 +675,7 @@ public class OverlayService extends Service {
         playing = false;
         main.removeCallbacks(findRetry);
         EmailAccessibilityService s = EmailAccessibilityService.instance;
-        if (s != null) { s.cancelFind(); s.resetAuto(); }
+        if (s != null) { s.cancelClose(); s.cancelFind(); s.resetAuto(); }
         updatePlayState();
         Toast.makeText(this, "Stopped", Toast.LENGTH_SHORT).show();
     }
@@ -648,6 +709,7 @@ public class OverlayService extends Service {
         }
         autoOn = true;
         reopenSame = false;
+        cloneRetries = 0;
         playing = true;
         findTries = 0;
         updatePlayState();
@@ -658,6 +720,7 @@ public class OverlayService extends Service {
     }
 
     private void updatePlayState() {
+        persistRun();
         if (playBtn == null) return;
         playBtn.setText(playing ? "RUNNING" : "PLAY");
         playBtn.setAlpha(playing ? 0.6f : 1f);
@@ -696,6 +759,36 @@ public class OverlayService extends Service {
         }
     }
 
+    /** What happens when the clone / open step ends (also used by RESUME). */
+    private EmailAccessibilityService.Done cloneCallback() {
+        return ok -> main.post(() -> {
+            if (!ok && EmailAccessibilityService.instance != null && EmailAccessibilityService.instance.progressScreenVisible()) {
+                updatePlayState();                               // timed out, but the sign-in screens are clearly moving: keep running, never close the app
+                return;
+            }
+            if (!ok) {
+                final EmailAccessibilityService a2 = EmailAccessibilityService.instance;
+                if (a2 != null && playing && autoOn && cloneRetries < MAX_CLONE_RETRIES && QueueStore.get(this).peek() != null) {
+                    cloneRetries++;                                // do not just stop: close the app (chosen Close method) and try the same account again
+                    Toast.makeText(this, "Attempt failed - closing the app and trying again (" + cloneRetries + "/" + MAX_CLONE_RETRIES + ")", Toast.LENGTH_LONG).show();
+                    reopenSame = a2.lastCloneNo > 0;
+                    a2.beginReset();
+                    findTries = 0;
+                    updatePlayState();
+                    a2.closeAppViaRecents(r -> main.post(() -> { if (playing && autoOn) findAndOpen(); }));
+                    return;
+                }
+                playing = false; autoOn = false;
+                if (repeatOn && !nextPending) {                  // failed attempt with REPEAT on: do not stay stopped, start a fresh account
+                    nextPending = true; persistRun();
+                    Toast.makeText(this, "Attempt failed - retrying in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                    main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
+                }
+            }
+            updatePlayState();
+        });
+    }
+
     /** Inside Multiple App: clone "Mako" and open the new clone. Inside Clone Master: open the existing Mako clone (no cloning). */
     private void startClone(String pkg) {
         EmailAccessibilityService s = EmailAccessibilityService.instance;
@@ -706,21 +799,7 @@ public class OverlayService extends Service {
             return;
         }
         final boolean same = reopenSame; reopenSame = false;
-        EmailAccessibilityService.Done cb = ok -> main.post(() -> {
-            if (!ok && EmailAccessibilityService.instance != null && EmailAccessibilityService.instance.progressScreenVisible()) {
-                updatePlayState();                               // timed out, but the sign-in screens are clearly moving: keep running, never close the app
-                return;
-            }
-            if (!ok) {
-                playing = false; autoOn = false;
-                if (repeatOn && !nextPending) {                  // failed attempt with REPEAT on: do not stay stopped, start a fresh account
-                    nextPending = true;
-                    Toast.makeText(this, "Attempt failed - retrying in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
-                    main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
-                }
-            }
-            updatePlayState();
-        });   // ok: stays RUNNING until the mission ends, STOP or an error
+        EmailAccessibilityService.Done cb = cloneCallback();   // ok: stays RUNNING until the mission ends, STOP or an error
         if (same) s.reopenClone(CLONE_APP, pkg, cb); else s.cloneAndOpen(CLONE_APP, pkg, cb);
     }
 
@@ -843,6 +922,14 @@ public class OverlayService extends Service {
         row4.addView(playBtn);
         row4.addView(stopBtn);
 
+        LinearLayout rowResume = new LinearLayout(this);
+        rowResume.setOrientation(LinearLayout.HORIZONTAL);
+        resumeBtn = makeButton("RESUME", 0xFF06B6D4, 0xFF0891B2, v -> doResume());
+        LinearLayout.LayoutParams rp = (LinearLayout.LayoutParams) resumeBtn.getLayoutParams();
+        rp.width = dp(134);                                   // same width as two buttons
+        resumeBtn.setLayoutParams(rp);
+        rowResume.addView(resumeBtn);
+
         statsView = new TextView(this);
         statsView.setTextColor(0xFFFFFFFF);
         statsView.setTextSize(10f);
@@ -899,6 +986,7 @@ public class OverlayService extends Service {
         grid.addView(pendView);
         grid.addView(row3);
         grid.addView(row4);
+        grid.addView(rowResume);
         grid.addView(row5);
         grid.addView(row6);
         grid.addView(row7);

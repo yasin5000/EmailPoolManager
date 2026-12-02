@@ -1085,11 +1085,32 @@ function cloneAppCard(){
   row.appendChild(sv); card.appendChild(row); card.appendChild(st); paint();
   return card;
 }
+function closeModeCard(){
+  const card=document.createElement('div'); card.className='card';
+  const h=document.createElement('h2'); h.textContent='Close method'; card.appendChild(h);
+  const hint=document.createElement('div'); hint.className='hint';
+  hint.innerHTML='How the app is closed before the next account / after an error. <b>Recents</b>: finds the Multiple App / Clone Master card and swipes it away (if it cannot, nothing else is tried). <b>Force stop</b>: opens App info and presses Force stop until the button is greyed out (really stopped). <b>Both</b>: Recents first; if Recents fails, Force stop, then the rest of the steps go on.';
+  card.appendChild(hint);
+  let saved='both', sel;
+  try{ saved=N.getCloseMode()||saved; }catch(e){}
+  sel=saved;
+  const row=document.createElement('div'); row.className='actions'; row.style.flexWrap='wrap';
+  const st=document.createElement('div'); st.className='hint';
+  const names={recents:'Recents',force:'Force stop',both:'Both'};
+  const btns={};
+  const paint=()=>{ Object.keys(btns).forEach(k=>{ btns[k].className=(k===sel?'primary':'ghost')+' small'; btns[k].textContent=(k===sel?'● ':'○ ')+names[k]; }); };
+  ['recents','force','both'].forEach(k=>{ const b=document.createElement('button'); b.onclick=()=>{ sel=k; st.textContent=''; paint(); }; btns[k]=b; row.appendChild(b); });
+  const sv=document.createElement('button'); sv.className='primary small'; sv.textContent='Save';
+  sv.onclick=()=>{ let r=sel; try{ r=N.setCloseMode(sel)||sel; }catch(e){} saved=r; sel=r; paint(); st.textContent='Saved: close method = '+names[r]+'. It is used from the next close on.'; st.style.color='var(--ok)'; };
+  row.appendChild(sv); card.appendChild(row); card.appendChild(st); paint();
+  return card;
+}
 function buildSettings(){
   const body=$('set-body'); body.textContent='';
   let groups=[]; try{ groups=JSON.parse(N.cfg()); }catch(e){}
   if(!groups.length){ body.innerHTML='<div class="card"><div class="empty">Settings are available inside the app.</div></div>'; return; }
   body.appendChild(cloneAppCard());
+  body.appendChild(closeModeCard());
   groups.forEach(g=>{
     const card=document.createElement('div'); card.className='card';
     const h=document.createElement('h2'); h.textContent=g.title; card.appendChild(h);

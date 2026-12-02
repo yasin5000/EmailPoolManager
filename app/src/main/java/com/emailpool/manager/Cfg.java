@@ -20,6 +20,9 @@ final class Cfg {
     // ---- which clone app PLAY opens: "Multiple App" (default: clones Mako itself) or "Clone Master" (opens an existing Mako clone)
     static final String APP_MULTIPLE = "Multiple App", APP_MASTER = "Clone Master";
 
+    // ---- how the clone app is closed between accounts: Recents swipe, Force stop, or both (Recents first, Force stop when Recents fails)
+    static final String CLOSE_RECENTS = "recents", CLOSE_FORCE = "force", CLOSE_BOTH = "both";
+
     private static SharedPreferences sp;
 
     static void init(Context c) {
@@ -138,7 +141,19 @@ final class Cfg {
         sp.edit().putString("clone_app", APP_MASTER.equalsIgnoreCase(v == null ? "" : v.trim()) ? APP_MASTER : APP_MULTIPLE).apply();
     }
 
+    static String closeMode() {
+        String v = sp == null ? CLOSE_BOTH : sp.getString("close_mode", CLOSE_BOTH);
+        if (CLOSE_RECENTS.equals(v) || CLOSE_FORCE.equals(v)) return v;
+        return CLOSE_BOTH;
+    }
+
+    static void setCloseMode(String v) {
+        if (sp == null) return;
+        String m = v == null ? "" : v.trim().toLowerCase();
+        sp.edit().putString("close_mode", CLOSE_RECENTS.equals(m) || CLOSE_FORCE.equals(m) ? m : CLOSE_BOTH).apply();
+    }
+
     static void reset() {
-        if (sp != null) { String keep = cloneApp(); sp.edit().clear().putString("clone_app", keep).apply(); }   // Reset all = speeds only; the chosen clone app stays
+        if (sp != null) { String keep = cloneApp(), keepClose = closeMode(); sp.edit().clear().putString("clone_app", keep).putString("close_mode", keepClose).apply(); }   // Reset all = speeds only; the chosen clone app and close method stay
     }
 }

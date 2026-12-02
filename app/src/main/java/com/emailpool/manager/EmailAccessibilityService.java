@@ -357,12 +357,14 @@ public class EmailAccessibilityService extends AccessibilityService {
     volatile int lastCloneNo;
     private int reuseNo;
 
-    private void runClone(final String label, final String pkg, final Done done, final int reuse) {
+    private void runClone(final String label, final String pkg, final Done done, final int reuse) { runClone(label, pkg, done, reuse, 0); }
+
+    private void runClone(final String label, final String pkg, final Done done, final int reuse, final int startStep) {
         final int token = ++findToken;
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
         pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
-        googleTaps = 0; lastGoogleTap = 0; step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
+        googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
         postS(new Runnable() {
@@ -666,6 +668,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (Cfg.on("t_agree") && handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
         if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (Cfg.on("t_agree") && handleChooseAccount(now)) return;                                     // "Choose an account" (happens sometimes): tap the pending email's row
+        if (Cfg.on("t_props") && handleStraySheet(now)) return;                   // "My Props" (or another unwanted) sheet in front: Back once
         if (handleReward(now)) return;                                            // Newbie Reward popup
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
     }
@@ -849,23 +852,105 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Opens Recents, FINDS the card of "Multiple App" / "Mako" (by its title) and swipes exactly that card away, then goes Home.
      *  It never swipes a blind spot: if the card is not on screen it scrolls Recents to look for it, and if it is really not
      *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
+    // ------------------------------------------------------------------ RESUME: carry on from whatever screen is in front
+
+    static final int RESUME_HANDLERS = 0,     // a known Google / Mako screen is in front: the screen handlers just carry on from here
+                     RESUME_CLONE_APP = 1,    // Multiple App / Clone Master is in front: the caller continues the clone flow
+                     RESUME_STARTED = 2,      // the Mako login screen is in front: the Google step was started here ({@code cb} reports the result)
+                     RESUME_UNKNOWN = 3;      // nothing known on screen: the caller opens the clone app like PLAY does (nothing is closed)
+
+    /** Screens that one of the handlers (sign-in, agree, services, gender, reward, profile, bind, errors ...) knows how to work on. */
+    private boolean knownScreen(java.util.List<AccessibilityNodeInfo> all) {
+        return progressScreenVisible() || googleDialogVisible() || googleErrorVisible(all) || adminBlockVisible(all) || strayVisible(all)
+                || !byLabel(all, "Video Resolution", false).isEmpty() || !byLabel(all, "Email or phone", false).isEmpty()
+                || !byLabel(all, "Show password", false).isEmpty() || !byLabel(all, "Forgot password", false).isEmpty()
+                || !byLabel(all, "Create account", false).isEmpty();
+    }
+
+    /** RESUME button: forgets every half-finished step (but NOT the clone number, the pair in stock or the pool), looks at the screen that is
+     *  in front RIGHT NOW and carries on from there. Nothing is closed or restarted. Works on any of the interfaces (clone app list / add screen,
+     *  Mako login, Google sign-in, I agree, Google services, Gender, reward popup, home, profile, Bind dialog ...). */
+    int resumeFromScreen(final String label, final String pkg, final Done cb) {
+        cancelClose();                                         // a close that was running ends
+        cancelFind();                                          // an old clone / open loop ends
+        resetBusy = false; errSince = 0; errBacks = 0; errRestarts = 0; lastErrSeen = 0; lastErrAct = 0;
+        adminSince = 0; adminTries = 0; adminDropped = false;
+        stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+        sawPass = false; clearSince = 0; passShown = false; signinShown = false;
+        genderBusy = false; profileBusy = false; profileScrolled = false; alreadyBoundAt = 0; confirmMiss = 0;
+        rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0; lastProfileTap = 0; strayBacks = 0;
+        bindRetryToken++;
+        pastLogin = false;                                     // the screen checks work it out again from what is on screen
+
+        java.util.List<AccessibilityNodeInfo> act = allNodes();
+        String cur = act.isEmpty() ? "" : String.valueOf(act.get(0).getPackageName());
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+
+        // 1) the Bind dialog is open: put the Mother code in (if it is not there yet) and press Confirm
+        boolean bindDialog = !byLabel(all, "Cannot be bound", false).isEmpty()
+                || (bindFieldVisible(all) && !byLabel(all, "Confirm", true).isEmpty());
+        if (bindDialog) {
+            pastLogin = true; profileScrolled = true; profileBusy = true;
+            toast("Resume: Bind dialog is open - continuing");
+            final String code = Codes.mother(this);
+            if (!code.isEmpty() && fieldHasText(code)) tapBindConfirm(0); else fillBindCode(0);
+            return RESUME_HANDLERS;
+        }
+        // 2) Mako login screen (Google button): continue with the Google tap
+        boolean makoLogin = !byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty() && !googleDialogVisible();
+        if (makoLogin) {
+            masterMode = Cfg.cloneMaster();
+            toast("Resume: Mako login screen - continuing with Google");
+            runClone(label, pkg, cb, lastCloneNo, 5);
+            return RESUME_STARTED;
+        }
+        // 3) any other Google / Mako screen the handlers know (checked BEFORE the clone app: the Mako clone runs inside it)
+        if (knownScreen(all)) {
+            toast("Resume: continuing from this screen");
+            return RESUME_HANDLERS;
+        }
+        // 4) the clone app itself (list / add screen)
+        if (pkg != null && cur.equals(pkg)) return RESUME_CLONE_APP;
+        return RESUME_UNKNOWN;
+    }
+
+    private int closeToken;
+    private String closeModeNow = Cfg.CLOSE_BOTH;
+
+    /** STOP pressed: a close that is still running must end (it would otherwise go on pressing buttons). */
+    void cancelClose() { closeToken++; resetBusy = false; OverlayService.hideForClose(false); }
+
+    /** Closes Multiple App / Clone Master the way the Settings page says (Close method):
+     *  recents = swipe its card away (never Force stop), force = Force stop until the button is greyed out, both = Recents first, Force stop if Recents fails.
+     *  Always ends: a hard 2-minute limit calls {@code done0} even if a screen never appeared, so the tool can never hang here. */
     void closeAppViaRecents(final Done done0) {
         OverlayService.hideForClose(true);                                        // tool invisible + touch-through while Recents / Force stop are worked
-        final Done done = ok -> { OverlayService.hideForClose(false); done0.run(ok); };
-        final int token = ++findToken;
+        final int token = ++closeToken;
+        final boolean[] fin = {false};
+        final Done done = ok -> { if (fin[0]) return; fin[0] = true; OverlayService.hideForClose(false); done0.run(ok); };
+        h.postDelayed(() -> {                                                     // safety net (real time): never stay stuck in the close
+            if (fin[0] || token != closeToken) return;
+            closeToken++;
+            resetBusy = false;
+            toast("Closing took too long - going on");
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            done.run(true);
+        }, 120_000L);
+        closeModeNow = Cfg.closeMode();
         recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0; forceTried = false;
         performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
-        final boolean fs = forceStopNext; forceStopNext = false;
+        final boolean forceFirst = Cfg.CLOSE_FORCE.equals(closeModeNow) || (forceStopNext && Cfg.CLOSE_BOTH.equals(closeModeNow));
+        forceStopNext = false;
         postS(() -> {
-            if (token != findToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
-            if (fs) {                                                              // Force stop straight away (App info > Force stop > OK), no Recents
+            if (token != closeToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
+            if (forceFirst) {                                                      // Force stop straight away (App info > Force stop > OK), no Recents
                 forceTried = true;
-                toast("Google error after I agree - Force stop, same clone again");
-                forceStopMultipleApp(() -> recentsGoHome(token, done));
+                toast("Force stop - " + Cfg.cloneApp());
+                forceStopSure(() -> recentsGoHome(token, done));
                 return;
             }
             performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
-            postS(() -> recentsStep(token, 0, 0, 0, done), 1500);                 // 3) remove every Multiple App / Mako card
+            postS(() -> recentsStep(token, 0, 0, 0, done), 1500);                 // 3) remove every Multiple App / Clone Master / Mako card
         }, 1000);
     }
 
@@ -876,9 +961,14 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Recents could not be cleaned (card not found / not removable / Recents would not open): Force stop is the fallback in EVERY such case. */
     private void recentsFallback(final int token, final Done done) {
         if (forceTried) { recentsGoHome(token, done); return; }
+        if (!Cfg.CLOSE_BOTH.equals(closeModeNow)) {                               // "Recents" only: the user does not want Force stop
+            toast("Recents could not close the app (Close method = Recents)");
+            recentsGoHome(token, done);
+            return;
+        }
         forceTried = true;
         toast("Recents did not work - using Force stop");
-        forceStopMultipleApp(() -> recentsGoHome(token, done));
+        forceStopSure(() -> recentsGoHome(token, done));
     }
     private AccessibilityNodeInfo recentNode;
 
@@ -893,12 +983,12 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void recentsGoHome(final int token, final Done done) {
         performGlobalAction(GLOBAL_ACTION_HOME);
-        postS(() -> { resetBusy = false; if (token == findToken) done.run(true); else OverlayService.hideForClose(false); }, 1200);
+        postS(() -> { resetBusy = false; if (token == closeToken) done.run(true); else OverlayService.hideForClose(false); }, 1200);
     }
 
     /** One step of the Recents clean-up: find the card -> swipe it; not visible -> scroll / wait; give up -> Home. */
     private void recentsStep(final int token, final int looks, final int scrolls, final int closed, final Done done) {
-        if (token != findToken) { resetBusy = false; OverlayService.hideForClose(false); return; }   // STOP pressed
+        if (token != closeToken) { resetBusy = false; OverlayService.hideForClose(false); return; }   // STOP pressed
         scanAt = 0;                                                               // force a fresh scan of the Recents screen
         final android.graphics.Rect card = findRecentCard();
         final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -977,9 +1067,24 @@ public class EmailAccessibilityService extends AccessibilityService {
         recentsGoHome(token, done);
     }
 
-    /** Opens Settings > App info of "Multiple App" and presses Force stop + OK. The Mako clones live inside that app, so they stop too.
-     *  This tool and every other app stay untouched. If the button is greyed out (app not running) it simply goes on. */
-    private void forceStopMultipleApp(final Runnable after) {
+    /** Force stop and make 100 % sure: up to 3 rounds. A round = App info > Force stop > OK, then the page is checked again:
+     *  the Force stop button must be greyed out (= the app is no longer running). Only then {@code after} runs. */
+    private void forceStopSure(final Runnable after) { forceStopRound(1, after); }
+
+    private void forceStopRound(final int round, final Runnable after) {
+        forceStopOnce(sure -> {
+            if (sure) { toast(Cfg.cloneApp() + " stopped (checked)"); after.run(); return; }
+            if (round >= 3) { toast("Force stop could not be confirmed - going on"); after.run(); return; }
+            toast("Force stop not confirmed - again (" + (round + 1) + "/3)");
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            postS(() -> forceStopRound(round + 1, after), 800);
+        });
+    }
+
+    /** One try: opens Settings > App info of "Multiple App" / "Clone Master" (the chosen clone app) and presses Force stop + OK.
+     *  The Mako clones live inside that app, so they stop too. This tool and every other app stay untouched.
+     *  result = true when the Force stop button is greyed out afterwards (or already was), false when it could not be confirmed. */
+    private void forceStopOnce(final Done result) {
         String pkg = null;
         try {
             android.content.pm.PackageManager pm = getPackageManager();
@@ -991,42 +1096,45 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (l.equalsIgnoreCase(Cfg.cloneApp())) { pkg = ri.activityInfo.packageName; break; }
             }
         } catch (Exception ignored) { }
-        if (pkg == null) { toast(Cfg.cloneApp() + " not found for Force stop"); after.run(); return; }
+        if (pkg == null) { toast(Cfg.cloneApp() + " not found for Force stop"); result.run(true); return; }   // not installed = nothing is running
         try {
             startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     android.net.Uri.parse("package:" + pkg)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (Exception e) { toast("Could not open App info"); after.run(); return; }
-        final int[] n = {0};
-        final boolean[] pressed = {false};
+        } catch (Exception e) { toast("Could not open App info"); result.run(false); return; }
+        final int[] n = {0}, phase = {0}, presses = {0};      // phase 0 = find the button, 1 = confirm dialog, 2 = check afterwards
         postS(new Runnable() {
             @Override public void run() {
                 try {
                     java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
-                    if (pressed[0]) {                                                  // confirm dialog: OK / Force stop
+                    if (phase[0] == 1) {                                               // confirm dialog: OK / Force stop
                         for (AccessibilityNodeInfo x : all) {                          // 1st choice: the dialog's own positive button
                             String id = x.getViewIdResourceName();
-                            if (id != null && id.endsWith(":id/button1")) { clickNode(x); postS(after, 900); return; }
+                            if (id != null && id.endsWith(":id/button1")) { clickNode(x); phase[0] = 2; n[0] = 0; postS(this, 1000); return; }
                         }
                         for (AccessibilityNodeInfo x : all) {
                             if (isField(x)) continue;
-                            if (labelIs(x, "OK", true) || labelIs(x, "Force stop", true) || labelIs(x, "Stop", true)) {
-                                if (x.isClickable()) { clickNode(x); postS(after, 900); return; }
+                            if ((labelIs(x, "OK", true) || labelIs(x, "Force stop", true) || labelIs(x, "Stop", true)) && x.isClickable()) {
+                                clickNode(x); phase[0] = 2; n[0] = 0; postS(this, 1000); return;
                             }
                         }
-                        if (n[0] >= 6) { postS(after, 300); return; }
+                        if (n[0] >= 4) { phase[0] = 2; n[0] = 0; }                     // no dialog seen: look at the button again
                     } else {
+                        AccessibilityNodeInfo btn = null;
                         for (AccessibilityNodeInfo x : all) {
                             if (isField(x)) continue;
                             // exact label only: "Force stop?" / "may misbehave" texts must not count as the button
-                            if (labelIs(x, "Force stop", true) || labelIs(x, "Force close", true) || labelIs(x, "Force stop app", true)) {
-                                AccessibilityNodeInfo b = x;                                // the clickable button that holds the label
-                                while (b != null && !b.isClickable()) b = b.getParent();
-                                if (b == null) b = x;
-                                if (!b.isEnabled() || !x.isEnabled()) { postS(after, 300); return; }   // greyed out: app not running
-                                clickNode(x); pressed[0] = true; n[0] = 0;
-                                postS(this, 700);
-                                return;
-                            }
+                            if (labelIs(x, "Force stop", true) || labelIs(x, "Force close", true) || labelIs(x, "Force stop app", true)) { btn = x; break; }
+                        }
+                        if (btn != null) {
+                            AccessibilityNodeInfo b = btn;                             // the clickable button that holds the label
+                            while (b != null && !b.isClickable()) b = b.getParent();
+                            if (b == null) b = btn;
+                            if (!btn.isEnabled() || !b.isEnabled()) { result.run(true); return; }   // greyed out = the app is NOT running = really stopped
+                            if (phase[0] == 2 && n[0] < 3) { n[0]++; postS(this, 700); return; }   // give the page a moment to grey the button out
+                            if (presses[0] >= 3) { result.run(false); return; }
+                            clickNode(btn); presses[0]++; phase[0] = 1; n[0] = 0;
+                            postS(this, 700);
+                            return;
                         }
                         // button is below the fold on small screens: scroll the App info page
                         if (n[0] % 3 == 2) {
@@ -1039,7 +1147,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                         }
                     }
                 } catch (Exception ignored) { }
-                if (++n[0] >= 10) { toast("Force stop button not found"); after.run(); return; }
+                if (++n[0] >= 14) { toast("Force stop button not found"); result.run(false); return; }
                 postS(this, 700);
             }
         }, 1200);
@@ -1354,6 +1462,45 @@ public class EmailAccessibilityService extends AccessibilityService {
         return true;
     }
 
+    // ---- Unwanted bottom sheets (e.g. "My Props": Match / Video / Chat Tickets + VIP) in front of the home screen -> press BACK once
+    private long lastStrayBack;
+    private int strayBacks;
+
+    /** Titles that identify a sheet the automation never needs. Every entry = ALL of its texts are on screen together.
+     *  To cover one more unwanted sheet, add its texts here. */
+    private static final String[][] STRAY_SHEETS = {
+            {"My Props", "Match Tickets"},
+            {"My Props", "Video Ticket"},
+            {"My Props", "Chat Ticket"},
+    };
+
+    private boolean strayVisible(java.util.List<AccessibilityNodeInfo> all) {
+        for (String[] set : STRAY_SHEETS) {
+            boolean allIn = true;
+            for (String t : set) {
+                boolean seen = false;
+                for (AccessibilityNodeInfo n : byLabel(all, t, false)) if (n.isVisibleToUser()) { seen = true; break; }
+                if (!seen) { allIn = false; break; }
+            }
+            if (allIn) return true;
+        }
+        return false;
+    }
+
+    /** One Back press closes the sheet. If it is STILL there 2 s later Back is pressed again (3 times at most per appearance),
+     *  then the profile tab is tapped as usual. Returns true while the sheet is on screen (nothing else touches the screen then). */
+    private boolean handleStraySheet(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3 || !strayVisible(all)) { strayBacks = 0; return false; }
+        profileTries = 0; lastProfileTap = now;                // let it close before the profile tap
+        if (now - lastStrayBack < Cfg.ms(2000L)) return true;
+        if (strayBacks >= 3) return false;                     // Back does not close it: do not loop, let the other steps try
+        lastStrayBack = now; strayBacks++;
+        performGlobalAction(GLOBAL_ACTION_BACK);
+        toast("Props sheet in front: pressed Back");
+        return true;
+    }
+
     /** Taps a blank spot OUTSIDE the popup to close it. The spot is always in the TOP part of the screen (never near the
      *  Location / Filter bar or the Start button) and is never on a clickable element. Every 4th try falls back to the X
      *  at the popup's top-right corner. Uses the real screen size. */
@@ -1369,7 +1516,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (yy > H * 0.05f && yy < H * 0.5f && xx < W * 0.97f) { tapAt(xx, yy); return; }
             }
         }
-        float[][] spots = {{Cfg.pct("close_x"), Cfg.pct("close_y")}, {0.70f, 0.06f}, {0.08f, 0.14f}, {0.92f, 0.14f}, {0.30f, 0.09f}, {0.70f, 0.09f}};
+        // Only spots that are EMPTY on Mako's home screen: the top row has icons at ~7 %, ~17 % (left) and ~71 %, ~90 % (right = the props folder "5" and the crown "5" - tapping them opens "My Props" / VIP).
+        float[][] spots = {{Cfg.pct("close_x"), Cfg.pct("close_y")}, {0.45f, 0.06f}, {0.08f, 0.14f}, {0.30f, 0.09f}, {0.50f, 0.10f}, {0.40f, 0.13f}};
         android.graphics.Rect r = new android.graphics.Rect();
         for (int i = 0; i < spots.length; i++) {
             float[] sp = spots[(attempt + i) % spots.length];

@@ -465,3 +465,29 @@ I agree: ONE tap, then it watches. Loading ("Checking info" / "Getting account i
 * **Cause**: the Recents swipes (card swipe up, and the sideways list scroll at 45 % height) started on top of the floating tool, so they DRAGGED THE TOOL (sideways to the left / up, and the position was even saved) instead of the card. That also made "remove from Recents" fail and the tool then covered the App info buttons.
 * **Fix**: while the app is closed (Recents + Force stop) the tool is invisible and touch-through; it is NOT moved at all and comes back by itself (also on STOP, and after 2 min at the latest).
 * The slide-to-top used for "I agree" now remembers where the tool was and slides it back once the terms screen is gone.
+
+## v2.89 (Close method + "tool stops by itself" fixes)
+* **Settings > Close method** (new card, saved on the phone): how Multiple App / Clone Master is closed before the next account and after errors.
+  * **Recents**: opens Recents, FINDS the Multiple App / Clone Master (and Mako) card and swipes it away (swipe, dismiss action, slow drag ...). If Recents cannot do it, nothing else is tried.
+  * **Force stop**: Home > Settings > App info of the chosen clone app > Force stop > OK, then the page is checked again: the button must be greyed out (= really stopped). Up to 3 rounds x 3 presses before it gives up.
+  * **Both** (default): Recents first; only if Recents fails, Force stop (verified), then the rest of the steps go on.
+* **Why the tool sometimes stopped, and the fixes**
+  1. A running close (Recents / Force stop) shared its cancel token with the "find" step, so any unrelated cancel ended the close silently and nothing ever continued. The close now has its own token (only STOP ends it) and a hard 2-minute limit that always continues.
+  2. A failed clone / open attempt set PLAY to stopped (when REPEAT was off). Now the app is closed with the chosen Close method and the same account is tried again, up to 4 times in a row, before it stops.
+  3. When the phone killed the tool (battery saver / low memory) and restarted it, it came back idle. Now a running job is remembered and continues by itself after such a restart (STOP or a normal stop clears it).
+* Tip: set the battery of Email Pool, Multiple App / Clone Master to "No restrictions" so the phone does not kill them.
+
+## v2.90 (Mako "My Props" sheet)
+* **Cause**: closing the "Newbie Reward" popup taps an empty spot. Two of those spots, (70 %, 6 %) and (70 %, 9 %), sit exactly on the folder icon "5" at the top right of Mako's home screen, which opens the **My Props** sheet (Match / Video / Chat Tickets, VIP). Those spots were removed; the remaining spots are all empty on the home screen.
+* **Back handler**: if a sheet is in front anyway (My Props = the title + Match Tickets / Video Ticket / Chat Ticket on screen together), the service presses **Back once**, waits 2 s, presses again only if it is still there (3 times at most), then goes on with the profile tab. While it is shown nothing else is tapped.
+* To cover one more unwanted sheet, add its texts to `STRAY_SHEETS` in `EmailAccessibilityService.java`.
+
+## v2.91 (RESUME button on the floating tool)
+* New full-width **RESUME** button under PLAY / STOP. It never closes or restarts anything: it forgets every half-finished step (but keeps the clone number, the pair in stock and the pool), looks at the screen in front RIGHT NOW and carries on from there. Works after STOP, after a stop caused by an error, or while the tool is running.
+* What it recognises, in this order:
+  1. **Bind dialog open** -> puts the Mother code in (if it is not already in the box) and presses Confirm.
+  2. **Mako login screen** (Google button) -> goes on with the Google tap and the sign-in.
+  3. **Any Google / Mako screen the handlers know** (Sign in, password, Choose an account, I agree, Google services, Gender, Newbie Reward, home, profile, Filter / Props sheets, errors, loading) -> the normal screen handlers continue from it.
+  4. **Multiple App / Clone Master** in front (list or add screen) -> the clone flow continues from there.
+  5. **Nothing known** -> opens the clone app like PLAY does (nothing is closed).
+* Needs a mail in the pool (or in stock) and Accessibility on.
