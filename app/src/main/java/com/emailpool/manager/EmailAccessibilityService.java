@@ -634,7 +634,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean genderBusy;
 
     private long lastGenderTap;
-    private int servicesTry, genderTry;
+    private int servicesTry, genderTry, servicesBlind;
 
     /** Floating tool running: handles Google terms, Google services, reward popup and Mako's Gender screen. */
     private void maybeHandleGender() {
@@ -667,6 +667,19 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (Cfg.on("t_agree") && handleChooseAccount(now)) return;                                     // "Choose an account" (happens sometimes): tap the pending email's row
         if (handleReward(now)) return;                                            // Newbie Reward popup
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
+    }
+
+    /** true while a screen the handlers are working through is on screen (Google services, I agree, Gender, Newbie Reward, Mako home / profile,
+     *  "Checking info"). Used so the app is NEVER closed from Recents while the sign-in is clearly still moving forward. */
+    boolean progressScreenVisible() {
+        try {
+            java.util.List<AccessibilityNodeInfo> a = allWindowNodes();
+            if (a.size() < 3) return false;
+            return !byLabel(a, "Google services", false).isEmpty() || !byLabel(a, "I agree", true).isEmpty()
+                    || loadingVisible(a) || !byLabel(a, "Newbie Reward", false).isEmpty()
+                    || !byLabel(a, "Start Random Call", false).isEmpty() || isProfileScreen(a)
+                    || (!byLabel(a, "Male", true).isEmpty() && !byLabel(a, "Female", true).isEmpty());
+        } catch (Exception e) { return false; }
     }
 
     /** Google's slow-loading screens: "Checking info" and "Getting account info". The tool just waits on them. */
@@ -826,7 +839,7 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
     void closeAppViaRecents(final Done done) {
         final int token = ++findToken;
-        recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0;
+        recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0; forceTried = false;
         performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
         postS(() -> {
             if (token != findToken) { resetBusy = false; return; }
@@ -837,6 +850,15 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private float recentsLastX = -1, recentsLastY = -1;
     private int recentsSame, recentsReopen;
+    private boolean forceTried;
+
+    /** Recents could not be cleaned (card not found / not removable / Recents would not open): Force stop is the fallback in EVERY such case. */
+    private void recentsFallback(final int token, final Done done) {
+        if (forceTried) { recentsGoHome(token, done); return; }
+        forceTried = true;
+        toast("Recents did not work - using Force stop");
+        forceStopMultipleApp(() -> recentsGoHome(token, done));
+    }
     private AccessibilityNodeInfo recentNode;
 
     /** Asks the card (or one of its parents) to dismiss itself - works on phones where the swipe gesture is ignored. */
@@ -867,8 +889,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (Math.abs(x - recentsLastX) < 25 && Math.abs(y - recentsLastY) < 25) recentsSame++; else recentsSame = 0;
             recentsLastX = x; recentsLastY = y;
             if (recentsSame >= 6) {
-                toast("Could not remove the Multiple App card from Recents");
-                recentsGoHome(token, done);
+                recentsFallback(token, done);
                 return;
             }
             final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // next card (Multiple App + several Mako clones)
@@ -877,7 +898,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             if (recentsSame == 4) {                                               // way 5 (last resort): Force Stop "Multiple App"
                 // Never "Close all": that would also kill this tool. Force stop only touches Multiple App (+ its Mako clones).
-                forceStopMultipleApp(() -> recentsGoHome(token, done));
+                recentsFallback(token, done);
                 return;
             }
             if (recentsSame == 3) {                                               // way 4: slow real "finger drag" (press, move, hold, release)
@@ -898,7 +919,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
                         @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
                     }, null);
-            if (!ok) recentsGoHome(token, done);
+            if (!ok) recentsFallback(token, done);
             return;
         }
         if (!recentsOpen()) {                                                     // Recents is NOT on screen: never swipe / scroll blindly, open it again
@@ -907,7 +928,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 postS(() -> { performGlobalAction(GLOBAL_ACTION_RECENTS); postS(() -> recentsStep(token, 0, scrolls, closed, done), 1500); }, 800);
                 return;
             }
-            recentsGoHome(token, done);
+            recentsFallback(token, done);
             return;
         }
         if (looks < 3) {                                                          // Recents may still be animating in: look again
@@ -927,11 +948,12 @@ public class EmailAccessibilityService extends AccessibilityService {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
                         @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
                     }, null);
-            if (!ok) recentsGoHome(token, done);
+            if (!ok) recentsFallback(token, done);
             return;
         }
-        if (closed == 0) toast("Multiple App card not found in Recents - nothing closed");
-        recentsGoHome(token, done);                                               // already closed (or not shown): do not touch other apps
+        // Card never found (launcher hides the title / already closed): Force stop is harmless (greyed out when not running) and makes sure the app is really closed.
+        if (closed == 0) { recentsFallback(token, done); return; }
+        recentsGoHome(token, done);
     }
 
     /** Opens Settings > App info of "Multiple App" and presses Force stop + OK. The Mako clones live inside that app, so they stop too.
@@ -960,20 +982,26 @@ public class EmailAccessibilityService extends AccessibilityService {
                 try {
                     java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
                     if (pressed[0]) {                                                  // confirm dialog: OK / Force stop
+                        for (AccessibilityNodeInfo x : all) {                          // 1st choice: the dialog's own positive button
+                            String id = x.getViewIdResourceName();
+                            if (id != null && id.endsWith(":id/button1")) { clickNode(x); postS(after, 900); return; }
+                        }
                         for (AccessibilityNodeInfo x : all) {
                             if (isField(x)) continue;
-                            String id = x.getViewIdResourceName();
-                            boolean btn1 = id != null && id.endsWith(":id/button1");
-                            if (btn1 || labelIs(x, "OK", true) || labelIs(x, "Force stop", true) || labelIs(x, "Stop", true)) {
-                                if (x.isClickable() || btn1) { clickNode(x); postS(after, 900); return; }
+                            if (labelIs(x, "OK", true) || labelIs(x, "Force stop", true) || labelIs(x, "Stop", true)) {
+                                if (x.isClickable()) { clickNode(x); postS(after, 900); return; }
                             }
                         }
                         if (n[0] >= 6) { postS(after, 300); return; }
                     } else {
                         for (AccessibilityNodeInfo x : all) {
                             if (isField(x)) continue;
-                            if (labelIs(x, "Force stop", false) || labelIs(x, "Force close", false)) {
-                                if (!x.isEnabled()) { postS(after, 300); return; }      // not running: nothing to stop
+                            // exact label only: "Force stop?" / "may misbehave" texts must not count as the button
+                            if (labelIs(x, "Force stop", true) || labelIs(x, "Force close", true) || labelIs(x, "Force stop app", true)) {
+                                AccessibilityNodeInfo b = x;                                // the clickable button that holds the label
+                                while (b != null && !b.isClickable()) b = b.getParent();
+                                if (b == null) b = x;
+                                if (!b.isEnabled() || !x.isEnabled()) { postS(after, 300); return; }   // greyed out: app not running
                                 clickNode(x); pressed[0] = true; n[0] = 0;
                                 postS(this, 700);
                                 return;
@@ -1222,8 +1250,16 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
         java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
         AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
-        if (t == null) return true;
         lastServicesTap = now;
+        if (t == null) {                                                           // labels not readable: tap the bottom-right button (MORE / ACCEPT share the spot) by position
+            if (++servicesBlind >= 3) {
+                android.util.DisplayMetrics dm = realDm();
+                tapAt(dm.widthPixels * 0.80f, dm.heightPixels * 0.86f);
+                toast("Google services: tapped ACCEPT by position");
+            }
+            return true;
+        }
+        servicesBlind = 0;
         press(t, servicesTry++, 0);
         toast(!acc.isEmpty() ? "Tapped ACCEPT" : "Tapped MORE");
         return true;
@@ -1290,7 +1326,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
         // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
         if (now - lastProfileTap < Cfg.ms(400L)) return true;                    // never two taps back to back
-        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(900L)) return true;
+        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(2000L)) return true;   // retry only if the page clearly did not open
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         tapProfile(all, profileTries++);
@@ -1473,38 +1509,63 @@ public class EmailAccessibilityService extends AccessibilityService {
             try { pasteIntoFocused(code); } catch (Exception ignored) { }
             postS(() -> {
                 boolean ok = fieldHasText(code);
-                if (!ok && attempt < 2) fillBindCode(attempt + 1);
+                if (!ok && attempt < 8) fillBindCode(attempt + 1);
                 else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else profileBusy = false; }
                 else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
             }, 500);
         }, 600);
     }
 
-    /** Presses Confirm in the Bind dialog (only after the code really is in the box). Retried (real tap) while the dialog is still showing. */
-    private void tapBindConfirm(int attempt) {
+    /** Presses Confirm in the Bind dialog ONCE (only after the code really is in the box), then only WATCHES: the dialog closing = bound,
+     *  "already bound" = bound. Confirm is pressed again only if the dialog is still there ~14 s after the press (max 3 presses). */
+    private int confirmMiss;
+    private void tapBindConfirm(int press) {
+        final int token = bindRetryToken;
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
             if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
             boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
-            if (!dialog && attempt >= 1) {                                         // dialog closed after Confirm was tapped = code bound
+            if (!dialog) {
+                if (press == 0) { OverlayService.missionFailed("Confirm did not work"); return; }   // no dialog and nothing pressed
                 profileBusy = false;
-                OverlayService.missionDone();                                      // mission finished: automation stops by itself
+                OverlayService.missionDone();                                      // dialog closed after Confirm = code bound
                 return;
             }
-            if (!dialog || attempt >= 3) { OverlayService.missionFailed("Confirm did not work"); return; }   // (no dialog / Confirm did not work)
-            for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) {
-                if (!n.isVisibleToUser()) continue;
-                if (attempt == 0) { try { clickNode(n); } catch (Exception ignored) { } }
-                else {
+            if (press >= 3) { OverlayService.missionFailed("Confirm did not work"); return; }
+            AccessibilityNodeInfo cn = null;
+            for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { cn = n; break; }
+            if (cn == null) {                                                     // button not readable yet: look again, never click blindly at once
+                if (++confirmMiss < 5) { postS(() -> tapBindConfirm(press), 700); return; }
+                android.util.DisplayMetrics dm = realDm();                        // really not readable: ONE tap by position
+                tapAt(dm.widthPixels * 0.50f, dm.heightPixels * 0.575f);
+            } else {
+                // ONE well-aimed click per press. 1st / 3rd press: real touch on the button centre (Mako often ignores node clicks);
+                // 2nd press (only if the first did nothing): node click.
+                if (press % 2 == 0) {
                     android.graphics.Rect r = new android.graphics.Rect();
-                    n.getBoundsInScreen(r);
+                    cn.getBoundsInScreen(r);
                     tapAt(r.centerX(), r.centerY());
-                }
-                toast("Tapped Confirm");
-                break;
+                } else { try { clickNode(cn); } catch (Exception ignored) { } }
             }
-            postS(() -> tapBindConfirm(attempt + 1), 1500);
+            confirmMiss = 0;
+            toast("Tapped Confirm");
+            watchBindResult(token, press, android.os.SystemClock.uptimeMillis());
         } catch (Exception e) { profileBusy = false; }
+    }
+
+    /** After Confirm: NO more clicks. Poll until the dialog is gone / already-bound shows; after 14 s of nothing, press Confirm again. */
+    private void watchBindResult(final int token, final int press, final long since) {
+        postS(() -> {
+            if (token != bindRetryToken) return;
+            try {
+                java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+                if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+                boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+                if (!dialog) { profileBusy = false; OverlayService.missionDone(); return; }
+                if (android.os.SystemClock.uptimeMillis() - since >= 9_000L) { tapBindConfirm(press + 1); return; }
+                watchBindResult(token, press, since);
+            } catch (Exception e) { profileBusy = false; }
+        }, 700);
     }
 
     /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */
@@ -1525,10 +1586,11 @@ public class EmailAccessibilityService extends AccessibilityService {
             android.util.DisplayMetrics dm = realDm();
             android.graphics.Rect r = new android.graphics.Rect();
             row.getBoundsInScreen(r);
-            if (attempt == 0) { try { clickNode(row); } catch (Exception ignored) { } }
-            tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
+            boolean clicked = false;                                // ONE click per try (node click first; a real touch only if that failed / on retries)
+            if (attempt == 0) { try { clickNode(row); clicked = true; } catch (Exception ignored) { } }
+            if (!clicked) tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
             toast("Tapped Bind Invitation Code");
-            postS(() -> tapBindInvitation(attempt + 1), 1500);
+            postS(() -> tapBindInvitation(attempt + 1), 2500);   // give the dialog time to open before ever clicking again
         } catch (Exception e) { profileBusy = false; }
     }
 
@@ -1689,22 +1751,30 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!ok) after.run();
     }
 
-    private void pressAgree() {
+    /** ONE tap on "I agree". Even tries: node click; odd tries: real touch on the button centre. No follow-up tap here:
+     *  handleAgree() watches what happens (loading / screen gone) and only taps again if the screen clearly did not react. */
+    private void pressAgree(int attempt) {
         try {
             java.util.List<AccessibilityNodeInfo> a1 = byLabel(allWindowNodes(), "I agree", true);
             if (a1.isEmpty()) return;
-            clickNode(a1.get(0));
+            AccessibilityNodeInfo n = a1.get(0);
+            if (attempt % 2 == 0) clickNode(n);
+            else {
+                android.graphics.Rect r = new android.graphics.Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() > 0) tapAt(r.centerX(), r.centerY()); else clickNode(n);
+            }
             toast("Tapped I agree");
-            postS(() -> {
-                try {
-                    java.util.List<AccessibilityNodeInfo> a2 = byLabel(allWindowNodes(), "I agree", true);
-                    if (a2.isEmpty()) return;                              // gone: the click worked
-                    android.graphics.Rect r = new android.graphics.Rect();
-                    a2.get(0).getBoundsInScreen(r);
-                    if (r.width() > 0) tapAt(r.centerX(), r.centerY());   // still there: real tap on the button
-                } catch (Exception ignored) { }
-            }, 1200);
         } catch (Exception ignored) { }
+    }
+
+    private long agreeLastTap, agreeLoadUntil, agreeLastSeen;
+    private int agreeTaps;
+
+    /** A spinner (ProgressBar) is showing = Google is working. */
+    private boolean spinnerVisible(java.util.List<AccessibilityNodeInfo> all) {
+        for (AccessibilityNodeInfo n : all) if (n.isVisibleToUser() && String.valueOf(n.getClassName()).contains("ProgressBar")) return true;
+        return false;
     }
 
     private long chooseBusyUntil;
@@ -1754,21 +1824,29 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 2) return false;
         java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
-        if (agree.isEmpty()) return false;
+        if (agree.isEmpty()) {
+            if (agreeTaps > 0 && now - agreeLastSeen > 3000) agreeTaps = 0;          // the screen is gone for good: the next terms screen starts fresh
+            return false;
+        }
         if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
+        agreeLastSeen = now;
+        if (loadingVisible(all) || spinnerVisible(all)) { agreeLoadUntil = now + 3000; return true; }   // Google is loading after the tap (login in progress): NEVER tap, just wait
+        if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
+        if (agreeTaps > 0 && now - agreeLastTap < 5000) return true;                 // tapped a moment ago: wait and watch before any new tap
         if (now < agreeBusyUntil) return true;
-        if (loadingVisible(all)) { agreeBusyUntil = now + 2000; return true; }      // I agree was pressed, Google is loading: just wait
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
         final long wait = OverlayService.dragToTop() ? 500 : 0;
-        agreeBusyUntil = now + Cfg.ms(wait + 4000);                                   // one sequence at a time; if it failed, it runs again
+        agreeBusyUntil = now + Cfg.ms(wait + 4000);                                   // one sequence at a time
+        final int tryNo = agreeTaps++;
+        agreeLastTap = now;
         postS(() -> {
             try {
                 final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
-                if (blocker == null) { pressAgree(); return; }
+                if (blocker == null) { pressAgree(tryNo); return; }
                 toast("Dragging the floating bubble away");
-                dragAway(blocker, this::pressAgree);
-            } catch (Exception e) { pressAgree(); }
+                dragAway(blocker, () -> pressAgree(tryNo));
+            } catch (Exception e) { pressAgree(tryNo); }
         }, wait);
         return true;
     }

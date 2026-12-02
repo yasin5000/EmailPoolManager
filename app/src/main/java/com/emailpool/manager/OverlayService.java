@@ -319,6 +319,7 @@ public class OverlayService extends Service {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
+        if (a.progressScreenVisible()) { a.errorResetFinished(); return; }          // moved on to a normal screen: do not close the app
         // the blocked mail was already dropped by dropBlockedMail() (before TRY AGAIN was pressed)
         if (QueueStore.get(this).peek() == null) {
             a.errorResetFinished();
@@ -346,6 +347,13 @@ public class OverlayService extends Service {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
+        if (a.progressScreenVisible()) {                 // Google services / I agree / Gender / home ... is on screen: the sign-in is moving on, do NOT close the app
+            a.errorResetFinished();
+            Toast.makeText(this, "Sign-in is still moving - not closing the app", Toast.LENGTH_SHORT).show();
+            main.removeCallbacks(watchdog);
+            if (repeatOn && playing) main.postDelayed(watchdog, WATCHDOG_MS);
+            return;
+        }
         a.beginReset();
         reopenSame = a.lastCloneNo > 0;                  // sign-in failed: close the app, open the SAME clone again (no new clone)
         // The pair stays in the stock (saved on the phone): the same clone signs in with the SAME mail/pass.
@@ -469,7 +477,7 @@ public class OverlayService extends Service {
 
     /** PASTE MAIL / PASTE PASS with verification: if the text is not in the box afterwards, paste again (max 20 tries). */
     private void autoPasteTry(final boolean pass, final int attempt) {
-        if (root == null) return;
+        if (root == null || !autoOn) return;                    // STOP pressed: only then does it end
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         final String text = pass ? QueueStore.lastPassword : QueueStore.lastEmail;
         if (s == null || text == null) return;
@@ -485,22 +493,20 @@ public class OverlayService extends Service {
             if (sv == null) return;
             // password boxes may hide their text from accessibility, so after 3 accepted pastes trust the result
             if (ok && (sv.fieldHasText(text) || (pass && attempt >= 2))) { autoNextTry(pass, 0); return; }
-            if (attempt >= 19) {
-                Toast.makeText(this, "Auto paste failed - tap the box, then press PASTE", Toast.LENGTH_LONG).show();
-                return;
-            }
+            // never gives up while the screen is still there: only STOP (autoOn false) or the screen moving on ends it
+            if (attempt >= 19 && !(pass ? sv.passwordVisible() : sv.signinVisible())) return;
             if (attempt % 2 == 1) sv.focusEmailField();                         // tap the box again every second retry
-            autoPasteTry(pass, attempt + 1);
+            autoPasteTry(pass, attempt >= 19 ? 12 : attempt + 1);
         }, Cfg.msp(ok ? 200 : 300));
     }
 
     /** After a verified paste: press NEXT; if the same screen is still showing afterwards, press it again (max 4 times). */
     private void autoNextTry(final boolean pass, final int attempt) {
-        if (root == null) return;
+        if (root == null || !autoOn) return;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
         if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
-        if (attempt >= 4) return;
+        if (attempt >= 4) { autoPasteTry(pass, 0); return; }            // NEXT did nothing 4 times: paste again and keep going (STOP ends it)
         if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
         main.postDelayed(() -> autoNextTry(pass, attempt + 1), Math.max(1500L, Cfg.msp(1200)));
     }
@@ -700,6 +706,10 @@ public class OverlayService extends Service {
         }
         final boolean same = reopenSame; reopenSame = false;
         EmailAccessibilityService.Done cb = ok -> main.post(() -> {
+            if (!ok && EmailAccessibilityService.instance != null && EmailAccessibilityService.instance.progressScreenVisible()) {
+                updatePlayState();                               // timed out, but the sign-in screens are clearly moving: keep running, never close the app
+                return;
+            }
             if (!ok) {
                 playing = false; autoOn = false;
                 if (repeatOn && !nextPending) {                  // failed attempt with REPEAT on: do not stay stopped, start a fresh account

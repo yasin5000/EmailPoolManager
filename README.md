@@ -430,3 +430,23 @@ Clone Master mode: after Clone Master opens, the service now taps its green roun
 
 ## v2.8
 Clone Master flow: + (bottom right) -> magnifier -> types "Mako" -> taps the Mako result (and Clone/OK if a confirm button shows) -> back on the list scrolls to the bottom and opens the NEWEST Mako clone (the clone number badge / list change proves it is new). Re-open after a failed sign-in opens the lowest (newest) Mako again. Everything after opening Mako is the same as Multiple App.
+
+## v2.81 (Force stop fallback fix)
+Closing Multiple App / Mako from Recents now ALWAYS falls back to Force stop (App info > Force stop > OK) when Recents cannot do the job:
+card not found (launcher hides the title), card cannot be swiped away, swipe gesture refused, or Recents will not open.
+Before, Force stop only ran when the card WAS found and 4 swipes failed - if the card was not found it just went Home and nothing was closed.
+Force stop button is now matched by exact label (the confirm text "Force stop?" no longer counts), the dialog's own OK button (button1) is pressed first.
+
+## v2.82 (no premature close on Google services)
+* The app is no longer closed from Recents while a progress screen is on screen (Google services, I agree, Gender, Newbie Reward, Mako home/profile, "Checking info"): error restarts, admin-block restarts and the clone-step timeout all check this first and keep running instead.
+* Google services: if MORE / ACCEPT labels are not readable, the bottom-right button is tapped by position after 3 ticks.
+
+## v2.83
+* Mail / password PASTE + NEXT never gives up while the sign-in / password screen is showing (re-focus, re-paste, re-NEXT); only STOP or the screen moving on ends it.
+* Bind code: the Bind Invitation row is clicked once per try (2.5 s wait before any re-click); Confirm is pressed ONCE, then the tool only watches (dialog gone / already bound = done) and presses Confirm again only after 14 s of nothing (max 3). Profile-tab retry waits 2 s. Mother-code paste retries up to 9 times.
+
+## v2.84
+Bind Confirm: one well-aimed real tap on the button centre (waits until the button is readable, position tap only if it never is). Then it only watches 9 s; a 2nd press (node click) happens only if the dialog is still there, max 3.
+
+## v2.85
+I agree: ONE tap, then it watches. Loading ("Checking info" / "Getting account info" / a spinner) = never tap again, wait. Re-tap (alternating node click / real touch) only if "I agree" is still on screen, nothing is loading, 3 s after loading stopped and 5 s after the last tap.
