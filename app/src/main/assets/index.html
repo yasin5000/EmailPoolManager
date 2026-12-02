@@ -178,7 +178,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div class="hint" id="b-detail"></div>
   <div id="b-hist"></div>
   <div class="actions"><button class="primary" id="my-open">Open my balance &amp; account status</button></div>
-  <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. The admin sets its status: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (amount added to your balance) or <b>Rejected</b> (with a reason).</div>
+  <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. The admin sets its status: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (amount added to your balance) or <b>Rejected</b> (with a reason). If you pressed YES by mistake you can <b>Cancel</b> the account on the <i>balance &amp; account status</i> page until it is Paid or Rejected.</div>
 </div>
 
 <div class="card">
@@ -261,7 +261,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="m-apanel" hidden>
     <div class="card"><div class="tcount t4"><div><b id="m-total">0</b><small>Pending</small></div><div><b id="m-working" style="color:var(--warn)">0</b><small>Working</small></div><div><b id="m-done" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="m-rej" style="color:#f87171">0</b><small>Rejected</small></div></div>
       <div class="actions"><button class="ghost" id="m-copyall" style="width:100%">Copy shown (sheet)</button></div>
-      <div class="hint">Set the status of each account: <b>Working</b> (you are working on it), <b>Paid</b> (amount is added to the owner's balance; <b>Per claim</b> <span id="m-rate2">0</span> unless you type another amount) or <b>Reject</b> (the reason is shown to the owner). You can change a status again at any time; leaving Paid takes the amount back.</div>
+      <div class="hint">Set the status of each account: <b>Working</b> (you are working on it), <b>Paid</b> (amount is added to the owner's balance; <b>Per claim</b> <span id="m-rate2">0</span> unless you type another amount) or <b>Reject</b> (the reason is shown to the owner). Pending / Working can still be changed. <b>Paid</b> and <b>Rejected</b> are final: they only get a <b>Remove</b> button (Rejected accounts stay on the Rejected tab until removed).</div>
     </div>
     <div class="fl" id="m-fl"></div>
     <div id="m-list"></div>
@@ -953,6 +953,13 @@ function setBg(id){
       });
       // status buttons
       const sb=c.querySelector('.st'), rj=c.querySelector('.rj');
+      if(m.s==='paid'||m.s==='rejected'){                       // final: no Paid / Working / Reject any more, only Remove
+        const rb=document.createElement('button'); rb.className='btn-red small'; rb.textContent='Remove';
+        rb.onclick=()=>{
+          if(!rb.dataset.armed){ rb.dataset.armed=1; rb.textContent='Tap again to remove'; setTimeout(()=>{ delete rb.dataset.armed; rb.textContent='Remove'; },3000); return; }
+          msg('Removing…'); N.removeMotherAccount(m.e); };
+        sb.appendChild(rb); box.appendChild(c); return;
+      }
       const inp=document.createElement('input'); inp.className='key'; inp.type='number'; inp.step='any'; inp.min='0'; inp.inputMode='decimal';
       inp.placeholder='Amount ('+fm(m.s==='paid'?m.a:curRate)+')'; inp.style.cssText='margin:0;padding:6px 8px;font-size:13px'; inp.hidden=m.s==='paid'; sb.appendChild(inp);
       const send=(s,v,r)=>{ msg('Saving…'); N.setMotherStatus(m.e,s,v||'',r||''); };
@@ -983,6 +990,10 @@ function setBg(id){
     const ae=document.activeElement;
     if(!(ae && $('m-list').contains(ae) && ae.tagName==='INPUT')) drawMothers();   // do not wipe what the admin is typing
     else drawFilters();
+  };
+  window.onSRemove=r=>{
+    if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadStatusList(); return; }
+    msg(r.e+' removed from the list','var(--ok)'); N.loadStatusList();
   };
   window.onSSet=r=>{
     if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadStatusList(); return; }
@@ -1019,14 +1030,28 @@ function setBg(id){
       c.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="word-break:break-all">'+esc(m.e)+'</b>'
         +'<span class="stp '+m.s+'">'+SL[m.s]+(m.s==='paid'?' +'+fm(m.a):'')+'</span></div>'
         +'<div class="hint">'+SH[m.s]+' • sent '+new Date(m.ts).toLocaleDateString()+(m.st&&m.s!=='pending'?' • updated '+new Date(m.st).toLocaleDateString():'')+'</div>'
-        +(m.s==='rejected'?'<div class="rsn">Reason: '+esc(m.r||'—')+'</div>':'');
+        +(m.s==='rejected'?'<div class="rsn">Reason: '+esc(m.r||'—')+'</div>':'')
+        +(m.sending?'<div class="hint">Sending to the admin…</div>':'');
+      if(m.s==='pending'||m.s==='working'){                     // wrong YES? the owner can cancel until it is Paid or Rejected
+        const row=document.createElement('div'); row.className='actions';
+        const cb=document.createElement('button'); cb.className='btn-red small'; cb.textContent='Cancel';
+        cb.onclick=()=>{
+          if(!cb.dataset.armed){ cb.dataset.armed=1; cb.textContent='Tap again to cancel this account'; setTimeout(()=>{ delete cb.dataset.armed; cb.textContent='Cancel'; },3000); return; }
+          cb.disabled=true; $('my-msg').style.color='var(--mut)'; $('my-msg').textContent='Cancelling…'; N.cancelMyAccount(m.e); };
+        row.appendChild(cb); c.appendChild(row);
+      }
       box.appendChild(c);
     });
   }
+  window.onMyCancel=r=>{
+    const m=$('my-msg');
+    if(!r.ok){ m.style.color='#f87171'; m.textContent=r.msg||'Could not cancel'; if(r.code==='final') load(); else drawList(); return; }
+    m.style.color='var(--ok)'; m.textContent=(r.e||'Account')+' cancelled'; load();
+  };
   window.onMyAccounts=r=>{
     const m=$('my-msg');
     if(!r.ok){ m.style.color='#f87171'; m.textContent=r.msg||'Error'; return; }
-    if(r.offline){ m.style.color='var(--warn)'; m.textContent=r.msg||'Offline: last saved data'; } else { m.textContent=''; }
+    if(r.offline){ m.style.color='var(--warn)'; m.textContent=r.msg||'Offline: last saved data'; } else if(!/cancelled$/.test(m.textContent)){ m.textContent=''; }
     $('my-bal').textContent=fm(r.balance);
     $('my-detail').textContent='Earned '+fm(r.earned)+'  •  Adjustments '+(r.adj>0?'+':'')+fm(r.adj)+'  •  Paid out '+fm(r.paid);
     const n=r.cnt||{}; ['pending','working','paid','rejected'].forEach(k=>$('my-n-'+k).textContent=n[k]||0);

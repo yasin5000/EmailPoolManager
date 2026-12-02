@@ -608,6 +608,7 @@ public class OverlayService extends Service {
     private void doStop() {
         if (debounced()) return;
         autoOn = false;                                         // every screen handler stops at once
+        hideForClose(false);
         nextPending = false; main.removeCallbacks(nextCycle);   // also cancels a REPEAT that is waiting
         main.removeCallbacks(watchdog);
         playing = false;
@@ -936,6 +937,7 @@ public class OverlayService extends Service {
         final OverlayService s = instance;
         if (s == null || s.root == null || s.lp == null) return false;
         if (s.lp.y <= s.dp(8)) return false;
+        if (s.dragOrigY < 0) s.dragOrigY = s.lp.y;                 // remember where the user had it, to put it back afterwards
         s.main.post(() -> {
             if (s.root == null) return;
             final int from = s.lp.y, steps = 8;
@@ -949,6 +951,44 @@ public class OverlayService extends Service {
             }
         });
         return true;
+    }
+
+    private int dragOrigY = -1;
+    private final Runnable hideRestore = () -> hideForClose(false);
+
+    /** After the "I agree" step: slide the tool back to the spot it was moved from. */
+    static void restoreAfterDrag() {
+        final OverlayService s = instance;
+        if (s == null || s.root == null || s.lp == null || s.dragOrigY < 0) return;
+        final int to = s.dragOrigY; s.dragOrigY = -1;
+        s.main.post(() -> {
+            if (s.root == null) return;
+            final int from = s.lp.y, steps = 8;
+            for (int i = 1; i <= steps; i++) {
+                final int y = from + (to - from) * i / steps;
+                s.main.postDelayed(() -> { if (s.root != null) { s.lp.y = y; s.root.clampAndApply(); } }, i * 30L);
+            }
+        });
+    }
+
+    /** While the automation works in Recents / App info (Force stop) the tool is invisible and touch-through: its gestures can no longer
+     *  grab and drag the tool (that moved it to the side and also stopped the card swipe), and it never covers the buttons. Its position is NOT changed. */
+    static void hideForClose(final boolean hide) {
+        final OverlayService s = instance;
+        if (s == null) return;
+        s.main.post(() -> {
+            if (s.root == null || s.lp == null) return;
+            s.main.removeCallbacks(s.hideRestore);
+            if (hide) {
+                s.lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                s.lp.alpha = 0f;
+                s.main.postDelayed(s.hideRestore, 120_000L);          // safety: always comes back
+            } else {
+                s.lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                s.lp.alpha = 1f;
+            }
+            try { if (s.root.isAttachedToWindow()) s.wm.updateViewLayout(s.root, s.lp); } catch (Exception ignored) { }
+        });
     }
 
     /** Hide = shrink to a small round handle; show = full 4-button panel. */

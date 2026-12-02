@@ -450,3 +450,18 @@ Bind Confirm: one well-aimed real tap on the button centre (waits until the butt
 
 ## v2.85
 I agree: ONE tap, then it watches. Loading ("Checking info" / "Getting account info" / a spinner) = never tap again, wait. Re-tap (alternating node click / real touch) only if "I agree" is still on screen, nothing is loading, 3 s after loading stopped and 5 s after the last tap.
+
+## v2.86
+* Google error ("Something went wrong") AFTER "I agree": no Back retries - Force stop Multiple App at once, then the SAME clone is opened again.
+* "Choose an account": if an email row is listed it is selected; if only "Add another account" is there it is pressed itself. While Google's chooser / work sign-in is on screen the Mako "Google" button is never tapped by position (that was the blank-spot click).
+
+## v2.87 (mother account: Cancel / final Paid & Rejected / Remove)
+* YES = the account shows at once in the user's *balance & account status* page (Pending, "Sending…" until it reaches the admin).
+* **User Cancel**: while the account is Pending or Working the owner can cancel it (tap twice). Once it is Paid or Rejected it is final. A cancelled account is deleted on the server (the email can be sent again) and the YES count goes back by one.
+* **Admin**: Rejected accounts go to the Rejected tab and cannot be paid afterwards; **Paid** and **Rejected** only have a **Remove** button (tap twice) which hides the row from the admin list (the balance and the owner's history stay).
+* Server (`Code.gs`, also `MotherStatus.gs` / `RemoteInbox.gs`): new actions `r_scancel`, `r_sremove`; `r_sset` refuses to change a Paid / Rejected account; sheet `mothers` gets column L `removed`. **Paste the new Code.gs and Deploy > New version.**
+
+## v2.88 (floating tool stays put while Recents / Force stop work)
+* **Cause**: the Recents swipes (card swipe up, and the sideways list scroll at 45 % height) started on top of the floating tool, so they DRAGGED THE TOOL (sideways to the left / up, and the position was even saved) instead of the card. That also made "remove from Recents" fail and the tool then covered the App info buttons.
+* **Fix**: while the app is closed (Recents + Force stop) the tool is invisible and touch-through; it is NOT moved at all and comes back by itself (also on STOP, and after 2 min at the latest).
+* The slide-to-top used for "I agree" now remembers where the tool was and slides it back once the terms screen is gone.

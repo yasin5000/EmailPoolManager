@@ -548,6 +548,23 @@ public class MainActivity extends Activity {
             new Thread(() -> sendToWeb("onMyAccounts", Remote.myAccounts(app).toString())).start();
         }
 
+        /** User: cancel one of own accounts (only pending / working). Answer in window.onMyCancel(json). */
+        @JavascriptInterface public void cancelMyAccount(final String email) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> sendToWeb("onMyCancel", Remote.cancelMine(app, email).toString())).start();
+        }
+
+        /** Admin: remove a Paid / Rejected account from the list. Answer in window.onSRemove(json). */
+        @JavascriptInterface public void removeMotherAccount(final String email) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.removeMother(app, email).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onSRemove", json);
+            }).start();
+        }
+
         /** Answer in window.onMClaim(json). */
         @JavascriptInterface public void claimMother(final String email) {
             final android.content.Context app = getApplicationContext();

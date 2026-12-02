@@ -38,6 +38,8 @@ function handleRemote(e) {
       case 'r_slist':  return rJson_(sList_(p));     // admin: all mother accounts with status (MotherStatus.gs)
       case 'r_sset':   return rJson_(sSet_(p));      // admin: change status working / paid / rejected (+ reason)
       case 'r_smine':  return rJson_(sMine_(p));     // phone: own accounts with status + balance
+      case 'r_scancel': return rJson_(sCancel_(p));  // phone: owner cancels his own pending / working account
+      case 'r_sremove': return rJson_(sRemove_(p));  // admin: remove a paid / rejected account from the list
     }
     return rJson_({ok: false, msg: 'Unknown action'});
   } catch (err) {

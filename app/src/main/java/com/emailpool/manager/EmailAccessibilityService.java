@@ -361,7 +361,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final int token = ++findToken;
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
-        pastLogin = false; bindRetryToken++;
+        pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
         googleTaps = 0; lastGoogleTap = 0; step = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
@@ -581,6 +581,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             }
             case 5: {                                           // Mako login screen: press "Google"
+                if (googleDialogVisible()) { step5Since = 0; loginSince = 0; return false; }   // Google's own chooser / sign-in is on top: NEVER tap by position
                 java.util.List<AccessibilityNodeInfo> g = byLabel(all, "Google", true);
                 boolean loginScreen = !byLabel(all, "More options", false).isEmpty()
                         || !byLabel(all, "Terms Of Service", false).isEmpty();
@@ -619,7 +620,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 // Only if the login screen stays on screen, without a break, for 5 s after the tap, the tap did nothing -> tap again (max 8).
                 long nowL = android.os.SystemClock.uptimeMillis();
                 boolean loginOn = !byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty();
-                if (!loginOn) { loginSince = 0; return false; }                         // tap worked: never tap again
+                if (!loginOn || googleDialogVisible()) { loginSince = 0; return false; }                         // tap worked: never tap again
                 if (loginSince == 0) loginSince = Math.max(nowL, lastGoogleTap);
                 if (nowL - loginSince > 5000 && googleTaps < 8) { loginSince = 0; step5Since = 0; tries = 0; step = 5; }
                 return false;
@@ -669,6 +670,15 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
     }
 
+    /** Google's account chooser / work sign-in screens are on top of (or instead of) the Mako login: the "Google" button must not be tapped then. */
+    private boolean googleDialogVisible() {
+        try {
+            java.util.List<AccessibilityNodeInfo> a = allWindowNodes();
+            return !byLabel(a, "Choose an account", false).isEmpty() || !byLabel(a, "Add another account", false).isEmpty()
+                    || !byLabel(a, "Work email", false).isEmpty() || !byLabel(a, "Sign in with your work account", false).isEmpty();
+        } catch (Exception e) { return false; }
+    }
+
     /** true while a screen the handlers are working through is on screen (Google services, I agree, Gender, Newbie Reward, Mako home / profile,
      *  "Checking info"). Used so the app is NEVER closed from Recents while the sign-in is clearly still moving forward. */
     boolean progressScreenVisible() {
@@ -695,6 +705,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** STOP pressed: forget half-finished state so the next PLAY starts clean. */
     void resetAuto() {
+        OverlayService.restoreAfterDrag();
         sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
         genderBusy = false;
         lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
@@ -757,6 +768,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         errSince = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;  // not finished: refill from the stock
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+        if (agreedOnce && !pastLogin) { errBacks = maxBack(); forceStopNext = true; }     // error after I agree: no Back retries - Force stop, same clone
         if (errBacks < maxBack()) {
             errBacks++;
             performGlobalAction(GLOBAL_ACTION_BACK);
@@ -837,12 +849,21 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Opens Recents, FINDS the card of "Multiple App" / "Mako" (by its title) and swipes exactly that card away, then goes Home.
      *  It never swipes a blind spot: if the card is not on screen it scrolls Recents to look for it, and if it is really not
      *  there (already closed) it closes nothing and just goes Home - so the card of any other app is never removed. */
-    void closeAppViaRecents(final Done done) {
+    void closeAppViaRecents(final Done done0) {
+        OverlayService.hideForClose(true);                                        // tool invisible + touch-through while Recents / Force stop are worked
+        final Done done = ok -> { OverlayService.hideForClose(false); done0.run(ok); };
         final int token = ++findToken;
         recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0; forceTried = false;
         performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
+        final boolean fs = forceStopNext; forceStopNext = false;
         postS(() -> {
-            if (token != findToken) { resetBusy = false; return; }
+            if (token != findToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
+            if (fs) {                                                              // Force stop straight away (App info > Force stop > OK), no Recents
+                forceTried = true;
+                toast("Google error after I agree - Force stop, same clone again");
+                forceStopMultipleApp(() -> recentsGoHome(token, done));
+                return;
+            }
             performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
             postS(() -> recentsStep(token, 0, 0, 0, done), 1500);                 // 3) remove every Multiple App / Mako card
         }, 1000);
@@ -872,12 +893,12 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void recentsGoHome(final int token, final Done done) {
         performGlobalAction(GLOBAL_ACTION_HOME);
-        postS(() -> { resetBusy = false; if (token == findToken) done.run(true); }, 1200);
+        postS(() -> { resetBusy = false; if (token == findToken) done.run(true); else OverlayService.hideForClose(false); }, 1200);
     }
 
     /** One step of the Recents clean-up: find the card -> swipe it; not visible -> scroll / wait; give up -> Home. */
     private void recentsStep(final int token, final int looks, final int scrolls, final int closed, final Done done) {
-        if (token != findToken) { resetBusy = false; return; }                    // STOP pressed
+        if (token != findToken) { resetBusy = false; OverlayService.hideForClose(false); return; }   // STOP pressed
         scanAt = 0;                                                               // force a fresh scan of the Recents screen
         final android.graphics.Rect card = findRecentCard();
         final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -1769,6 +1790,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private long agreeLastTap, agreeLoadUntil, agreeLastSeen;
+    /** "I agree" was reached for this clone: a Google error after it is answered with Force stop + the SAME clone (no Back retries). */
+    private boolean agreedOnce, forceStopNext;
     private int agreeTaps;
 
     /** A spinner (ProgressBar) is showing = Google is working. */
@@ -1777,7 +1800,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    private long chooseBusyUntil;
+    private long chooseBusyUntil, chooseEmptySince, chooseAddAt;
+    private int chooseAddTaps;
 
     /** Google's "Choose an account to continue to Mako" screen. It does not always appear (e.g. after a Back/retry
      *  Google may remember the account instead of showing a fresh "Work email" box) - when it does, this taps the
@@ -1785,11 +1809,24 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean handleChooseAccount(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 2) return false;
-        if (byLabel(all, "Choose an account", false).isEmpty()) return false;
-        if (byLabel(all, "Add another account", false).isEmpty()) return false;   // make sure this really is the chooser
+        if (byLabel(all, "Choose an account", false).isEmpty() || byLabel(all, "Add another account", false).isEmpty()) { chooseEmptySince = 0; chooseAddTaps = 0; return false; }   // not the chooser
         if (now < chooseBusyUntil) return true;
         AccessibilityNodeInfo row = findAccountRow(all);
-        if (row == null) return true;                                            // list may still be rendering: keep polling
+        if (row == null) {                                                       // no account listed: after a short look press "Add another account" itself (never an empty spot)
+            if (chooseEmptySince == 0) chooseEmptySince = now;
+            if (now - chooseEmptySince < Cfg.ms(2500L)) return true;             // list may still be rendering
+            if (chooseAddTaps > 0 && now - chooseAddAt < 6000) return true;      // tapped a moment ago: watch first
+            for (AccessibilityNodeInfo an : byLabel(all, "Add another account", false)) {
+                if (!an.isVisibleToUser()) continue;
+                chooseAddAt = now;
+                if (chooseAddTaps++ % 2 == 0) clickNode(an);
+                else { android.graphics.Rect ar2 = new android.graphics.Rect(); an.getBoundsInScreen(ar2); tapAt(ar2.centerX(), ar2.centerY()); }
+                toast("Choose an account: Add another account");
+                break;
+            }
+            return true;
+        }
+        chooseEmptySince = 0;
         chooseBusyUntil = now + Cfg.ms(4000);
         final android.graphics.Rect r = new android.graphics.Rect();
         row.getBoundsInScreen(r);
@@ -1825,11 +1862,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 2) return false;
         java.util.List<AccessibilityNodeInfo> agree = byLabel(all, "I agree", true);
         if (agree.isEmpty()) {
-            if (agreeTaps > 0 && now - agreeLastSeen > 3000) agreeTaps = 0;          // the screen is gone for good: the next terms screen starts fresh
+            if (agreeTaps > 0 && now - agreeLastSeen > 3000) { agreeTaps = 0; OverlayService.restoreAfterDrag(); }          // the screen is gone for good: the next terms screen starts fresh
             return false;
         }
         if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
         agreeLastSeen = now;
+        agreedOnce = true;
         if (loadingVisible(all) || spinnerVisible(all)) { agreeLoadUntil = now + 3000; return true; }   // Google is loading after the tap (login in progress): NEVER tap, just wait
         if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
         if (agreeTaps > 0 && now - agreeLastTap < 5000) return true;                 // tapped a moment ago: wait and watch before any new tap

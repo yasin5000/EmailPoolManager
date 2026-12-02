@@ -124,6 +124,20 @@ final class Tally {
         p(c).edit().putString("munsent", a.toString()).apply();
     }
 
+    /** Owner cancelled a mother account (mistaken YES): forget it here so it can be sent again later and take back the YES count. */
+    static synchronized void cancelMother(Context c, String email) {
+        SharedPreferences sp = p(c);
+        JSONArray m = motherList(sp), m2 = new JSONArray();
+        boolean had = false;
+        for (int i = 0; i < m.length(); i++) { if (email.equalsIgnoreCase(m.optString(i))) had = true; else m2.put(m.optString(i)); }
+        JSONArray mu = mUnsent(c), mu2 = new JSONArray();
+        for (int i = 0; i < mu.length(); i++) { JSONObject o = mu.optJSONObject(i); if (o == null || !email.equalsIgnoreCase(o.optString("e"))) mu2.put(o == null ? JSONObject.NULL : o); }
+        JSONArray un = unsent(sp), un2 = new JSONArray();     // not yet written to the Google sheet: drop it there too
+        for (int i = 0; i < un.length(); i++) { JSONObject o = un.optJSONObject(i); if (o == null || !email.equalsIgnoreCase(o.optString("e"))) un2.put(un.opt(i)); }
+        sp.edit().putString("mothers", m2.toString()).putString("munsent", mu2.toString()).putString("unsent", un2.toString())
+                .putInt("yes", Math.max(0, sp.getInt("yes", 0) - (had ? 1 : 0))).apply();
+    }
+
     /** NO: counts it and closes the pending item. Nothing is saved to the sheet. */
     static synchronized void decideNo(Context c) {
         SharedPreferences sp = p(c);

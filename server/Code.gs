@@ -375,6 +375,8 @@ function remote_(p) {
       case 'r_slist':    return sList_(p);       // admin: all mother accounts with status (v2.71)
       case 'r_sset':     return sSet_(p);        // admin: change status pending / working / paid / rejected
       case 'r_smine':    return sMine_(p);       // phone: own accounts with status + balance
+      case 'r_scancel':  return sCancel_(p);     // phone: owner cancels his own pending / working account (v2.87)
+      case 'r_sremove':  return sRemove_(p);     // admin: remove a paid / rejected account from the admin list (v2.87)
     }
 
     return { ok: false, msg: 'Unknown action' };
@@ -832,8 +834,8 @@ var S_VALID_ = {pending: 1, working: 1, paid: 1, rejected: 1};
 
 function sSheet_() {
   var sh = rMS_(rSS_());
-  if (String(sh.getRange(1, 9).getValue()) !== 'status') {
-    sh.getRange(1, 9, 1, 3).setValues([['status', 'reason', 'statusTs']]);
+  if (String(sh.getRange(1, 12).getValue()) !== 'removed') {
+    sh.getRange(1, 9, 1, 4).setValues([['status', 'reason', 'statusTs', 'removed']]);
   }
   return sh;
 }
@@ -847,13 +849,13 @@ function sNorm_(v) {
 function sRows_(sh) {
   var last = sh.getLastRow();
   if (last < 2) return [];
-  return sh.getRange(2, 1, last - 1, 11).getValues();
+  return sh.getRange(2, 1, last - 1, 12).getValues();
 }
 
 /** Admin: every mother account (newest first, max 500) + counters. */
 function sList_(p) {
   if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
-  var rows = sRows_(sSheet_());
+  var rows = sRows_(sSheet_()).filter(function (r) { return String(r[11]) !== 'removed'; });   // removed = hidden from the admin
   var cnt = {pending: 0, working: 0, paid: 0, rejected: 0};
   var items = rows.map(function (r) {
     var st = String(r[8]) ? sNorm_(r[8]) : sNorm_(r[5]);
@@ -884,6 +886,7 @@ function sSet_(p) {
     if (String(r[0]).trim().toLowerCase() !== email) continue;
     var row = i + 2, d = String(r[3]);
     var old = String(r[8]) ? sNorm_(r[8]) : sNorm_(r[5]);
+    if (old === 'paid' || old === 'rejected') return {ok: false, msg: old.charAt(0).toUpperCase() + old.slice(1) + ' is final - it can only be removed'};
     var oldAmt = Number(r[6]) || 0;
     var amount = oldAmt;
     var now = Date.now();
@@ -930,4 +933,43 @@ function sMine_(p) {
   var hist = rLedger_().filter(function (x) { return x.d === d; }).slice(-30).reverse();
   return {ok: true, cnt: cnt, items: items.slice(0, 300), earned: t.earned, adj: t.adj, paid: t.paid,
           balance: t.earned + t.adj - t.paid, hist: hist, now: Date.now()};
+}
+
+/**
+ * Phone: the owner cancels his own account (p.d = device, p.e = email). Only while it is pending / working:
+ * once it is PAID or REJECTED it is final. The row is deleted, so the email can be sent again later.
+ */
+function sCancel_(p) {
+  var d = String(p.d || '');
+  var email = String(p.e || '').trim().toLowerCase();
+  if (!d || !email) return {ok: false, msg: 'Bad request'};
+  var sh = sSheet_();
+  var rows = sRows_(sh);
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r[0]).trim().toLowerCase() !== email || String(r[3]) !== d) continue;
+    var st = String(r[8]) ? sNorm_(r[8]) : sNorm_(r[5]);
+    if (st === 'paid') return {ok: false, code: 'final', msg: 'Already paid - cannot be cancelled'};
+    if (st === 'rejected') return {ok: false, code: 'final', msg: 'Already rejected - cannot be cancelled'};
+    sh.deleteRow(i + 2);
+    return {ok: true, e: email};
+  }
+  return {ok: true, e: email, gone: true};          // not on the server (never arrived / already cancelled)
+}
+
+/** Admin: take a PAID or REJECTED account off the admin list (p.e = email). Balance and the owner's history are not touched. */
+function sRemove_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var email = String(p.e || '').trim().toLowerCase();
+  var sh = sSheet_();
+  var rows = sRows_(sh);
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r[0]).trim().toLowerCase() !== email) continue;
+    var st = String(r[8]) ? sNorm_(r[8]) : sNorm_(r[5]);
+    if (st !== 'paid' && st !== 'rejected') return {ok: false, msg: 'Only Paid or Rejected accounts can be removed'};
+    sh.getRange(i + 2, 12).setValue('removed');
+    return {ok: true, e: email};
+  }
+  return {ok: false, msg: 'Not found'};
 }

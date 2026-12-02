@@ -231,7 +231,7 @@ final class Remote {
                 Tally.setServerExtra(app, new JSONObject().put("earned", r.optDouble("earned", 0)).put("adj", r.optDouble("adj", 0))
                         .put("paid", r.optDouble("paid", 0)).put("hist", r.optJSONArray("hist") == null ? new JSONArray() : r.optJSONArray("hist")).toString());
                 QueueBus.changed();
-                return r;
+                return addLocal(app, r);
             }
             return fallback(app, r.optString("msg", "Server said no"));
         } catch (Exception e) {
@@ -239,10 +239,62 @@ final class Remote {
         }
     }
 
+    /** Owner cancels a mother account (only while pending / working). Not yet sent = local only. */
+    static JSONObject cancelMine(Context c, String email) {
+        Context app = c.getApplicationContext();
+        try {
+            boolean unsent = false;
+            JSONArray mu = Tally.mUnsent(app);
+            for (int i = 0; i < mu.length(); i++) { JSONObject o = mu.optJSONObject(i); if (o != null && email.equalsIgnoreCase(o.optString("e"))) unsent = true; }
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_scancel");
+            q.put("d", LicenseManager.deviceId(app));
+            q.put("e", email);
+            JSONObject r = LicenseServer.get(q);
+            if (r.optBoolean("ok")) { Tally.cancelMother(app, email); QueueBus.changed(); }
+            return r.put("e", email);
+        } catch (Exception ex) {
+            try { return new JSONObject().put("ok", false).put("e", email).put("msg", "No connection - try again"); } catch (Exception e2) { return new JSONObject(); }
+        }
+    }
+
+    /** Admin: remove a Paid / Rejected account from the admin list. */
+    static JSONObject removeMother(Context c, String email) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_sremove");
+        q.put("ak", adminKey(c));
+        q.put("e", email);
+        return LicenseServer.get(q).put("e", email);
+    }
+
+    /** Accounts answered YES that are still waiting to be sent: shown on the user page at once as Pending (can be cancelled). */
+    private static JSONObject addLocal(Context c, JSONObject r) {
+        try {
+            JSONArray items = r.optJSONArray("items");
+            if (items == null) items = new JSONArray();
+            JSONArray mu = Tally.mUnsent(c);
+            JSONArray extra = new JSONArray();
+            for (int i = 0; i < mu.length(); i++) {
+                JSONObject o = mu.optJSONObject(i); if (o == null) continue;
+                String e = o.optString("e"); boolean dup = false;
+                for (int k = 0; k < items.length(); k++) if (e.equalsIgnoreCase(items.optJSONObject(k).optString("e"))) { dup = true; break; }
+                if (!dup) extra.put(new JSONObject().put("e", e).put("s", "pending").put("a", 0).put("r", "").put("ts", System.currentTimeMillis()).put("st", 0).put("sending", true));
+            }
+            if (extra.length() == 0) return r;
+            JSONArray all = new JSONArray();
+            for (int i = 0; i < extra.length(); i++) all.put(extra.get(i));
+            for (int i = 0; i < items.length(); i++) all.put(items.get(i));
+            r.put("items", all);
+            JSONObject cnt = r.optJSONObject("cnt");
+            if (cnt != null) cnt.put("pending", cnt.optInt("pending") + extra.length());
+        } catch (Exception ignored) { }
+        return r;
+    }
+
     private static JSONObject fallback(Context c, String msg) {
         try {
             JSONObject o = new JSONObject(Tally.accountsCache(c));
-            if (o.optBoolean("ok")) return o.put("offline", true).put("msg", msg);
+            if (o.optBoolean("ok")) return addLocal(c, o.put("offline", true).put("msg", msg));
         } catch (Exception ignored) { }
         try { return new JSONObject().put("ok", false).put("msg", msg); } catch (Exception e) { return new JSONObject(); }
     }
