@@ -1485,7 +1485,11 @@ function gGet_() {
 
 function gSet_(p, now) {
   if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
-  const g = { v: now, host: String(p.host || '').trim().slice(0, 200), sheet: String(p.sheet || '').trim().slice(0, 500), tab: String(p.tab || '').trim().slice(0, 80) };
+  const c_ = k => String(p[k] || '').trim().slice(0, 200);
+  // v2.102: host code (host = Mako, host_tigo, host_niko) and mother code (mom_mako, mom_tigo, mom_niko) per app
+  const g = { v: now, host: c_('host'), host_tigo: c_('host_tigo'), host_niko: c_('host_niko'),
+              mom_mako: c_('mom_mako'), mom_tigo: c_('mom_tigo'), mom_niko: c_('mom_niko'),
+              sheet: String(p.sheet || '').trim().slice(0, 500), tab: String(p.tab || '').trim().slice(0, 80) };
   PropertiesService.getScriptProperties().setProperty('GCFG', JSON.stringify(g));
   return { ok: true, g: g };
 }

@@ -360,6 +360,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void runClone(final String label, final String pkg, final Done done, final int reuse) { runClone(label, pkg, done, reuse, 0); }
 
     private void runClone(final String label, final String pkg, final Done done, final int reuse, final int startStep) {
+        if (pkg != null) cloneAppPkg = pkg;
         final int token = ++findToken;
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
@@ -882,6 +883,7 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  in front RIGHT NOW and carries on from there. Nothing is closed or restarted. Works on any of the interfaces (clone app list / add screen,
      *  Mako login, Google sign-in, I agree, Google services, Gender, reward popup, home, profile, Bind dialog ...). */
     int resumeFromScreen(final String label, final String pkg, final Done cb) {
+        if (pkg != null) cloneAppPkg = pkg;
         cancelClose();                                         // a close that was running ends
         cancelFind();                                          // an old clone / open loop ends
         resetBusy = false; errSince = 0; errBacks = 0; errRestarts = 0; lastErrSeen = 0; lastErrAct = 0;
@@ -1484,15 +1486,49 @@ public class EmailAccessibilityService extends AccessibilityService {
     private int rewardTry, profileTries;
     private long popupGoneAt, lastProfileTap, lastFilterBack;
 
-    /** The home screen of the app: Mako ("Start Random Call"), Tigo / Niko ("Start" + "Free", with the bottom tab bar). */
+    /** Package of the clone app (Multiple App / Clone Master): its own screens are never the app's home screen. */
+    private volatile String cloneAppPkg;
+
+    private String activePkg() {
+        try { java.util.List<AccessibilityNodeInfo> a = allNodes(); return a.isEmpty() ? "" : String.valueOf(a.get(0).getPackageName()); }
+        catch (Exception e) { return ""; }
+    }
+
+    /** At least 3 small items spread over the bottom tab-bar band (left part AND right part of the screen). */
+    private boolean tabBarVisible(java.util.List<AccessibilityNodeInfo> all) {
+        android.util.DisplayMetrics dm = realDm();
+        android.graphics.Rect r = new android.graphics.Rect();
+        int cnt = 0, minX = Integer.MAX_VALUE, maxX = -1;
+        for (AccessibilityNodeInfo n : all) {
+            if (!n.isVisibleToUser()) continue;
+            if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+            n.getBoundsInScreen(r);
+            if (r.centerY() < dm.heightPixels * 0.84f || r.centerY() > dm.heightPixels * 0.975f) continue;
+            if (r.width() <= 0 || r.width() > dm.widthPixels * 0.30f || r.height() <= 0 || r.height() > dm.heightPixels * 0.12f) continue;
+            cnt++; minX = Math.min(minX, r.centerX()); maxX = Math.max(maxX, r.centerX());
+        }
+        return cnt >= 3 && minX < dm.widthPixels * 0.35f && maxX > dm.widthPixels * 0.65f;
+    }
+
+    /** The home screen of the app: Mako ("Start Random Call"), Tigo ("Start" + "Free"), Niko ("Start" with a camera icon). The Start button must be in the
+     *  lower part of the screen and the screen must not be the clone app's own (Multiple App / Clone Master), so no other screen is mistaken for Home. */
     private boolean homeVisible(java.util.List<AccessibilityNodeInfo> all) {
         for (AccessibilityNodeInfo n : byLabel(all, "Start Random Call", false)) if (n.isVisibleToUser()) return true;
-        boolean start = false, free = false;
-        for (String l : new String[]{"Start", "Start Free"}) for (AccessibilityNodeInfo n : byLabel(all, l, true)) if (n.isVisibleToUser()) { start = true; break; }
+        String cp = cloneAppPkg;
+        if (cp != null && cp.equals(activePkg())) return false;
+        android.util.DisplayMetrics dm = realDm();
+        android.graphics.Rect r = new android.graphics.Rect();
+        boolean start = false, startFree = false;
+        for (String l : new String[]{"Start", "Start Free"}) for (AccessibilityNodeInfo n : byLabel(all, l, true)) {
+            if (!n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            if (r.centerY() > dm.heightPixels * 0.55f && r.centerY() < dm.heightPixels * 0.92f) { start = true; if (l.equals("Start Free")) startFree = true; }
+        }
         if (!start) return false;
-        for (AccessibilityNodeInfo n : byLabel(all, "Free", true)) if (n.isVisibleToUser()) { free = true; break; }
-        return free || findProfileTab(all) != null || !byLabel(all, "Start Free", true).isEmpty()
-                || "Niko".equalsIgnoreCase(Cfg.targetApp());                       // Niko: "Start" (camera icon) alone
+        if (startFree) return true;
+        for (AccessibilityNodeInfo n : byLabel(all, "Free", true)) if (n.isVisibleToUser()) return true;
+        if (tabBarVisible(all)) return true;
+        return "Niko".equalsIgnoreCase(Cfg.targetApp());                       // Niko: "Start" alone
     }
 
     /** Home screen ("Start Random Call" on Mako, "Start / Free" on Tigo / Niko):
@@ -1766,6 +1802,13 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return;
             }
             boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+            final boolean mako = "Mako".equalsIgnoreCase(Cfg.targetApp());
+            if (!mako && !dialog && isProfileScreen(all)) {     // Tigo / Niko: already on the profile page - retry the Bind row right here (no blind tab taps, no Back that could leave the app)
+                toast("Bind: trying again from the profile page");
+                profileScrolled = true;
+                postS(() -> tapBindInvitation(0), 400);
+                return;
+            }
             if (dialog) {
                 performGlobalAction(GLOBAL_ACTION_BACK);       // close the Bind dialog (the keyboard may take the first Back)
             } else {
@@ -1777,7 +1820,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (h.isVisibleToUser() && r.centerY() > dm.heightPixels * 0.75f) { tab = h; break; }
                 }
                 if (tab != null && n % 2 == 0) clickNode(tab);
-                else tapAt(dm.widthPixels * Cfg.pct("home_x"), dm.heightPixels * Cfg.pct("home_y"));   // bottom-left tab
+                else if (mako) tapAt(dm.widthPixels * Cfg.pct("home_x"), dm.heightPixels * Cfg.pct("home_y"));   // bottom-left tab
+                else tapAt(dm.widthPixels * 0.375f, dm.heightPixels * Cfg.pct("home_y"));                    // Tigo / Niko: Home is the 2nd tab (the 1st one is Videos)
             }
         } catch (Exception ignored) { }
         postS(() -> goHomeForBind(token, n + 1), 1500);        // never gives up by itself; STOP cancels

@@ -469,25 +469,43 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String getCloseMode() { return Cfg.closeMode(); }
         @JavascriptInterface public String setCloseMode(String v) { Cfg.setCloseMode(v); return Cfg.closeMode(); }
 
+        /** Codes of every app: {"Mako":{"host":..,"mother":..,"hl":bool,"ml":bool}, "Tigo":{..}, "Niko":{..}, "app":"<chosen app>"}; hl / ml = set by the admin (locked). */
         @JavascriptInterface public String codes() {
             try {
-                return new org.json.JSONObject().put("host", Codes.host(MainActivity.this))
-                        .put("mother", Codes.mother(MainActivity.this)).toString();
+                org.json.JSONObject o = new org.json.JSONObject();
+                for (String app : Codes.APPS)
+                    o.put(app, new org.json.JSONObject().put("host", Codes.host(MainActivity.this, app)).put("mother", Codes.mother(MainActivity.this, app))
+                            .put("hl", Remote.hostLocked(MainActivity.this, app)).put("ml", Remote.motherLocked(MainActivity.this, app)));
+                return o.put("app", Cfg.targetApp()).toString();
             } catch (Exception e) { return "{}"; }
         }
 
-        @JavascriptInterface public void saveCodes(String host, String mother) {
-            if (Remote.hostLocked(MainActivity.this)) host = Codes.host(MainActivity.this);      // the host code is set by the admin
-            Codes.save(MainActivity.this, host, mother);
+        /** Saves the codes typed on the Codes page: {"Mako":{"host":..,"mother":..}, "Tigo":{..}, "Niko":{..}}. Boxes the admin controls are never overwritten. */
+        @JavascriptInterface public void saveCodesAll(String json) {
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                for (String app : Codes.APPS) {
+                    org.json.JSONObject a = o.optJSONObject(app);
+                    if (a == null) continue;
+                    if (!Remote.hostLocked(MainActivity.this, app)) Codes.setHost(MainActivity.this, app, a.optString("host", ""));
+                    if (!Remote.motherLocked(MainActivity.this, app)) Codes.setMother(MainActivity.this, app, a.optString("mother", ""));
+                }
+            } catch (Exception ignored) { }
         }
 
-        // ---- Host code + sheet link set by the admin for everyone (v2.100) ----
+        /** Old single-pair call: codes of the app chosen in Settings. */
+        @JavascriptInterface public void saveCodes(String host, String mother) {
+            String app = Cfg.targetApp();
+            if (!Remote.hostLocked(MainActivity.this, app)) Codes.setHost(MainActivity.this, app, host);
+            if (!Remote.motherLocked(MainActivity.this, app)) Codes.setMother(MainActivity.this, app, mother);
+        }
 
-        /** Which fields the admin controls on this phone: {host:bool, sheet:bool, hostVal}. */
+        // ---- Host / mother codes of each app + sheet link set by the admin for everyone ----
+
+        /** What the admin controls on this phone: {sheet:bool}. (Per-app locks are in codes().) */
         @JavascriptInterface public String globalInfo() {
             try {
-                return new org.json.JSONObject().put("host", Remote.hostLocked(MainActivity.this))
-                        .put("sheet", Remote.sheetLocked(MainActivity.this)).put("hostVal", Codes.host(MainActivity.this)).toString();
+                return new org.json.JSONObject().put("sheet", Remote.sheetLocked(MainActivity.this)).toString();
             } catch (Exception e) { return "{}"; }
         }
 
@@ -503,11 +521,11 @@ public class MainActivity extends Activity {
         }
 
         /** Admin. Answer in window.onGlobalSaved(json). */
-        @JavascriptInterface public void saveGlobal(final String host, final String sheet, final String tab) {
+        @JavascriptInterface public void saveGlobal(final String codes, final String sheet, final String tab) {
             final android.content.Context app = getApplicationContext();
             new Thread(() -> {
                 String json;
-                try { json = Remote.globalSet(app, host, sheet, tab).toString(); }
+                try { json = Remote.globalSet(app, codes, sheet, tab).toString(); }
                 catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
                 sendToWeb("onGlobalSaved", json);
             }).start();

@@ -647,23 +647,35 @@ final class Remote {
     // ------------------------------------------------------------------ host code + sheet link set by the admin (v2.100)
 
     static String globalVersion(Context c) { return sp(c).getString("gv", ""); }
-    static boolean hostLocked(Context c) { return sp(c).getBoolean("glock_host", false); }
+    static boolean hostLocked(Context c) { return hostLocked(c, Cfg.targetApp()); }
+    static boolean hostLocked(Context c, String app) { return sp(c).getBoolean("gl_h_" + app.toLowerCase(), "Mako".equalsIgnoreCase(app) && sp(c).getBoolean("glock_host", false)); }
+    static boolean motherLocked(Context c, String app) { return sp(c).getBoolean("gl_m_" + app.toLowerCase(), false); }
     static boolean sheetLocked(Context c) { return sp(c).getBoolean("glock_sheet", false); }
+
+    /** Server field names: Mako host keeps the old name "host"; the others are host_tigo, host_niko, mom_mako, mom_tigo, mom_niko. */
+    static String hostField(String app) { return "Mako".equalsIgnoreCase(app) ? "host" : "host_" + app.toLowerCase(); }
+    static String motherField(String app) { return "mom_" + app.toLowerCase(); }
 
     /** Applies what the admin saved. An empty field is not managed by the admin: the user's own value stays and is unlocked. */
     static void applyGlobal(Context ctx, JSONObject g) {
         final Context c = ctx.getApplicationContext();
-        String host = g.optString("host", "").trim();
         String sheet = g.optString("sheet", "").trim();
         String tab = g.optString("tab", "").trim();
         boolean sheetChanged = false;
-        if (!host.isEmpty()) Codes.save(c, host, Codes.mother(c));
+        SharedPreferences.Editor ed = sp(c).edit();
+        for (String app : Codes.APPS) {                        // host / mother code of each app: filled and locked when the admin set it, otherwise the user's own
+            String h = g.optString(hostField(app), "").trim(), m = g.optString(motherField(app), "").trim();
+            if (!h.isEmpty()) Codes.setHost(c, app, h);
+            if (!m.isEmpty()) Codes.setMother(c, app, m);
+            ed.putBoolean("gl_h_" + app.toLowerCase(), !h.isEmpty()).putBoolean("gl_m_" + app.toLowerCase(), !m.isEmpty());
+        }
+        ed.apply();
         if (!sheet.isEmpty()) {
             String sid = Tally.parseSheetId(sheet);
             if (sid != null) { Tally.saveSheet(c, sheet, sid, tab); sheetChanged = true; } else sheet = "";
         }
         sp(c).edit().putString("gv", String.valueOf(g.optLong("v")))
-                .putBoolean("glock_host", !host.isEmpty()).putBoolean("glock_sheet", !sheet.isEmpty()).apply();
+                .putBoolean("glock_sheet", !sheet.isEmpty()).apply();
         QueueBus.changed();
         if (sheetChanged && Tally.unsentCount(c) > 0) new Thread(() -> { Tally.flush(c); QueueBus.changed(); }).start();
         toast(c, "Settings updated by the admin");
@@ -677,15 +689,21 @@ final class Remote {
         return LicenseServer.get(q);
     }
 
-    /** Admin: save host code / sheet link / tab for every user. Empty = not managed by the admin. */
-    static JSONObject globalSet(Context c, String host, String sheet, String tab) throws Exception {
+    /** Admin: save the host / mother codes of every app, the sheet link and the tab for every user. Empty = not managed by the admin.
+     *  {@code codes} = {"host":{"Mako":"..","Tigo":"..","Niko":".."},"mother":{...}}. */
+    static JSONObject globalSet(Context c, String codes, String sheet, String tab) throws Exception {
         String sh = sheet == null ? "" : sheet.trim();
         if (!sh.isEmpty() && Tally.parseSheetId(sh) == null)
             return new JSONObject().put("ok", false).put("msg", "That is not a Google Sheets link");
+        JSONObject cj = new JSONObject(codes == null || codes.isEmpty() ? "{}" : codes);
+        JSONObject hj = cj.optJSONObject("host"), mj = cj.optJSONObject("mother");
         Map<String, String> q = new LinkedHashMap<>();
         q.put("a", "r_gset");
         q.put("ak", adminKey(c));
-        q.put("host", host == null ? "" : host.trim());
+        for (String app : Codes.APPS) {
+            q.put(hostField(app), hj == null ? "" : hj.optString(app, "").trim());
+            q.put(motherField(app), mj == null ? "" : mj.optString(app, "").trim());
+        }
         q.put("sheet", sh);
         q.put("tab", tab == null ? "" : tab.trim());
         JSONObject r = LicenseServer.get(q);

@@ -593,3 +593,12 @@ if none can be read at all, for Niko the bottom-centre spot (85 % of the screen 
 ## v2.101j (Bind dialog of Tigo / Niko)
 Bind dialog ("Bind invitation code", box "Please enter the invitation code", button **Bind**): after the Mother code is pasted and verified, the button is pressed whether it is called Confirm (Mako) or Bind (Tigo / Niko).
 If the button is not readable, for Tigo / Niko the tap goes ~9 % of the screen height below the code box (so it also works with the keyboard open). RESUME recognises this dialog too.
+
+## v2.101k (fewer wrong taps, no leaving before Bind)
+* **Home detection is stricter** (Tigo / Niko): the "Start" button must be in the lower part of the screen, the screen must not be Multiple App / Clone Master itself, and Tigo needs "Free" (or a 3+ icon tab bar); only Niko accepts "Start" alone. A wrongly detected "home" made the service tap the profile spot on other screens.
+* **Bind retry** (Tigo / Niko): when a Bind step fails and the profile page is on screen, the Bind row is retried right there. The old Mako walk-back (tap bottom-left tab, Back) could tap the wrong tab / leave the app; for Tigo / Niko the Home tab is now the 2nd tab.
+
+## v2.102 (Host + Mother code for each app: Mako / Tigo / Niko)
+* **User**: Codes page now has 3 groups (Mako, Tigo, Niko), each with its own **Host code** and **Mother code** box. The floating HOST CODE / MOTHER CODE buttons and the automatic Bind step use the codes of the app chosen in Settings > Target app (the group of the selected app is marked). Codes saved before this version are kept as the Mako codes.
+* **Admin**: Admin tools > Settings for all users has 6 boxes (Host + Mother for Mako, Tigo, Niko) next to the sheet link / tab. A box that is filled is set on every user's phone and locked there ("set by the admin"); an empty box = the user's own value.
+* **Server**: replace `server/Code.gs` in Apps Script, then Deploy > Manage deployments > New version (new fields: host_tigo, host_niko, mom_mako, mom_tigo, mom_niko; `host` stays the Mako host code). Then install the new APK.

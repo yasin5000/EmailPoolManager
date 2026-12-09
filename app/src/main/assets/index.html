@@ -296,9 +296,9 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
 
 <div class="card sec" id="codes" data-t="Codes">
   <h2>Codes</h2>
-  <input class="key" id="c-host" placeholder="Host code" spellcheck="false" autocapitalize="off" autocomplete="off">
-  <input class="key" id="c-mother" placeholder="Mother code (pasted by the floating MOTHER CODE button)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">
-  <div class="actions"><button class="primary" id="c-save">Save codes</button><button class="ghost" id="c-paste">Paste to Mother</button></div>
+  <div class="hint">One Host code and one Mother code for each app. The floating tool uses the codes of the app chosen in Settings &gt; Target app.</div>
+  <div id="c-apps"></div>
+  <div class="actions"><button class="primary" id="c-save">Save codes</button></div>
   <div id="c-msg" class="hint"></div>
 </div>
 
@@ -357,7 +357,7 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
   <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
     <b>Settings for all users</b>
     <div class="hint">Whatever you save here is set on every user's phone automatically, and they cannot change it. Leave a field empty to let users use their own.</div>
-    <input class="key" id="g-host" placeholder="Host code (for all users)" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <div id="g-codes"></div>
     <input class="key" id="g-sheet" placeholder="Google Sheet link (for all users)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">
     <input class="key" id="g-tab" placeholder="Tab name (optional, default = first tab)" spellcheck="false" autocomplete="off" style="margin-top:8px">
     <div class="actions"><button class="primary" id="g-save">Save for all users</button><button class="ghost" id="g-paste">Paste link</button></div>
@@ -740,7 +740,7 @@ const N = window.Native || {  // browser preview mock
   _t:{name:'',yes:0,no:0,pending:'',unsent:0,sheet:'',tab:'',err:'',mother:0,claimed:0,balance:0},
   tally(){return JSON.stringify(this._t)},setName(n){this._t.name=n.trim()},resetTally(){this._t.yes=this._t.no=0},
   setSheet(l,t){if(l&&!/\/d\/[\w-]{20,}/.test(l))return JSON.stringify({ok:false,msg:'That is not a Google Sheets link'});this._t.sheet=l;this._t.tab=t;return '{"ok":true}'},retryUpload(){},
-  clipboard(){return ''},codes(){return JSON.stringify(this._c||{})},saveCodes(h,m){this._c={host:h,mother:m}},
+  clipboard(){return ''},codes(){return JSON.stringify(this._c||{})},saveCodes(h,m){},saveCodesAll(j){ try{ const o=JSON.parse(j),r={}; for(const k in o) r[k]={host:o[k].host,mother:o[k].mother}; this._c=r; }catch(e){} },
   requestOverlay(){},openAccessibility(){},requestNotifications(){},startOverlay(){},stopOverlay(){}};
 const $=id=>document.getElementById(id);
 let st={}, armed=false, lic={state:0}, licAt=0, licTotal=0;
@@ -1265,12 +1265,36 @@ function setBg(id){
 })();
 
 
-// ---- Codes (host / mother) ----
+// ---- Codes (host / mother, one pair per app: Mako, Tigo, Niko) ----
+window.CODE_APPS=['Mako','Tigo','Niko'];
 (function(){
-  let c={}; try{ c=JSON.parse(N.codes()||'{}'); }catch(e){}
-  $('c-host').value=c.host||''; $('c-mother').value=c.mother||'';
-  $('c-save').onclick=()=>{ N.saveCodes($('c-host').value.trim(), $('c-mother').value.trim()); $('c-msg').textContent='Saved. The floating MOTHER CODE button pastes the Mother code.'; };
-  $('c-paste').onclick=()=>{ const t=(N.clipboard()||'').trim(); if(t) $('c-mother').value=t; else $('c-msg').textContent='Clipboard is empty.'; };
+  const box=$('c-apps');
+  CODE_APPS.forEach(a=>{
+    const d=document.createElement('div'); d.style.marginTop='10px';
+    d.innerHTML='<b id="c-t-'+a+'">'+a+'</b>'
+      +'<input class="key" id="c-h-'+a+'" placeholder="'+a+' - Host code" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:6px">'
+      +'<input class="key" id="c-m-'+a+'" placeholder="'+a+' - Mother code" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:6px">'
+      +'<div class="hint" id="c-l-'+a+'" style="color:var(--ok)"></div>';
+    box.appendChild(d);
+  });
+  window.loadCodes=()=>{
+    let c={}; try{ c=JSON.parse(N.codes()||'{}'); }catch(e){}
+    CODE_APPS.forEach(a=>{
+      const x=c[a]||{}, h=$('c-h-'+a), m=$('c-m-'+a);
+      if(document.activeElement!==h) h.value=x.host||'';
+      if(document.activeElement!==m) m.value=x.mother||'';
+      h.disabled=!!x.hl; m.disabled=!!x.ml;
+      $('c-l-'+a).textContent=(x.hl||x.ml)?'🔒 '+(x.hl&&x.ml?'Host and Mother code':x.hl?'Host code':'Mother code')+' set by the admin':'';
+      $('c-t-'+a).textContent=a+(c.app===a?'  (selected app)':'');
+    });
+  };
+  window.loadCodes();
+  $('c-save').onclick=()=>{
+    const o={}; CODE_APPS.forEach(a=>{ o[a]={host:$('c-h-'+a).value.trim(), mother:$('c-m-'+a).value.trim()}; });
+    N.saveCodesAll(JSON.stringify(o));
+    $('c-msg').textContent='Saved. The floating HOST / MOTHER CODE buttons use the codes of the selected app.';
+    window.loadCodes();
+  };
 })();
 
 
@@ -2064,14 +2088,23 @@ document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.ta
   window.goBack=()=>{ if(!modal.hidden){ if(!$('xv-confirm').hidden) show('xv-list'); else closeModal(); return true; } return _gb(); };
 })();
 
-/* ---------------- Host code + sheet link set by the admin (v2.100) ---------------- */
+/* ---------------- Host / mother codes of each app + sheet link set by the admin (v2.100 / v2.102) ---------------- */
 (function(){
   const gi=()=>{ try{ return JSON.parse(N.globalInfo?N.globalInfo():'{}'); }catch(e){ return {}; } };
   const note=(after,id)=>{ let e=$(id); if(!e){ e=document.createElement('div'); e.id=id; e.className='hint'; e.style.color='var(--ok)'; after.insertAdjacentElement('afterend',e); } return e; };
+  const hf=a=>a==='Mako'?'host':'host_'+a.toLowerCase(), mf=a=>'mom_'+a.toLowerCase();
+  const gbox=$('g-codes');
+  CODE_APPS.forEach(a=>{
+    const d=document.createElement('div'); d.style.marginTop='8px';
+    d.innerHTML='<b>'+a+'</b>'
+      +'<input class="key" id="g-h-'+a+'" placeholder="'+a+' - Host code (for all users)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:6px">'
+      +'<input class="key" id="g-m-'+a+'" placeholder="'+a+' - Mother code (for all users)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:6px">';
+    gbox.appendChild(d);
+  });
   window.syncGlobal=()=>{
-    const g=gi(), h=$('c-host'), s=$('t-sheet'), tb=$('t-tab');
-    const hm=note(h,'c-hlock'), sm=note(tb,'t-slock');
-    if(g.host){ if(document.activeElement!==h) h.value=g.hostVal||''; h.disabled=true; hm.textContent='🔒 Set by the admin'; } else { h.disabled=false; hm.textContent=''; }
+    const g=gi(), s=$('t-sheet'), tb=$('t-tab');
+    const sm=note(tb,'t-slock');
+    if(window.loadCodes) window.loadCodes();
     s.disabled=tb.disabled=$('t-paste').disabled=!!g.sheet;
     sm.textContent=g.sheet?'🔒 The Google Sheet is set by the admin':'';
   };
@@ -2080,7 +2113,9 @@ document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.ta
   $('g-save').onclick=()=>{
     if(!N.saveGlobal){ gm('Only works inside the app','#f87171'); return; }
     gm('Saving…'); $('g-save').disabled=true;
-    N.saveGlobal($('g-host').value.trim(),$('g-sheet').value.trim(),$('g-tab').value.trim());
+    const codes={host:{},mother:{}};
+    CODE_APPS.forEach(a=>{ codes.host[a]=$('g-h-'+a).value.trim(); codes.mother[a]=$('g-m-'+a).value.trim(); });
+    N.saveGlobal(JSON.stringify(codes),$('g-sheet').value.trim(),$('g-tab').value.trim());
   };
   window.onGlobalSaved=r=>{
     $('g-save').disabled=false;
@@ -2090,7 +2125,10 @@ document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.ta
   window.onGlobal=r=>{
     if(!r.ok){ gm(r.msg||'Could not load the settings','#f87171'); return; }
     const g=r.g||{}, ae=document.activeElement;
-    if(ae!==$('g-host')) $('g-host').value=g.host||'';
+    CODE_APPS.forEach(a=>{
+      if(ae!==$('g-h-'+a)) $('g-h-'+a).value=g[hf(a)]||'';
+      if(ae!==$('g-m-'+a)) $('g-m-'+a).value=g[mf(a)]||'';
+    });
     if(ae!==$('g-sheet')) $('g-sheet').value=g.sheet||'';
     if(ae!==$('g-tab')) $('g-tab').value=g.tab||'';
   };
