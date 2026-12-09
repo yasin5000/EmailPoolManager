@@ -377,6 +377,12 @@ function remote_(p) {
       case 'r_smine':    return sMine_(p);       // phone: own accounts with status + balance
       case 'r_scancel':  return sCancel_(p);     // phone: owner cancels his own pending / working account (v2.87)
       case 'r_sremove':  return sRemove_(p);     // admin: remove a paid / rejected account from the admin list (v2.87)
+      case 'r_cs':       return cSend_(p);       // phone: message to the admin (v2.94 chat)
+      case 'r_cg':       return cGet_(p);        // phone: the messages of this phone (both directions)
+      case 'r_cthreads': return cThreads_(p);    // admin: every conversation with its unread count
+      case 'r_cunread':  return cUnread_(p);     // admin: only the unread count (cheap, used for the notification)
+      case 'r_cthread':  return cThread_(p);     // admin: one conversation (marks the phone's messages as read)
+      case 'r_creply':   return cReply_(p);      // admin: reply to a phone
     }
 
     return { ok: false, msg: 'Unknown action' };
@@ -972,4 +978,123 @@ function sRemove_(p) {
     return {ok: true, e: email};
   }
   return {ok: false, msg: 'Not found'};
+}
+
+
+/* ================================================================== v2.94 CHAT: user <-> admin messages
+ * Sheet "chat" (auto-created):  A id | B device | C from ('u' = user, 'a' = admin) | D text | E ts | F read ('1' = admin has read a user message)
+ * The phones poll (about every 30 s while the app is open, every ~15 min in the background) and show a notification for a new message.
+ */
+const CHAT_SHEET = 'chat';
+const CHAT_HDR = ['id', 'device', 'from', 'text', 'ts', 'read'];
+const CHAT_MAXLEN = 500;
+
+function cSheet_() { return rSheet_(CHAT_SHEET, CHAT_HDR); }
+
+function cDev_(p) {
+  const d = String(p.d || '');
+  return /^[0-9A-Za-z_-]{6,64}$/.test(d) ? d : '';
+}
+
+function cAll_() {
+  const sh = cSheet_();
+  const last = sh.getLastRow();
+  return { sh: sh, rows: last > 1 ? sh.getRange(2, 1, last - 1, 6).getValues() : [] };
+}
+
+function cMsg_(r) { return { i: String(r[0]), f: String(r[2]), t: String(r[3]), ts: Number(r[4]) || 0 }; }
+
+function cAdd_(dev, from, text) {
+  const sh = cSheet_();
+  if (sh.getLastRow() > 20000) return false;
+  const rng = sh.getRange(sh.getLastRow() + 1, 1, 1, 6);
+  rng.setNumberFormat('@');
+  rng.setValues([[Utilities.getUuid(), dev, from, text, Date.now(), '']]);
+  return true;
+}
+
+/** Phone: one message to the admin. */
+function cSend_(p) {
+  const d = cDev_(p);
+  if (!d) return { ok: false, msg: 'Bad device' };
+  const t = String(p.t || '').trim().slice(0, CHAT_MAXLEN);
+  if (!t) return { ok: false, msg: 'Empty message' };
+  const all = cAll_();
+  const now = Date.now();
+  let recent = 0;                                         // at most 20 messages per phone per 10 minutes
+  all.rows.forEach(r => { if (String(r[1]) === d && String(r[2]) === 'u' && now - (Number(r[4]) || 0) < 600000) recent++; });
+  if (recent >= 20) return { ok: false, msg: 'Too many messages - wait a few minutes' };
+  if (!cAdd_(d, 'u', t)) return { ok: false, msg: 'Chat is full' };
+  return { ok: true, now: Date.now() };
+}
+
+/** Phone: this phone's conversation. s = only messages newer than this timestamp (0 = the last 100). */
+function cGet_(p) {
+  const d = cDev_(p);
+  if (!d) return { ok: false, msg: 'Bad device' };
+  const s = Number(p.s) || 0;
+  const items = cAll_().rows.filter(r => String(r[1]) === d && (Number(r[4]) || 0) > s).map(cMsg_);
+  items.sort((a, b) => a.ts - b.ts);
+  return { ok: true, now: Date.now(), items: items.slice(-100) };
+}
+
+function cNames_() {
+  const names = {};
+  const dsh = rSheet_(DEV_SHEET, ['id', 'name', 'lastSeen', 'queue', 'ver']);
+  const dl = dsh.getLastRow();
+  if (dl > 1) dsh.getRange(2, 1, dl - 1, 6).getValues().forEach(r => { names[String(r[0])] = String(r[5] || '') || String(r[1] || ''); });
+  return names;
+}
+
+/** Admin: only how many user messages are unread, and the time of the newest one. */
+function cUnread_(p) {
+  if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  let n = 0, last = 0;
+  cAll_().rows.forEach(r => {
+    if (String(r[2]) === 'u' && String(r[5]) !== '1') { n++; last = Math.max(last, Number(r[4]) || 0); }
+  });
+  return { ok: true, unread: n, last: last };
+}
+
+/** Admin: conversations, newest activity first. */
+function cThreads_(p) {
+  if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  const names = cNames_(), map = {};
+  cAll_().rows.forEach(r => {
+    const d = String(r[1]);
+    const m = map[d] || (map[d] = { d: d, name: names[d] || '', unread: 0, ts: 0, t: '', f: '' });
+    const ts = Number(r[4]) || 0;
+    if (String(r[2]) === 'u' && String(r[5]) !== '1') m.unread++;
+    if (ts >= m.ts) { m.ts = ts; m.t = String(r[3]).slice(0, 80); m.f = String(r[2]); }
+  });
+  const items = Object.keys(map).map(k => map[k]);
+  items.sort((a, b) => (b.unread > 0) - (a.unread > 0) || b.ts - a.ts);
+  return { ok: true, now: Date.now(), items: items.slice(0, 200) };
+}
+
+/** Admin: one conversation; the phone's messages are marked as read. */
+function cThread_(p) {
+  if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  const d = cDev_(p);
+  if (!d) return { ok: false, msg: 'Bad device' };
+  const all = cAll_();
+  const items = [];
+  all.rows.forEach((r, i) => {
+    if (String(r[1]) !== d) return;
+    items.push(cMsg_(r));
+    if (String(r[2]) === 'u' && String(r[5]) !== '1') all.sh.getRange(i + 2, 6).setValue('1');
+  });
+  items.sort((a, b) => a.ts - b.ts);
+  return { ok: true, now: Date.now(), d: d, name: cNames_()[d] || '', items: items.slice(-100) };
+}
+
+/** Admin: reply to a phone (also starts a conversation). */
+function cReply_(p) {
+  if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  const d = cDev_(p);
+  if (!d) return { ok: false, msg: 'Bad device' };
+  const t = String(p.t || '').trim().slice(0, CHAT_MAXLEN);
+  if (!t) return { ok: false, msg: 'Empty message' };
+  if (!cAdd_(d, 'a', t)) return { ok: false, msg: 'Chat is full' };
+  return { ok: true, now: Date.now() };
 }

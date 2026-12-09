@@ -26,7 +26,7 @@ public class UpdateJob extends JobService {
 
     @Override public boolean onStartJob(final JobParameters params) {
         final Context app = getApplicationContext();
-        new Thread(() -> { Updater.check(app, true); jobFinished(params, false); }).start();
+        new Thread(() -> { Updater.check(app, true); Chat.poll(app); jobFinished(params, false); }).start();
         return true;
     }
 

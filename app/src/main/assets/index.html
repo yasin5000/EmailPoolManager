@@ -111,6 +111,33 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 .btn-red{background:linear-gradient(90deg,#ef4444,#f97316)}
 .actions.st{flex-wrap:wrap;align-items:stretch}.actions.st input{flex:1 1 100%;width:100%!important;box-sizing:border-box}.actions.st button{flex:1 1 22%;min-width:72px;display:inline-block!important;visibility:visible!important}.actions.st button[disabled]{opacity:.45}.actions.rj{flex-wrap:wrap}.actions.rj input{flex:1 1 100%!important}
 
+
+/* chat */
+#chat .msgs{display:flex;flex-direction:column;gap:6px;padding:4px 0 10px}
+#chat .b{max-width:82%;padding:8px 11px;border-radius:14px;font-size:14px;line-height:1.35;word-break:break-word;white-space:pre-wrap}
+#chat .b.me{align-self:flex-end;background:linear-gradient(180deg,var(--a),var(--b));color:#fff;border-bottom-right-radius:4px}
+#chat .b.them{align-self:flex-start;background:var(--card2);border:1px solid var(--line);border-bottom-left-radius:4px}
+#chat .b small{display:block;font-size:10px;opacity:.65;margin-top:3px}
+#chat .cin{position:sticky;bottom:0;display:flex;gap:8px;background:var(--bg);padding:8px 0 10px}
+#chat .cin textarea{min-height:44px;height:44px;margin:0;font:14px system-ui,sans-serif}
+#chat .th{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.badge{display:inline-block;min-width:18px;padding:1px 6px;border-radius:99px;background:#ef4444;color:#fff;font-size:11px;font-weight:700;text-align:center}
+
+/* home tiles + sections */
+.tgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.tile{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:14px 12px;border-radius:18px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(23,31,49,.64),rgba(18,24,38,.64));color:var(--tx);min-height:98px}
+.tile i{font-style:normal;font-size:28px;line-height:1.1;margin-bottom:6px}
+.tile b{font-size:14px;font-weight:700}
+.tile span{font-size:11px;color:var(--mut)}
+.tile em{position:absolute;top:10px;right:10px;font-style:normal}
+.tile.adm{border-color:#f59e0b55}
+.tile:active{transform:scale(.98)}
+.tsep{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:var(--warn);margin:4px 2px 8px}
+#main .sec{display:none}
+#main.so .sec.cur{display:block}
+#main.so #tiles,#main.so .hero,#main.so #upd,#main.so #upd-chk{display:none}
+#secbar[hidden]{display:none}
+#secbar{position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0}
 </style></head><body>
 <div id="bgwrap"><div id="photo"></div><canvas id="fx"></canvas><div id="flick"></div><div id="sweep"></div><div id="scan"></div><div id="shade"></div></div>
 <header>
@@ -129,7 +156,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="upd-msg" class="hint"></div>
 </div>
 
-<div class="card" id="lic">
+<div class="card sec" id="lic" data-t="Activation">
   <div class="lic-top"><h2>Activation</h2><span id="lic-pill" class="pill">Not activated</span></div>
   <div class="time none" id="lic-time">No active key</div>
   <div class="bar" id="lic-bar" style="display:none"><i id="lic-fill"></i></div>
@@ -144,7 +171,32 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div><div class="num" id="count">0</div><small>pairs remaining</small></div>
 </div>
 
-<div class="card">
+<div id="secbar" class="sbar" hidden><button class="ghost small" id="sec-back">← Back</button><b id="sec-title"></b><span style="width:56px"></span></div>
+
+<div id="tiles">
+  <div class="tgrid">
+    <button class="tile" data-sec="lic"><i>🔑</i><b>Activation</b><span>Key &amp; time left</span></button>
+    <button class="tile" data-sec="tool"><i>▶️</i><b>Floating tool</b><span>Start &amp; permissions</span></button>
+    <button class="tile" data-sec="addc"><i>➕</i><b>Add emails</b><span>Upload or paste</span></button>
+    <button class="tile" data-sec="queuec"><i>📋</i><b>Queue</b><span>Next pairs</span></button>
+    <button class="tile" data-sec="tally"><i>✅</i><b>YES / NO</b><span>Counter &amp; Sheet</span></button>
+    <button class="tile" data-sec="bal"><i>💰</i><b>Balance</b><span>Mother accounts</span></button>
+    <button class="tile" data-sec="codes"><i>🔐</i><b>Codes</b><span>Host &amp; Mother</span></button>
+    <button class="tile" id="chat-open"><i>💬</i><b>Message admin</b><span>Write to the admin</span><em class="cb"></em></button>
+    <button class="tile" data-sec="bgc"><i>🎨</i><b>Background</b><span>Live wallpaper</span></button>
+  </div>
+  <div id="admin-tiles" hidden>
+    <div class="tsep">Admin</div>
+    <div class="tgrid">
+      <button class="tile adm" id="t-adm-panel"><i>🛡️</i><b>Admin panel</b><span>Users &amp; balance</span></button>
+      <button class="tile adm" id="t-adm-msgs"><i>📨</i><b>User messages</b><span>Read &amp; reply</span><em class="cab"></em></button>
+      <button class="tile adm" data-sec="admin"><i>🧰</i><b>Admin tools</b><span>Send .txt, update</span></button>
+    </div>
+  </div>
+</div>
+
+
+<div class="card sec" id="tool" data-t="Floating tool">
   <h2>Floating tool</h2>
   <div class="row"><i class="dot" id="d-overlay"></i><div class="t"><b>Display over other apps</b><span>Shows the tool above every app</span></div><button class="ghost small" id="b-overlay">Allow</button></div>
   <div class="row"><i class="dot" id="d-a11y"></i><div class="t"><b>Accessibility (for PASTE)</b><span>Lets PASTE fill the focused field</span></div><button class="ghost small" id="b-a11y">Enable</button></div>
@@ -152,7 +204,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div style="margin-top:12px"><button id="toggle" class="primary">Start floating tool</button></div>
 </div>
 
-<div class="card" id="codes">
+<div class="card sec" id="codes" data-t="Codes">
   <h2>Codes</h2>
   <input class="key" id="c-host" placeholder="Host code" spellcheck="false" autocapitalize="off" autocomplete="off">
   <input class="key" id="c-mother" placeholder="Mother code (pasted by the floating MOTHER CODE button)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">
@@ -160,7 +212,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="c-msg" class="hint"></div>
 </div>
 
-<div class="card" id="tally">
+<div class="card sec" id="tally" data-t="YES / NO counter">
   <h2>YES / NO counter &amp; Google Sheet</h2>
   <div class="tcount"><div><b id="t-yes">0</b><small>YES</small></div><div><b id="t-no">0</b><small>NO</small></div><div><b id="t-pend">–</b><small>Pending</small></div></div>
   <input class="key" id="t-name" placeholder="Name (whose account this is — saved to the sheet with every YES)" maxlength="30" autocomplete="off">
@@ -172,7 +224,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="t-msg" class="hint"></div>
 </div>
 
-<div class="card" id="bal">
+<div class="card sec" id="bal" data-t="Balance">
   <h2>Mother accounts &amp; Balance</h2>
   <div class="tcount"><div><b id="b-mother">0</b><small>Mother accounts</small></div><div><b id="b-claimed">0</b><small>Paid</small></div><div><b id="b-bal">0</b><small>Balance</small></div></div>
   <div class="hint" id="b-detail"></div>
@@ -181,7 +233,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. The admin sets its status: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (amount added to your balance) or <b>Rejected</b> (with a reason). If you pressed YES by mistake you can <b>Cancel</b> the account on the <i>balance &amp; account status</i> page until it is Paid or Rejected.</div>
 </div>
 
-<div class="card">
+<div class="card sec" id="addc" data-t="Add emails">
   <h2>Add email : password pairs</h2>
   <button class="primary" id="upload">Upload .txt file</button>
   <input type="file" id="file" accept=".txt,text/plain" style="display:none">
@@ -192,17 +244,18 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <div id="msg"></div>
 </div>
 
-<div class="card" id="adlogin" style="display:none">
+<div class="card sec" id="adlogin" data-t="Admin login" style="display:none">
   <h2>Admin login</h2>
   <input class="key" id="ad-key" type="password" placeholder="Admin password" spellcheck="false" autocapitalize="off" autocomplete="off">
   <div class="actions"><button class="primary" id="ad-login">Login</button><button class="ghost" id="ad-cancel">Cancel</button></div>
   <div id="ad-lmsg" class="hint"></div>
 </div>
 
-<div class="card" id="admin" style="display:none">
+<div class="card sec" id="admin" data-t="Admin tools" style="display:none">
   <h2>Admin: send .txt to users</h2>
   <div class="actions"><button class="primary" id="ad-load">Load users</button><button class="ghost" id="ad-lock">Lock admin</button></div>
   <div class="actions"><button class="primary" id="m-open">Open Admin panel (users, balance, mother accounts)</button></div>
+  <div class="actions"><button class="primary" id="chat-admin-open">💬 User messages <span id="chat-abadge"></span></button></div>
   <div id="ad-list"></div>
   <div id="ad-msg" class="hint"></div>
   <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
@@ -215,14 +268,14 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   </div>
 </div>
 
-<div class="card">
+<div class="card sec" id="queuec" data-t="Queue">
   <div class="hd"><h2>Queue (next 100)</h2><button class="ghost small" id="clear">Clear all</button></div>
   <div class="hint" id="cur" style="margin:6px 0 8px"></div>
   <button class="ghost" id="skip" style="width:100%;margin-bottom:8px" hidden>⏭ Skip this mail (remove it and use the next one)</button>
   <ul id="list"></ul>
 </div>
 
-<div class="card">
+<div class="card sec" id="bgc" data-t="Live background">
   <h2>Live background</h2>
   <div id="chips"></div>
   <button class="ghost" id="peek" style="width:100%;margin-top:12px">👁 Preview full screen</button>
@@ -230,6 +283,16 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 </div>
 
 </div><!-- /main -->
+
+<div id="chat" hidden>
+  <div class="sbar"><button class="ghost small" id="c-back">← Back</button><b id="c-title">Message admin</b><button class="ghost small" id="c-refresh">Refresh</button></div>
+  <div id="c-threads" hidden></div>
+  <div id="c-conv" hidden>
+    <div class="msgs" id="c-msgs"></div>
+    <div id="c-msg" class="hint"></div>
+    <div class="cin"><textarea id="c-in" maxlength="500" placeholder="Write a message…"></textarea><button class="primary" id="c-send" style="width:auto;padding:0 16px">Send</button></div>
+  </div>
+</div>
 
 <div id="myacc" hidden>
   <div class="sbar"><button class="ghost small" id="my-back">← Back</button><b>My balance</b><button class="ghost small" id="my-refresh">Refresh</button></div>
@@ -425,14 +488,14 @@ $('t-paste').onclick=()=>{ const c=N.clipboard(); if(c) $('t-sheet').value=c.tri
   const msg=(t,c)=>{ $('ad-msg').style.color=c||'var(--mut)'; $('ad-msg').textContent=t; };
   const lmsg=(t,c)=>{ $('ad-lmsg').style.color=c||'var(--mut)'; $('ad-lmsg').textContent=t; };
   let verifying=false;                       // true while a login attempt / silent re-check is waiting for the server
-  const showAdmin=on=>{ $('admin').style.display=on?'':'none'; if(on) $('adlogin').style.display='none'; };
+  const showAdmin=on=>{ $('admin').style.display=on?'':'none'; if(on) $('adlogin').style.display='none'; $('admin-tiles').hidden=!on; if(window.closeSec && (on || window.curSec()==='admin')) window.closeSec(); };
   // Hidden door: tap the "Email Pool" title 5 times quickly to open the admin login.
   let taps=0, tapT=0;
   document.querySelector('header h1').addEventListener('click',()=>{
     const n=Date.now(); taps = (n-tapT<2000) ? taps+1 : 1; tapT=n;
-    if(taps>=5){ taps=0; if($('admin').style.display==='none'){ $('adlogin').style.display=''; $('ad-key').value=''; lmsg(''); $('ad-key').focus(); } }
+    if(taps>=5){ taps=0; if($('admin').style.display==='none'){ $('adlogin').style.display=''; $('ad-key').value=''; lmsg(''); window.openSec('adlogin'); $('ad-key').focus(); } }
   });
-  $('ad-cancel').onclick=()=>{ $('adlogin').style.display='none'; $('ad-key').value=''; };
+  $('ad-cancel').onclick=()=>{ $('adlogin').style.display='none'; $('ad-key').value=''; window.closeSec(); };
   $('ad-login').onclick=()=>{
     const k=$('ad-key').value.trim(); if(!k){ lmsg('Type the admin password','#f87171'); return; }
     N.saveAdminKey(k); verifying=true; lmsg('Checking…'); N.loadUsers();
@@ -1173,4 +1236,123 @@ $('set-reset').onclick=()=>{
   if(!resetArm){ resetArm=setTimeout(()=>{ resetArm=0; b.textContent='Reset all'; },3000); b.textContent='Tap again to reset'; return; }
   clearTimeout(resetArm); resetArm=0; b.textContent='Reset all'; N.resetCfg(); buildSettings();
 };
+
+/* ---------------- Home tiles: every feature in its own card ---------------- */
+(function(){
+  const main=$('main'); let cur='';
+  window.curSec=()=>cur;
+  window.openSec=id=>{
+    const el=$(id); if(!el) return;
+    document.querySelectorAll('#main .sec.cur').forEach(e=>e.classList.remove('cur'));
+    el.classList.add('cur'); cur=id; main.classList.add('so');
+    $('secbar').hidden=false; $('sec-title').textContent=el.dataset.t||'';
+    window.scrollTo(0,0);
+  };
+  window.closeSec=()=>{
+    document.querySelectorAll('#main .sec.cur').forEach(e=>e.classList.remove('cur'));
+    cur=''; main.classList.remove('so'); $('secbar').hidden=true; window.scrollTo(0,0);
+  };
+  document.querySelectorAll('.tile[data-sec]').forEach(b=>b.onclick=()=>window.openSec(b.dataset.sec));
+  $('sec-back').onclick=window.closeSec;
+  $('t-adm-panel').onclick=()=>$('m-open').click();
+  $('t-adm-msgs').onclick=()=>$('chat-admin-open').click();
+  // phone Back button: close the open page / card step by step; false = nothing to close (the app may exit)
+  window.goBack=()=>{
+    const pages=[['chat','c-back'],['myacc','my-back'],['mothers','m-back'],['settings','set-back']];
+    for(const [id,btn] of pages){ if(!$(id).hidden){ $(btn).click(); return true; } }
+    if(cur){ window.closeSec(); return true; }
+    return false;
+  };
+})();
+
+/* ---------------- Chat: user <-> admin ---------------- */
+(function(){
+  if(!N.chatLoad) return;
+  const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  let mode='user', dev='', from='main', timer=0, lastCount=-1, viaThreads=false;
+  const hhmm=ts=>{ const d=new Date(ts), n=new Date(); const t=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); return d.toDateString()===n.toDateString()?t:d.toLocaleDateString([], {day:'numeric',month:'short'})+' '+t; };
+  const cmsg=(t,c)=>{ const e=$('c-msg'); e.textContent=t||''; e.style.color=c||''; };
+  const badge=()=>{
+    let u=0,a=0; try{ u=N.chatUnread(); a=N.chatAdminUnread(); }catch(e){}
+    document.querySelectorAll('.cb').forEach(e=>e.innerHTML=u>0?'<span class="badge">'+u+'</span>':'');
+    document.querySelectorAll('.cab').forEach(e=>e.innerHTML=a>0?'<span class="badge">'+a+'</span>':'');
+  };
+  window.chatBadge=badge; badge(); setInterval(badge,5000);
+  const showPage=on=>{
+    if(on){ from=!$('mothers').hidden?'mothers':'main'; $('main').hidden=true; $('mothers').hidden=true; $('chat').hidden=false; }
+    else { $('chat').hidden=true; $(from).hidden=false; clearInterval(timer); timer=0; try{ N.chatViewing(false); }catch(e){} badge(); }
+    if(on){ try{ N.chatViewing(true); }catch(e){} }
+    window.scrollTo(0,0);
+  };
+  const refresh=()=>{
+    if($('chat').hidden) return;
+    if(mode==='user') N.chatLoad();
+    else if(dev) N.chatThread(dev);
+    else N.chatThreads();
+  };
+  const startTimer=()=>{ clearInterval(timer); timer=setInterval(refresh,5000); };
+  const draw=(items,mineFrom)=>{
+    const box=$('c-msgs'); const atBottom=lastCount<0 || (window.innerHeight+window.scrollY>=document.body.scrollHeight-80);
+    box.textContent='';
+    if(!items.length){ box.innerHTML='<div class="empty">No messages yet</div>'; }
+    items.forEach(m=>{ const b=document.createElement('div'); b.className='b '+(m.f===mineFrom?'me':'them'); b.innerHTML=esc(m.t)+'<small>'+hhmm(m.ts)+'</small>'; box.appendChild(b); });
+    if(items.length!==lastCount && atBottom) window.scrollTo(0,document.body.scrollHeight);
+    lastCount=items.length;
+  };
+  const openUser=()=>{ mode='user'; dev=''; lastCount=-1; showPage(true); $('c-title').textContent='Message admin'; $('c-threads').hidden=true; $('c-conv').hidden=false; cmsg(''); N.chatLoad(); startTimer(); };
+  const openThread=(d,name,fromList)=>{ mode='admin'; dev=d; lastCount=-1; viaThreads=!!fromList; if($('chat').hidden) showPage(true); $('c-title').textContent=name||'Chat'; $('c-threads').hidden=true; $('c-conv').hidden=false; cmsg(''); N.chatThread(d); startTimer(); };
+  const openThreads=()=>{ mode='admin'; dev=''; viaThreads=false; if($('chat').hidden) showPage(true); $('c-title').textContent='User messages'; $('c-conv').hidden=true; $('c-threads').hidden=false; $('c-threads').innerHTML='<div class="empty">Loading…</div>'; N.chatThreads(); startTimer(); };
+  window.openChatFor=(d,name)=>openThread(d,name,false);        // from the Admin panel: message this phone
+  $('chat-open').onclick=openUser;
+  $('chat-admin-open').onclick=openThreads;
+  $('c-refresh').onclick=refresh;
+  $('c-back').onclick=()=>{
+    if(mode==='admin' && dev && viaThreads){ openThreads(); return; }
+    showPage(false);
+  };
+  const send=()=>{
+    const t=$('c-in').value.trim(); if(!t) return;
+    $('c-send').disabled=true; cmsg('Sending…');
+    if(mode==='user') N.chatSend(t); else N.chatReply(dev,t);
+  };
+  $('c-send').onclick=send;
+  const sent=r=>{ $('c-send').disabled=false; if(r.ok){ $('c-in').value=''; cmsg(''); lastCount=-1; refresh(); } else cmsg(r.msg||'Could not send','#f87171'); };
+  window.onChatSent=sent; window.onChatReplied=sent;
+  window.onChat=r=>{ if(mode!=='user') return; if(!r.ok){ cmsg(r.msg||'Error','#f87171'); return; } cmsg(''); draw(r.items||[],'u'); };
+  window.onChatThread=r=>{ if(mode!=='admin'||!dev) return; if(!r.ok){ cmsg(r.msg||'Error','#f87171'); return; } cmsg(''); if(r.name) $('c-title').textContent=r.name; draw(r.items||[],'a'); };
+  window.onChatThreads=r=>{
+    if(mode!=='admin'||dev) return;
+    const box=$('c-threads'); box.textContent='';
+    if(!r.ok){ box.innerHTML='<div class="card"><div class="empty">'+esc(r.msg||'Error')+'</div></div>'; return; }
+    const items=r.items||[];
+    if(!items.length){ box.innerHTML='<div class="card"><div class="empty">No messages yet. Open a phone in the Admin panel and tap Message to write first.</div></div>'; return; }
+    const card=document.createElement('div'); card.className='card';
+    items.forEach(t=>{
+      const row=document.createElement('div'); row.className='th';
+      row.innerHTML='<div style="min-width:0"><b>'+esc(t.name||t.d)+'</b><div class="hint" style="margin:2px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(t.f==='a'?'You: ':'')+esc(t.t)+'</div></div>'
+        +'<div style="text-align:right;white-space:nowrap"><div class="hint" style="margin:0">'+hhmm(t.ts)+'</div>'+(t.unread?'<span class="badge">'+t.unread+'</span>':'')+'</div>';
+      row.onclick=()=>openThread(t.d,t.name||t.d,true);
+      card.appendChild(row);
+    });
+    box.appendChild(card);
+  };
+  document.addEventListener('visibilitychange',()=>{ try{ N.chatViewing(!document.hidden && !$('chat').hidden); }catch(e){} if(!document.hidden) refresh(); });
+  // notification tap
+  const openFromNotif=()=>{ let w=''; try{ w=N.takeOpenChat(); }catch(e){} if(w==='admin'){ if(!$('chat').hidden) return; if($('admin').style.display==='none') { /* admin not logged in on this phone */ openUser(); } else openThreads(); } else if(w==='user'){ if($('chat').hidden) openUser(); } };
+  window.onOpenChat=openFromNotif;
+  openFromNotif();
+  // Admin panel: a Message button on each phone (added after the list is drawn)
+  const hook=()=>{
+    const ul=$('u-list'); if(!ul) return;
+    new MutationObserver(()=>{
+      ul.querySelectorAll('.card[data-d]').forEach(c=>{
+        const rn=c.querySelector('.rn'); if(!rn || rn.querySelector('.chb')) return;
+        const b=document.createElement('button'); b.className='ghost small chb'; b.textContent='💬 Message';
+        const nm=(c.querySelector('b')||{}).textContent||'';
+        b.onclick=()=>openChatFor(c.dataset.d, nm); rn.appendChild(b);
+      });
+    }).observe(ul,{childList:true});
+  };
+  hook();
+})();
 </script></body></html>

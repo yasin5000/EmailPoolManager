@@ -499,3 +499,16 @@ Settings > **Target app**: Mako (default), Tigo or Niko. PLAY searches, clones a
 ## v2.93 (CLEAR APP DATA)
 New floating button **CLEAR APP DATA** (bottom). Tap once -> "SURE? clear <app> data", tap again within 4 s -> opens App info of the clone app chosen in
 Settings (Multiple App / Clone Master), presses Storage > Clear data > OK, then goes Home. This wipes every clone / login inside that app. Not available while PLAY runs (press STOP first).
+
+## v2.94 (Chat: user <-> admin, with notifications)
+* **User**: main page > **Message admin** > write and Send. The admin's reply comes as a notification ("Message from admin"); tapping it opens the chat.
+* **Admin** (logged in via the 5-tap Admin login): Admin card > **User messages** = list of conversations (unread badge, newest first); tap one to read and reply.
+  In the Admin panel every phone also has a **Message** button to write first.
+* How it works: no push service. Phones check about every 30 s while the app is open and about every 15 min in the background (UpdateJob). Opening the chat marks messages as read.
+  Limits: 500 characters per message, 20 messages per phone per 10 minutes.
+* **Server**: replace Code.gs in Apps Script, then Deploy > Manage deployments > New version. New actions: r_cs, r_cg, r_cthreads, r_cunread, r_cthread, r_creply. Sheet "chat" is created automatically.
+
+## v2.95 (Home = icon cards)
+Home now shows a grid of icon cards (Activation, Floating tool, Add emails, Queue, YES / NO, Balance, Codes, Message admin, Background). Tap one to open only that feature; the phone Back button
+(or the Back bar) returns to the grid. The admin cards (Admin panel, User messages, Admin tools) are in a separate "Admin" row that stays hidden for everyone until the admin logs in
+(tap the "Email Pool" title 5 times, as before); Lock admin hides them again.

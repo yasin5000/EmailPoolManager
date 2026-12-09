@@ -96,12 +96,34 @@ public class MainActivity extends Activity {
         setContentView(web);
         web.loadUrl("file:///android_asset/index.html");
         handleUpdateIntent(getIntent());
+        handleChatIntent(getIntent());
     }
 
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
         setIntent(i);
         handleUpdateIntent(i);
+        handleChatIntent(i);
+    }
+
+    /** Phone Back: the page closes its open card / page first; only when there is none the app goes back as usual. */
+    @Override public void onBackPressed() {
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("(window.goBack&&window.goBack())===true", value -> {
+            if (!"true".equals(value)) super.onBackPressed();
+        });
+    }
+
+    private String pendingChat = "";
+
+    /** Notification tapped ("Message from admin"): open the chat page. */
+    private void handleChatIntent(Intent i) {
+        if (i == null) return;
+        String w = i.getStringExtra(Chat.EXTRA_CHAT);
+        if (w == null || w.isEmpty()) return;
+        i.removeExtra(Chat.EXTRA_CHAT);
+        pendingChat = w;
+        sendToWeb("onOpenChat", "\"" + w + "\"");           // page already loaded; otherwise the page asks via takeOpenChat()
     }
 
     /** Notification tapped ("Update available"): start the one-click update. */
@@ -477,6 +499,57 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String adminKey() { return Remote.adminKey(MainActivity.this); }
 
         @JavascriptInterface public void saveAdminKey(String k) { Remote.saveAdminKey(MainActivity.this, k); }
+
+        // ---- Chat (user <-> admin) ----
+        @JavascriptInterface public String takeOpenChat() { String w = pendingChat; pendingChat = ""; return w; }
+        @JavascriptInterface public void chatViewing(boolean v) { Chat.setViewing(v); }
+        @JavascriptInterface public int chatUnread() { return Chat.unread(getApplicationContext()); }
+        @JavascriptInterface public int chatAdminUnread() { return Chat.adminUnread(getApplicationContext()); }
+        /** Answer in window.onChat(json). */
+        @JavascriptInterface public void chatLoad() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Chat.load(app).toString(); } catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onChat", json);
+            }).start();
+        }
+        /** Answer in window.onChatSent(json). */
+        @JavascriptInterface public void chatSend(final String text) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Chat.send(app, text).toString(); } catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection - try again\"}"; }
+                sendToWeb("onChatSent", json);
+            }).start();
+        }
+        /** Admin. Answer in window.onChatThreads(json). */
+        @JavascriptInterface public void chatThreads() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Chat.threads(app).toString(); } catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onChatThreads", json);
+            }).start();
+        }
+        /** Admin. Answer in window.onChatThread(json). */
+        @JavascriptInterface public void chatThread(final String dev) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Chat.thread(app, dev).toString(); } catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onChatThread", json);
+            }).start();
+        }
+        /** Admin. Answer in window.onChatReplied(json). */
+        @JavascriptInterface public void chatReply(final String dev, final String text) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Chat.reply(app, dev, text).toString(); } catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection - try again\"}"; }
+                sendToWeb("onChatReplied", json);
+            }).start();
+        }
 
         /** Answer arrives in window.onUsers(json). */
         @JavascriptInterface public void loadUsers() {

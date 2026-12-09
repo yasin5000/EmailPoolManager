@@ -49,6 +49,7 @@ final class Remote {
         flushMothers(app);                                      // YES emails the admin has not received yet
         mine(app);                                              // claimed mother accounts + balance
         myAccounts(app);                                        // accounts with status (pending / working / paid / rejected) + balance
+        Chat.poll(app);                                         // new admin reply (user) / new user message (admin) -> notification
         int total = 0;
         try {
             for (int round = 0; round < 20; round++) {
