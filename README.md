@@ -606,3 +606,9 @@ If the button is not readable, for Tigo / Niko the tap goes ~9 % of the screen h
 ## v2.103 (floating tool no longer blocks the automatic taps)
 The floating tool now has many buttons and covers a big part of the screen, so an automatic tap / swipe that landed under it hit one of ITS buttons (PLAY, STOP, RESUME ...) instead of the app.
 Every automatic gesture now goes through `dispatchG`: for the length of the gesture the tool stays visible but is touch-through (`FLAG_NOT_TOUCHABLE`), then it is touchable again. The tool can stay open and the service can tap anywhere on the screen.
+
+## v2.104 (the app can be anywhere in Multiple App's list)
+Multiple App's clone list is no longer assumed to have the app at the bottom:
+* the highest existing clone number is taken from the whole list (scanned while scrolling down);
+* the NEW clone is the one with a higher number wherever it is on screen (top, middle, bottom); if it is not visible the list is scrolled down to the bottom and then back up to the top, and looked at again;
+* re-opening the SAME clone, and the app row in the search results, are searched the same way (down, then up).

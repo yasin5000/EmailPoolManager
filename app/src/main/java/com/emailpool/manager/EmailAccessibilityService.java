@@ -213,7 +213,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ---- long clone lists: the newest clone is far below the screen, so scroll to the bottom and pick the highest number
 
     private String cSig;
-    private int cSame, cSwipes, maxBefore, rescans;
+    private int cSame, cSwipes, maxBefore, rescans, scanMax;
+    private boolean scrollUp;          // clone-list scan direction: false = down, true = up (the app may be anywhere in the list)
 
     private void resetListScroll() { cSig = null; cSame = 0; cSwipes = 0; }
 
@@ -240,13 +241,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             int area = r.width() * r.height();
             if (area > bestArea) { bestArea = area; best = n; }
         }
-        if (best != null) done = best.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+        if (best != null) done = best.performAction(scrollUp ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
         if (!done) {                                                   // no scroll action: real swipe up
             try {
                 android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
                 android.graphics.Path path = new android.graphics.Path();
-                path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_from"));
-                path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_to"));
+                path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct(scrollUp ? "list_to" : "list_from"));
+                path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct(scrollUp ? "list_from" : "list_to"));
                 dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                         new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(300))).build(), null, null);
             } catch (Exception ignored) { }
@@ -379,6 +380,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void runClone(final String label, final String pkg, final Done done, final int reuse, final int startStep) {
         if (pkg != null) cloneAppPkg = pkg;
+        scanMax = 0; scrollUp = false;
         final int token = ++findToken;
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
@@ -455,8 +457,12 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (onSearch) { step = 1; return false; }
                 if (masterMode) {                                // Clone Master: whatever page opened (list, "Go to install", ad ...), tap the + at once
                     if (hasScrollable(all) && !masterAddScreen(all, cur)) { if (!scrollListTick(all)) return false; }   // real list: go to the bottom so the highest clone number is known; plain page: no wait
-                } else if (!scrollListTick(all)) return false;   // scroll to the bottom first, so we know the highest clone number
-                maxBefore = masterMode ? masterBadgeMax(all, cur) : maxCloneNumber(all, label);
+                } else {                                         // scroll to the bottom first, remembering the highest clone number seen on the way (the list may be longer than the screen)
+                    scanMax = Math.max(scanMax, maxCloneNumber(all, label));
+                    if (!scrollListTick(all)) return false;
+                }
+                maxBefore = masterMode ? masterBadgeMax(all, cur) : Math.max(scanMax, maxCloneNumber(all, label));
+                scanMax = 0; scrollUp = false;
                 if (masterMode) beforeSig = masterSig(all, cur);
                 resetListScroll(); rescans = 0;
                 tapPlus(all);
@@ -499,7 +505,12 @@ public class EmailAccessibilityService extends AccessibilityService {
                         if (!cur.equals(String.valueOf(h.getPackageName())) || !h.isVisibleToUser() || hb.top < getResources().getDisplayMetrics().heightPixels * 0.12f) it.remove();
                     }
                 }
-                if (hit.isEmpty()) { if (++tries > 10) { toast(label + " not found in the list"); done.run(false); return true; } return false; }
+                if (hit.isEmpty()) {
+                    if (tries >= 2 && hasScrollable(all) && scrollListTick(all)) { scrollUp = !scrollUp; resetListScroll(); }   // not on screen: look further down, then back up
+                    if (++tries > 30) { toast(label + " not found in the list"); done.run(false); return true; }
+                    return false;
+                }
+                scrollUp = false; resetListScroll();
                 clickNode(hit.get(0));
                 tries = 0; step = 3;
                 return false;
@@ -565,6 +576,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                     for (AccessibilityNodeInfo c : cloneItems(all, label)) if (cloneNumber(c) == reuseNo) { hit = c; break; }
                     if (hit == null) {
                         if (!scrollListTick(all)) return false;       // not on screen yet: keep scrolling
+                        if (!scrollUp) { scrollUp = true; resetListScroll(); return false; }   // bottom reached: look upwards too
+                        scrollUp = false;
                         int mx = maxCloneNumber(all, label);          // bottom reached and not seen: the newest clone is the one we made
                         int top = Integer.MIN_VALUE; android.graphics.Rect rr = new android.graphics.Rect();
                         for (AccessibilityNodeInfo c : cloneItems(all, label)) { if (cloneNumber(c) != mx) continue; c.getBoundsInScreen(rr); if (rr.top >= top) { top = rr.top; hit = c; } }
@@ -578,22 +591,21 @@ public class EmailAccessibilityService extends AccessibilityService {
                     return false;
                 }
                 if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
-                if (!scrollListTick(all)) return false;          // not at the bottom yet: keep scrolling
-                int maxNow = maxCloneNumber(all, label);
-                if (maxNow <= maxBefore) {                       // new clone not listed yet (still being created): look again
-                    if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }
+                AccessibilityNodeInfo pickNode = null;
+                int maxNow = maxBefore;
+                for (AccessibilityNodeInfo c : cloneItems(all, label)) {      // the new clone has the highest number: it can be anywhere in the list (top, middle, bottom)
+                    int cn = cloneNumber(c);
+                    if (cn > maxNow) { maxNow = cn; pickNode = c; }
+                }
+                if (pickNode == null) {                                       // not on screen: scroll down to the bottom, then back up to the top, then look again
+                    if (!scrollListTick(all)) return false;
+                    if (!scrollUp) { scrollUp = true; resetListScroll(); return false; }
+                    scrollUp = false;
+                    if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }   // still being created: look again
                     resetListScroll();
                     return false;
                 }
-                AccessibilityNodeInfo pickNode = null;
-                int pickTop = Integer.MIN_VALUE;
-                android.graphics.Rect r = new android.graphics.Rect();
-                for (AccessibilityNodeInfo c : cloneItems(all, label)) {
-                    if (cloneNumber(c) != maxNow) continue;
-                    c.getBoundsInScreen(r);
-                    if (r.top >= pickTop) { pickTop = r.top; pickNode = c; }
-                }
-                if (pickNode == null) { resetListScroll(); return false; }
+                scrollUp = false;
                 clickNode(pickNode);
                 lastCloneNo = maxNow;
                 toast("Opened new " + label + " clone (" + maxNow + ")");
