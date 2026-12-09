@@ -41,6 +41,17 @@ function doPost(e) {
     try { return out_(handleUpdatePost_(e)); }
     catch (err) { return out_({ ok: false, code: 'error', msg: String(err) }); }
   }
+  if (String(((e && e.parameter) || {}).a || '') === 'r_push') {          // v2.98: big chunks by POST (fewer calls for long lists)
+    try {
+      const q = {}; Object.keys(e.parameter).forEach(k => { q[k] = e.parameter[k]; });
+      q.t = String((e.postData && e.postData.contents) || '');
+      return out_(remote_(q));
+    } catch (err) { return out_({ ok: false, msg: String(err) }); }
+  }
+  if (String(((e && e.parameter) || {}).a || '') === 'r_bulk') {          // v2.97: bulk status update from the admin phone
+    try { const r = withLock_(() => sBulk_(e.parameter, String((e.postData && e.postData.contents) || ''))); cClear_(); return out_(r); }
+    catch (err) { return out_({ ok: false, msg: String(err) }); }
+  }
   let req;
   try { req = JSON.parse(e.postData.contents); }
   catch (err) { return out_({ ok: false, code: 'bad', msg: 'Bad request' }); }
@@ -255,25 +266,39 @@ function remote_(p) {
     case 'r_cthread':  return cThread_(p);     // admin: one conversation (marks the phone's messages as read)
     case 'r_creply':   return cReply_(p);      // admin: reply to a phone
   }
-  return withLock_(() => {
+  const runner = LOCKLESS_[a] ? (f => f()) : withLock_;       // v2.97: read-only actions never wait for the global lock
+  const result = runner(() => {
     const now = Date.now();
 
     // ---------- user phone: register, get its license state + download what the admin sent
     if (a === 'r_pull') {
       const dev = String(p.d || '');
       if (!/^[0-9A-Za-z_-]{6,64}$/.test(dev)) return { ok: false, msg: 'Bad device' };
-      const mine = load_(sheet_()).filter(k => k.deviceId === dev && !k.revoked);   // keys / grants of this phone
-
-      const dsh = rSheet_(DEV_SHEET, ['id', 'name', 'lastSeen', 'queue', 'ver']);
-      const dl = dsh.getLastRow();
-      const rec = [dev, String(p.n || '').slice(0, 60), now, Number(p.q) || 0, String(p.v || '').slice(0, 20)];
-      let at = -1;
-      if (dl > 1) {
-        const ids = dsh.getRange(2, 1, dl - 1, 1).getValues();
-        for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === dev) { at = i + 2; break; }
+      const cache = CacheService.getScriptCache();
+      let lic = null;
+      const lc = cache.get('lic:' + dev);                  // keys / grants of this phone (cached 20 s)
+      if (lc) { try { lic = JSON.parse(lc); } catch (e) { lic = null; } }
+      if (!lic) {
+        lic = load_(sheet_()).filter(k => k.deviceId === dev && !k.revoked).slice(0, 12).map(k => ({ id: k.id, exp: k.expires }));
+        cache.put('lic:' + dev, JSON.stringify(lic), 20);
       }
-      if (at > 0) dsh.getRange(at, 1, 1, 5).setValues([rec]);
-      else if (dl < 3000) dsh.appendRow(rec);
+      const mine = lic;
+
+      const dname = String(p.n || '').slice(0, 60), dq = Number(p.q) || 0, dver = String(p.v || '').slice(0, 20);
+      const dkey = dname + '|' + dq + '|' + dver;
+      if (cache.get('ds:' + dev) !== dkey) {               // write the device row only when something changed, or once a minute
+        const dsh = rSheet_(DEV_SHEET, ['id', 'name', 'lastSeen', 'queue', 'ver']);
+        const dl = dsh.getLastRow();
+        const rec = [dev, dname, now, dq, dver];
+        let at = -1;
+        if (dl > 1) {
+          const ids = dsh.getRange(2, 1, dl - 1, 1).getValues();
+          for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === dev) { at = i + 2; break; }
+        }
+        if (at > 0) dsh.getRange(at, 1, 1, 5).setValues([rec]);
+        else if (dl < 3000) dsh.appendRow(rec);
+        cache.put('ds:' + dev, dkey, 60);
+      }
 
       const items = [];
       if (mine.length) {                                   // only phones with access get files
@@ -285,8 +310,7 @@ function remote_(p) {
             if (String(rows[j][1]) === dev) items.push({ id: String(rows[j][0]), t: String(rows[j][2]) });
         }
       }
-      return { ok: true, now: now, items: items,
-               lic: mine.slice(0, 12).map(k => ({ id: k.id, exp: k.expires })) };
+      return { ok: true, now: now, items: items, lic: mine };
     }
 
     // ---------- user phone: it saved the chunks, delete them from the inbox
@@ -420,7 +444,13 @@ function remote_(p) {
 
     return { ok: false, msg: 'Unknown action' };
   });
+  if (!LOCKLESS_[a]) cClear_();                                // a write happened: forget the cached totals / ledger
+  return result;
 }
+
+const LOCKLESS_ = { r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1 };
+
+function cClear_() { try { CacheService.getScriptCache().removeAll(['tot', 'led']); } catch (e) {} }
 
 /* ------------------------------------------------------------------ admin side (keygen.html) */
 
@@ -706,6 +736,14 @@ function rLS_(ss) {
 function rZero_() { return {total: 0, claimed: 0, earned: 0, adj: 0, paid: 0}; }
 
 function rLedger_() {
+  var cc = CacheService.getScriptCache(), hit = cc.get('led');
+  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  var out = rLedgerRead_();
+  try { cc.put('led', JSON.stringify(out), 20); } catch (e) {}
+  return out;
+}
+
+function rLedgerRead_() {
   var sh = rLS_(rSS_());
   var last = sh.getLastRow();
   var rows = last > 1 ? sh.getRange(2, 1, last - 1, 5).getValues() : [];
@@ -720,6 +758,14 @@ function rLedger_() {
  *    mothers tab any more (old-style claim that removed the row). Status "paid" lines (row stays) and "undo" lines
  *    are not counted again. */
 function rTotals_() {
+  var cc = CacheService.getScriptCache(), hit = cc.get('tot');
+  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  var m = rTotalsCalc_();
+  try { cc.put('tot', JSON.stringify(m), 20); } catch (e) {}
+  return m;
+}
+
+function rTotalsCalc_() {
   var map = {};
   function g(d) { return map[d] || (map[d] = rZero_()); }
   var ms = rMS_(rSS_());
@@ -781,6 +827,7 @@ function rBAdj_(p) {
   if (!d) return {ok: false, msg: 'No phone'};
   if (isNaN(v) || v === 0 || Math.abs(v) > 1000000) return {ok: false, msg: 'Bad amount'};
   rLS_(rSS_()).appendRow([Date.now(), d, 'adj', v, String(p.note || '').substring(0, 80)]);
+  cClear_();
   var t = rTotals_()[d] || rZero_();
   return {ok: true, balance: t.earned + t.adj - t.paid};
 }
@@ -873,8 +920,10 @@ var S_VALID_ = {pending: 1, working: 1, paid: 1, rejected: 1};
 
 function sSheet_() {
   var sh = rMS_(rSS_());
-  if (String(sh.getRange(1, 12).getValue()) !== 'removed') {
-    sh.getRange(1, 9, 1, 4).setValues([['status', 'reason', 'statusTs', 'removed']]);
+  var cc = CacheService.getScriptCache();
+  if (!cc.get('sh12')) {
+    if (String(sh.getRange(1, 12).getValue()) !== 'removed') sh.getRange(1, 9, 1, 4).setValues([['status', 'reason', 'statusTs', 'removed']]);
+    cc.put('sh12', '1', 21600);
   }
   return sh;
 }
@@ -1059,6 +1108,7 @@ function cAdd_(dev, from, text) {
   } finally { lock.releaseLock(); }
   const c = cCache_();
   c.put('cl:' + dev, String(ts), 21600);                    // newest message time of this phone
+  c.remove('ct');
   if (from === 'u') c.remove('cu');                         // admin unread summary is stale now
   return true;
 }
@@ -1141,6 +1191,8 @@ function cUnread_(p) {
 /** Admin: conversations, newest activity first. */
 function cThreads_(p) {
   if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  const cc = cCache_(), hit = cc.get('ct');
+  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
   const names = cNames_(), map = {};
   cAll_().rows.forEach(r => {
     const d = String(r[1]);
@@ -1151,7 +1203,9 @@ function cThreads_(p) {
   });
   const items = Object.keys(map).map(k => map[k]);
   items.sort((a, b) => (b.unread > 0) - (a.unread > 0) || b.ts - a.ts);
-  return { ok: true, now: Date.now(), items: items.slice(0, 200) };
+  const res = { ok: true, now: Date.now(), items: items.slice(0, 200) };
+  try { cc.put('ct', JSON.stringify(res), 60); } catch (e) {}
+  return res;
 }
 
 /** Admin: one conversation; the phone's messages are marked as read. */
@@ -1159,16 +1213,21 @@ function cThread_(p) {
   if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
   const d = cDev_(p);
   if (!d) return { ok: false, msg: 'Bad device' };
+  const s = Number(p.s) || 0;
+  if (s > 0) {                                              // admin chat page poll: nothing new = no sheet read
+    const L = cCache_().get('cl:' + d);
+    if (L !== null && Number(L) <= s) return { ok: true, now: Date.now(), d: d, items: [] };
+  }
   const all = cAll_();
   const items = [];
   const mark = [];
   all.rows.forEach((r, i) => {
     if (String(r[1]) !== d) return;
-    items.push(cMsg_(r));
+    if ((Number(r[4]) || 0) > s) items.push(cMsg_(r));
     if (String(r[2]) === 'u' && String(r[5]) !== '1') mark.push(all.start + i);
   });
   mark.forEach(row => all.sh.getRange(row, 6).setValue('1'));
-  if (mark.length) cCache_().remove('cu');
+  if (mark.length) { cCache_().remove('cu'); cCache_().remove('ct'); }
   items.sort((a, b) => a.ts - b.ts);
   return { ok: true, now: Date.now(), d: d, id: cShort_(d), name: cLabel_(cNames_(), d), items: items.slice(-100) };
 }
@@ -1182,4 +1241,76 @@ function cReply_(p) {
   if (!t) return { ok: false, msg: 'Empty message' };
   if (!cAdd_(d, 'a', t)) return { ok: false, msg: 'Chat is full' };
   return { ok: true, now: Date.now() };
+}
+
+
+/* ================================================================== v2.97 BULK status update (admin)
+ * POST ?a=r_bulk&ak=..   body = JSON {p: "<text>", w: "<text>", r: "<text>", reason: "<text>"}
+ *   p = accepted -> PAID at the current amount per claim (credited to the owner's balance)
+ *   w = WORKING
+ *   r = REJECTED (reason = one text for all, default "Rejected")
+ * Each text holds one account per line (the email is found inside the line, "email|password" is fine).
+ * Pending / working accounts are changed; paid / rejected are final and are skipped. Everything is read once and written once.
+ */
+function sEmails_(text) {
+  var out = [], seen = {};
+  var m = String(text || '').toLowerCase().match(/[0-9a-z._%+'\-]+@[0-9a-z\-]+(?:\.[0-9a-z\-]+)*\.[a-z]{2,}/g) || [];
+  m.forEach(function (e) { if (!seen[e]) { seen[e] = 1; out.push(e); } });
+  return out;
+}
+
+function sBulk_(p, body) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var data;
+  try { data = JSON.parse(body); } catch (e) { return {ok: false, msg: 'Bad request'}; }
+  var lp = sEmails_(data.p), lw = sEmails_(data.w), lr = sEmails_(data.r);
+  if (!lp.length && !lw.length && !lr.length) return {ok: false, msg: 'No email found in the boxes'};
+  var rate = rMRateGet_();
+  if (lp.length && !(rate > 0)) return {ok: false, msg: 'Set the amount per claim first (it is 0 now)'};
+  var reason = String(data.reason || '').trim().substring(0, 200) || 'Rejected';
+
+  var target = {}, conflict = {};                       // email -> 'paid' | 'working' | 'rejected'
+  function put(list, st) { list.forEach(function (e) { if (target[e] && target[e] !== st) conflict[e] = 1; else target[e] = st; }); }
+  put(lp, 'paid'); put(lw, 'working'); put(lr, 'rejected');
+
+  var sh = sSheet_();
+  var last = sh.getLastRow();
+  var res = {ok: true, rate: rate, paid: 0, working: 0, rejected: 0, same: 0, amount: 0,
+             notfound: [], final: [], conflict: Object.keys(conflict)};
+  if (last < 2) { res.notfound = Object.keys(target); return res; }
+  var vals = sh.getRange(2, 1, last - 1, 12).getValues();
+  var now = Date.now(), ledger = [], found = {}, changed = false;
+
+  for (var i = 0; i < vals.length; i++) {
+    var r = vals[i];
+    if (String(r[11]) === 'removed') continue;
+    var em = String(r[0]).trim().toLowerCase();
+    var ns = target[em];
+    if (!ns || conflict[em] || found[em]) continue;
+    found[em] = 1;
+    var old = String(r[8]) ? sNorm_(r[8]) : sNorm_(r[5]);
+    if (old === 'paid' || old === 'rejected') { res.final.push(em + ' (' + old + ')'); continue; }
+    if (old === ns) { res.same++; continue; }
+    if (ns === 'paid') {
+      ledger.push([now, String(r[3]), 'claim', rate, em.substring(0, 80)]);
+      r[5] = ''; r[6] = rate; r[7] = now; r[8] = 'paid'; r[9] = ''; r[10] = now;
+      res.paid++; res.amount += rate;
+    } else if (ns === 'rejected') {
+      r[5] = ''; r[6] = 0; r[7] = ''; r[8] = 'rejected'; r[9] = reason; r[10] = now;
+      res.rejected++;
+    } else {
+      r[5] = ''; r[6] = 0; r[7] = ''; r[8] = 'working'; r[9] = ''; r[10] = now;
+      res.working++;
+    }
+    changed = true;
+  }
+  Object.keys(target).forEach(function (e) { if (!found[e] && !conflict[e]) res.notfound.push(e); });
+  if (changed) {
+    sh.getRange(2, 6, vals.length, 6).setValues(vals.map(function (r) { return [r[5], r[6], r[7], r[8], r[9], r[10]]; }));
+    if (ledger.length) {
+      var ls = rLS_(rSS_());
+      ls.getRange(ls.getLastRow() + 1, 1, ledger.length, 5).setValues(ledger);
+    }
+  }
+  return res;
 }

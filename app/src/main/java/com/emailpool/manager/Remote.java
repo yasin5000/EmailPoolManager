@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 final class Remote {
     private static final String PREFS = "remote";
     private static final String VER = "r1";
-    private static final int CHUNK = 900;     // characters per upload request (keeps the URL short)
+    private static final int CHUNK = 5000;    // characters per upload request (sent as a POST body, server limit is 6000)
     private static final Pattern EMAIL = Pattern.compile(
             "^[a-z0-9._%+'\\-]+@[a-z0-9\\-]+(\\.[a-z0-9\\-]+)*\\.[a-z]{2,}$");
 
@@ -208,6 +208,19 @@ final class Remote {
         q.put("a", "r_slist");
         q.put("ak", adminKey(c));
         return LicenseServer.get(q);
+    }
+
+    /** Admin: many accounts at once. paid = accepted (paid at the current rate), working, rejected (+ one reason). One POST, one server pass. */
+    static JSONObject bulk(Context c, String paid, String working, String rejected, String reason) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_bulk");
+        q.put("ak", adminKey(c));
+        JSONObject body = new JSONObject();
+        body.put("p", paid == null ? "" : paid);
+        body.put("w", working == null ? "" : working);
+        body.put("r", rejected == null ? "" : rejected);
+        body.put("reason", reason == null ? "" : reason);
+        return LicenseServer.post(q, body.toString().getBytes("UTF-8"));
     }
 
     /** Admin: status = pending | working | paid | rejected. amount only for paid ("" = current rate), reason required for rejected. */
@@ -405,8 +418,7 @@ final class Remote {
             q.put("a", "r_push");
             q.put("ak", adminKey(c));
             q.put("d", deviceId);
-            q.put("t", chunks.get(i));
-            JSONObject r = LicenseServer.get(q);
+            JSONObject r = LicenseServer.post(q, chunks.get(i).getBytes("UTF-8"));
             if (!r.optBoolean("ok")) {
                 if (!r.has("msg")) r.put("msg", "Server refused the upload");
                 r.put("msg", r.getString("msg") + " (part " + (i + 1) + "/" + chunks.size() + ")");

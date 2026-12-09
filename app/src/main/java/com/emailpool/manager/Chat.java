@@ -36,14 +36,14 @@ final class Chat {
 
     private static Thread fast;
 
-    /** v2.96: one background thread checks for new messages every 6 s while the app process is alive (the server answers from a cache). */
+    /** v2.96: one background thread checks for new messages every 4 s while the app process is alive (the server answers from a cache). */
     static synchronized void startFast(Context ctx) {
         if (fast != null && fast.isAlive()) return;
         final Context c = ctx.getApplicationContext();
         fast = new Thread(() -> {
             while (true) {
                 try { poll(c); } catch (Throwable ignored) { }
-                try { Thread.sleep(6000); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
             }
         }, "chat-poll");
         fast.setDaemon(true);
@@ -60,14 +60,43 @@ final class Chat {
         return LicenseServer.get(q);
     }
 
+    // v2.97: the page asks every few seconds; only NEW messages are downloaded and merged here
+    private static final Map<String, JSONArray> HAVE = new java.util.HashMap<>();
+
+    private static long newestOf(JSONArray a) {
+        long n = 0;
+        for (int i = 0; a != null && i < a.length(); i++) n = Math.max(n, a.optJSONObject(i).optLong("ts"));
+        return n;
+    }
+
+    /** Adds the new items to what is already known (by message id), oldest first, last 100. */
+    private static synchronized JSONArray merge(String key, JSONArray fresh) throws Exception {
+        JSONArray have = HAVE.get(key);
+        if (have == null) have = new JSONArray();
+        java.util.Set<String> ids = new java.util.HashSet<>();
+        java.util.List<JSONObject> all = new java.util.ArrayList<>();
+        for (int i = 0; i < have.length(); i++) { JSONObject o = have.getJSONObject(i); ids.add(o.optString("i")); all.add(o); }
+        for (int i = 0; fresh != null && i < fresh.length(); i++) { JSONObject o = fresh.getJSONObject(i); if (ids.add(o.optString("i"))) all.add(o); }
+        java.util.Collections.sort(all, (x, y) -> Long.compare(x.optLong("ts"), y.optLong("ts")));
+        JSONArray out = new JSONArray();
+        for (int i = Math.max(0, all.size() - 100); i < all.size(); i++) out.put(all.get(i));
+        HAVE.put(key, out);
+        return out;
+    }
+
     /** The whole conversation of this phone. Opening it marks everything as read. */
     static JSONObject load(Context c) throws Exception {
+        String key = "u:" + LicenseManager.deviceId(c);
+        JSONArray have; synchronized (Chat.class) { have = HAVE.get(key); }
         Map<String, String> q = new LinkedHashMap<>();
         q.put("a", "r_cg");
         q.put("d", LicenseManager.deviceId(c));
-        q.put("s", "0");
+        q.put("s", String.valueOf(newestOf(have)));
         JSONObject r = LicenseServer.get(q);
-        if (r.optBoolean("ok")) markRead(c, r);
+        if (r.optBoolean("ok")) {
+            r.put("items", merge(key, r.optJSONArray("items")));
+            markRead(c, r);
+        }
         return r;
     }
 
@@ -93,10 +122,16 @@ final class Chat {
     static JSONObject threads(Context c) throws Exception { return LicenseServer.get(adm(c, "r_cthreads")); }
 
     static JSONObject thread(Context c, String dev) throws Exception {
+        String key = "a:" + dev;
+        JSONArray have; synchronized (Chat.class) { have = HAVE.get(key); }
         Map<String, String> q = adm(c, "r_cthread");
         q.put("d", dev);
+        q.put("s", String.valueOf(newestOf(have)));
         JSONObject r = LicenseServer.get(q);
-        if (r.optBoolean("ok")) cancel(c, NOTIF_ADMIN);
+        if (r.optBoolean("ok")) {
+            r.put("items", merge(key, r.optJSONArray("items")));
+            cancel(c, NOTIF_ADMIN);
+        }
         return r;
     }
 
@@ -153,7 +188,7 @@ final class Chat {
                         p.edit().putLong("a_seen", last).apply();
                         String who = u.optString("name");
                         if (who.isEmpty()) who = "a user";
-                        String txt = u.optString("t");
+                        String txt = pretty(u.optString("t"));
                         int people = u.optInt("who");
                         String extra = n > 1 ? "\n(" + n + " unread" + (people > 1 ? " from " + people + " users" : "") + ")" : "";
                         notify(c, NOTIF_ADMIN, "Message from " + who, (txt.isEmpty() ? "New message" : txt) + extra, "admin");
@@ -161,6 +196,12 @@ final class Chat {
                 }
             }
         } catch (Exception ignored) { }
+    }
+
+    /** "[[REQ:50]]" is the automatic email request: show it as plain words. */
+    static String pretty(String t) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\[\\[REQ:(\\d+)\\]\\]$").matcher(t == null ? "" : t.trim());
+        return m.matches() ? "Requests " + m.group(1) + " emails" : t;
     }
 
     static int adminUnread(Context c) { return sp(c).getInt("a_unread", 0); }

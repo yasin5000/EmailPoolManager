@@ -518,3 +518,14 @@ Home now shows a grid of icon cards (Activation, Floating tool, Add emails, Queu
 * **Speed**: phones check for messages every 6 s (own thread, started from the app and the floating tool); the heavy balance / status read runs once a minute instead of every 30 s.
 * **Notifications**: new channel "messages_v2" with sound + vibration; admin notification shows the sender and the text.
 * **IDs**: every phone has its own short ID (last 6 characters of its device id), shown as "Name #ABC123" in the thread list, chat title and notification.
+
+## v2.97 (Faster + bulk claim)
+* **Server speed**: read-only actions (r_pull, r_users, r_mine, r_smine, r_slist, r_mlist, r_blist, r_bhist, r_aall) no longer wait for the global lock; totals / ledger / licences are cached for a few seconds; the device row is written only when something changed (or once a minute).
+* **Chat speed**: phones check every 4 s, the chat page every 3 s, and only NEW messages are downloaded (merged on the phone).
+* **Bulk update** (Admin panel > Mother accounts): three boxes, one account per line. **Accepted** -> Paid at the per-claim amount (set it first), **Working** -> Working, **Rejected** -> Rejected (optional common reason). Tap Apply all twice. Accounts not found, already Paid/Rejected, or in two boxes are listed and skipped. Server action: r_bulk (POST).
+* Replace Code.gs, Deploy > New version, install the new APK.
+
+## v2.98 (Request emails from the admin)
+* **User**: Add emails card > "or ask the admin for emails": type how many you need > **Request**. An automatic chat message ("Wants N emails") goes to the admin.
+* **Admin**: the message shows an **Upload .txt** button in the user's chat (and the notification says "Requests N emails"). Pick the .txt (email|password lines): it goes to that phone's inbox and the emails are added to its queue within ~30 s; the user also gets an automatic "Sent N emails" reply, and the request shows "Sent".
+* Uploads to a phone are now sent as POST with 5000-character parts (a few calls instead of one per 900 characters). Replace Code.gs + Deploy > New version, install the new APK.

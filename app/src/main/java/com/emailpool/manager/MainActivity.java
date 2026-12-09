@@ -622,6 +622,28 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /** User: "I need n emails" -> an automatic chat message to the admin. Answer in window.onEmailReq(json). */
+        @JavascriptInterface public void requestEmails(final int n) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Chat.send(app, "[[REQ:" + Math.max(1, Math.min(n, 100000)) + "]]").toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection - try again\"}"; }
+                sendToWeb("onEmailReq", json);
+            }).start();
+        }
+
+        /** Admin: bulk status change. Answer in window.onSBulk(json). */
+        @JavascriptInterface public void bulkStatus(final String paid, final String working, final String rejected, final String reason) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.bulk(app, paid, working, rejected, reason).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onSBulk", json);
+            }).start();
+        }
+
         /** User page: own accounts with status + balance. Answer in window.onMyAccounts(json). */
         @JavascriptInterface public void loadMyAccounts() {
             final android.content.Context app = getApplicationContext();

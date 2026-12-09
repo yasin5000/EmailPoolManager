@@ -242,6 +242,12 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <textarea id="bulk" placeholder="email1@example.com|Password123&#10;email2@example.com|Password456" spellcheck="false" autocapitalize="off"></textarea>
   <div class="actions"><button class="primary" id="add">Add to queue</button><button class="ghost" id="paste-in">Clear box</button></div>
   <div id="msg"></div>
+  <div class="divider">or ask the admin for emails</div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <input class="key" id="req-n" type="number" inputmode="numeric" min="1" max="100000" placeholder="How many emails do you need?" style="margin:0;flex:1">
+    <button class="primary" id="req-go" style="width:auto;padding:0 16px;white-space:nowrap">Request</button>
+  </div>
+  <div id="req-msg" class="hint"></div>
 </div>
 
 <div class="card sec" id="adlogin" data-t="Admin login" style="display:none">
@@ -325,6 +331,19 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
     <div class="card"><div class="tcount t4"><div><b id="m-total">0</b><small>Pending</small></div><div><b id="m-working" style="color:var(--warn)">0</b><small>Working</small></div><div><b id="m-done" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="m-rej" style="color:#f87171">0</b><small>Rejected</small></div></div>
       <div class="actions"><button class="ghost" id="m-copyall" style="width:100%">Copy shown (sheet)</button></div>
       <div class="hint">Set the status of each account: <b>Working</b> (you are working on it), <b>Paid</b> (amount is added to the owner's balance; <b>Per claim</b> <span id="m-rate2">0</span> unless you type another amount) or <b>Reject</b> (the reason is shown to the owner). Pending / Working can still be changed. <b>Paid</b> and <b>Rejected</b> are final: they only get a <b>Remove</b> button (Rejected accounts stay on the Rejected tab until removed).</div>
+    </div>
+    <div class="card" id="bk-card">
+      <b>Bulk update (many accounts at once)</b>
+      <div class="hint">Paste the mother accounts one after another, one per line (a full <i>email|password</i> line is fine). Each box is matched to the accounts in the list.</div>
+      <div class="hint" style="color:var(--ok);margin-top:8px"><b>✅ Accepted → Paid</b> (each gets the per-claim amount: <b id="bk-rate">0</b>)</div>
+      <textarea id="bk-paid" rows="4" spellcheck="false" autocapitalize="off" placeholder="accepted1@gmail.com&#10;accepted2@gmail.com"></textarea>
+      <div class="hint" style="color:var(--warn);margin-top:8px"><b>🛠 Working</b></div>
+      <textarea id="bk-work" rows="3" spellcheck="false" autocapitalize="off" placeholder="working1@gmail.com&#10;working2@gmail.com"></textarea>
+      <div class="hint" style="color:#f87171;margin-top:8px"><b>❌ Rejected</b></div>
+      <textarea id="bk-rej" rows="3" spellcheck="false" autocapitalize="off" placeholder="rejected1@gmail.com&#10;rejected2@gmail.com"></textarea>
+      <input class="key" id="bk-reason" maxlength="200" placeholder="Reject reason for these (optional, shown to the owners)" style="margin-top:8px">
+      <div class="actions"><button class="primary" id="bk-go">Apply all</button><button class="ghost" id="bk-clear">Clear boxes</button></div>
+      <div id="bk-out" class="hint"></div>
     </div>
     <div class="fl" id="m-fl"></div>
     <div id="m-list"></div>
@@ -566,6 +585,17 @@ $('add').onclick=()=>{
   $('bulk').value=''; render();
 };
 $('paste-in').onclick=()=>{$('bulk').value='';$('msg').textContent=''};
+$('req-go').onclick=()=>{
+  const n=Math.floor(Number($('req-n').value)); const m=$('req-msg');
+  if(!(n>=1&&n<=100000)){ m.style.color='#f87171'; m.textContent='Type how many emails you need (1 - 100000)'; return; }
+  $('req-go').disabled=true; m.style.color='var(--mut)'; m.textContent='Sending the request to the admin…';
+  N.requestEmails(n);
+};
+window.onEmailReq=r=>{
+  const m=$('req-msg');
+  if(r.ok){ m.style.color='var(--ok)'; m.textContent='Request sent. The emails are added to your queue when the admin uploads them.'; $('req-n').value=''; setTimeout(()=>{ $('req-go').disabled=false; },15000); }
+  else { m.style.color='#f87171'; m.textContent=r.msg||'Could not send'; $('req-go').disabled=false; }
+};
 $('activate').onclick=()=>{
   const k=$('key').value.trim(); if(!k){$('lic-msg').style.color='var(--mut)';$('lic-msg').textContent='Paste your key first.';return}
   const r=JSON.parse(N.activate(k));
@@ -1048,7 +1078,7 @@ function setBg(id){
   }
   window.onSList=r=>{
     if(!r.ok){ msg(r.msg||'Error','#f87171'); return; }
-    mrows=r.items||[]; const n=r.cnt||{};
+    mrows=r.items||[]; const n=r.cnt||{}; $('bk-rate').textContent=fm(r.rate);
     $('m-total').textContent=n.pending||0; $('m-working').textContent=n.working||0; $('m-done').textContent=n.paid||0; $('m-rej').textContent=n.rejected||0;
     const ae=document.activeElement;
     if(!(ae && $('m-list').contains(ae) && ae.tagName==='INPUT')) drawMothers();   // do not wipe what the admin is typing
@@ -1061,6 +1091,32 @@ function setBg(id){
   window.onSSet=r=>{
     if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadStatusList(); return; }
     msg(r.e+' → '+SL[r.s]+(r.s==='paid'?' (+'+fm(r.a)+' to '+ownerName(r.d||'')+'\'s balance)':''),'var(--ok)');
+    N.loadStatusList(); N.loadAdminAll();
+  };
+  // ---------------- Bulk update ----------------
+  const bkOut=(t,c)=>{ const e=$('bk-out'); e.textContent=t||''; e.style.color=c||''; };
+  $('bk-clear').onclick=()=>{ ['bk-paid','bk-work','bk-rej','bk-reason'].forEach(i=>$(i).value=''); bkOut(''); };
+  $('bk-go').onclick=()=>{
+    const p=$('bk-paid').value, w=$('bk-work').value, r=$('bk-rej').value;
+    if(!(p+w+r).trim()){ bkOut('Paste some emails first','#f87171'); return; }
+    const b=$('bk-go');
+    if(!b.dataset.armed){ b.dataset.armed=1; b.textContent='Tap again to apply'; setTimeout(()=>{ delete b.dataset.armed; b.textContent='Apply all'; },4000); return; }
+    delete b.dataset.armed; b.textContent='Working…'; b.disabled=true; bkOut('Updating…');
+    N.bulkStatus(p,w,r,$('bk-reason').value.trim());
+  };
+  window.onSBulk=r=>{
+    const b=$('bk-go'); b.disabled=false; b.textContent='Apply all';
+    if(!r.ok){ bkOut(r.msg||'Error','#f87171'); return; }
+    let t='Done: '+r.paid+' paid (+'+fm(r.amount)+' total), '+r.working+' working, '+r.rejected+' rejected';
+    if(r.same) t+=', '+r.same+' already in that status';
+    const bad=[]; 
+    if((r.notfound||[]).length) bad.push('Not found ('+r.notfound.length+'): '+r.notfound.join(', '));
+    if((r.final||[]).length) bad.push('Already final ('+r.final.length+'): '+r.final.join(', '));
+    if((r.conflict||[]).length) bad.push('In more than one box, skipped ('+r.conflict.length+'): '+r.conflict.join(', '));
+    $('bk-out').innerHTML='';
+    const d=document.createElement('div'); d.textContent=t; d.style.color='var(--ok)'; $('bk-out').appendChild(d);
+    bad.forEach(x=>{ const e=document.createElement('div'); e.textContent=x; e.style.cssText='color:#f87171;margin-top:4px;word-break:break-all'; $('bk-out').appendChild(e); });
+    if(!bad.length){ ['bk-paid','bk-work','bk-rej','bk-reason'].forEach(i=>$(i).value=''); }
     N.loadStatusList(); N.loadAdminAll();
   };
 })();
@@ -1271,6 +1327,7 @@ $('set-reset').onclick=()=>{
   const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   let mode='user', dev='', from='main', timer=0, lastCount=-1, viaThreads=false;
   const hhmm=ts=>{ const d=new Date(ts), n=new Date(); const t=d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}); return d.toDateString()===n.toDateString()?t:d.toLocaleDateString([], {day:'numeric',month:'short'})+' '+t; };
+  const pretty=t=>{ const q=/^\[\[REQ:(\d+)\]\]$/.exec(String(t||'').trim()); return q?'\ud83d\udce7 Wants '+q[1]+' emails':t; };
   const cmsg=(t,c)=>{ const e=$('c-msg'); e.textContent=t||''; e.style.color=c||''; };
   const badge=()=>{
     let u=0,a=0; try{ u=N.chatUnread(); a=N.chatAdminUnread(); }catch(e){}
@@ -1290,12 +1347,27 @@ $('set-reset').onclick=()=>{
     else if(dev) N.chatThread(dev);
     else N.chatThreads();
   };
-  const startTimer=()=>{ clearInterval(timer); timer=setInterval(refresh,5000); };
+  const startTimer=()=>{ clearInterval(timer); timer=setInterval(refresh,3000); };
   const draw=(items,mineFrom,who)=>{
     const box=$('c-msgs'); const atBottom=lastCount<0 || (window.innerHeight+window.scrollY>=document.body.scrollHeight-80);
     box.textContent='';
     if(!items.length){ box.innerHTML='<div class="empty">No messages yet</div>'; }
-    items.forEach(m=>{ const b=document.createElement('div'); b.className='b '+(m.f===mineFrom?'me':'them'); const lab=(m.f===mineFrom)?'':(who||''); b.innerHTML=(lab?'<b style="font-size:11px;opacity:.85">'+esc(lab)+'</b><br>':'')+esc(m.t)+'<small>'+hhmm(m.ts)+'</small>'; box.appendChild(b); });
+    const REQ=/^\[\[REQ:(\d+)\]\]$/;
+    items.forEach((m,ix)=>{
+      const q=REQ.exec(String(m.t||'').trim());
+      if(q){
+        const b=document.createElement('div'); b.className='b '+(m.f===mineFrom?'me':'them');
+        const n=q[1];
+        if(mode==='admin'){
+          const done=items.slice(ix+1).some(x=>x.f==='a' && String(x.t).indexOf('\u2705 Sent')===0);
+          b.innerHTML='<b>\ud83d\udce7 Wants '+n+' emails</b>'+(done?'<div class="hint" style="color:var(--ok);margin:4px 0 0">\u2705 Sent</div>':'')+'<small>'+hhmm(m.ts)+'</small>';
+          const bt=document.createElement('button'); bt.className=done?'ghost small':'primary small'; bt.style.marginTop='6px'; bt.textContent=done?'Upload again':'\u2B06 Upload .txt';
+          bt.onclick=()=>{ cmsg('Choose the .txt file…'); N.pickForUser(dev); };
+          b.insertBefore(bt,b.querySelector('small'));
+        } else { b.innerHTML='\ud83d\udce7 You asked for '+n+' emails<small>'+hhmm(m.ts)+'</small>'; }
+        box.appendChild(b); return;
+      }
+      const b=document.createElement('div'); b.className='b '+(m.f===mineFrom?'me':'them'); const lab=(m.f===mineFrom)?'':(who||''); b.innerHTML=(lab?'<b style="font-size:11px;opacity:.85">'+esc(lab)+'</b><br>':'')+esc(m.t)+'<small>'+hhmm(m.ts)+'</small>'; box.appendChild(b); });
     if(items.length!==lastCount && atBottom) window.scrollTo(0,document.body.scrollHeight);
     lastCount=items.length;
   };
@@ -1329,7 +1401,7 @@ $('set-reset').onclick=()=>{
     const card=document.createElement('div'); card.className='card';
     items.forEach(t=>{
       const row=document.createElement('div'); row.className='th';
-      row.innerHTML='<div style="min-width:0"><b>'+esc(t.name||t.d)+'</b><div class="hint" style="margin:2px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(t.f==='a'?'You: ':'')+esc(t.t)+'</div></div>'
+      row.innerHTML='<div style="min-width:0"><b>'+esc(t.name||t.d)+'</b><div class="hint" style="margin:2px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(t.f==='a'?'You: ':'')+esc(pretty(t.t))+'</div></div>'
         +'<div style="text-align:right;white-space:nowrap"><div class="hint" style="margin:0">'+hhmm(t.ts)+'</div>'+(t.unread?'<span class="badge">'+t.unread+'</span>':'')+'</div>';
       row.onclick=()=>openThread(t.d,t.name||t.d,true);
       card.appendChild(row);
@@ -1340,6 +1412,15 @@ $('set-reset').onclick=()=>{
   // notification tap
   const openFromNotif=()=>{ let w=''; try{ w=N.takeOpenChat(); }catch(e){} if(w==='admin'){ if(!$('chat').hidden) return; if($('admin').style.display==='none') { /* admin not logged in on this phone */ openUser(); } else openThreads(); } else if(w==='user'){ if($('chat').hidden) openUser(); } };
   window.onOpenChat=openFromNotif;
+  // admin uploaded the .txt requested in the chat: also tell the user automatically
+  const prevPushed=window.onPushed;
+  window.onPushed=r=>{
+    if(prevPushed) prevPushed(r);
+    if(!$('chat').hidden && mode==='admin' && dev){
+      if(r.ok){ cmsg('Sent '+r.lines+' line(s) to this user','var(--ok)'); N.chatReply(dev,'\u2705 Sent '+r.lines+' emails. They appear in your queue within about 30 seconds.'); }
+      else cmsg(r.msg||'Failed','#f87171');
+    }
+  };
   openFromNotif();
   // Admin panel: a Message button on each phone (added after the list is drawn)
   const hook=()=>{
