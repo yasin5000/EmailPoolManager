@@ -144,6 +144,16 @@ public class EmailAccessibilityService extends AccessibilityService {
                 new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms"))).build(), null, null);
     }
 
+    private int cloneClickTry;
+    private long openWaitSince;
+    /** Opens a clone card of the Multiple App list. 1st / 3rd try: node click; 2nd / 4th: a REAL touch on the card (the node click can be accepted without opening anything). */
+    private void openCard(AccessibilityNodeInfo card) {
+        if (cloneClickTry++ % 2 == 0) { clickNode(card); return; }
+        android.graphics.Rect r = new android.graphics.Rect();
+        card.getBoundsInScreen(r);
+        if (r.width() > 0) tapAt(r.centerX(), r.centerY()); else clickNode(card);
+    }
+
     private void clickNode(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo x = n;
         while (x != null && !x.isClickable()) x = x.getParent();
@@ -385,7 +395,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
         pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
-        googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
+        cloneClickTry = 0; openWaitSince = 0; googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
         postS(new Runnable() {
@@ -584,7 +594,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                         if (hit == null) { if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
                         reuseNo = mx; lastCloneNo = mx;
                     }
-                    clickNode(hit);
+                    openCard(hit);
                     toast("Opened the SAME " + label + " clone again (" + reuseNo + ")");
                     deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
                     tries = 0; step = 5;
@@ -606,7 +616,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     return false;
                 }
                 scrollUp = false;
-                clickNode(pickNode);
+                openCard(pickNode);
                 lastCloneNo = maxNow;
                 toast("Opened new " + label + " clone (" + maxNow + ")");
                 deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
@@ -629,6 +639,16 @@ public class EmailAccessibilityService extends AccessibilityService {
                     startSigninWait();
                     return false;
                 }
+                if (cur.equals(pkg) && !loginScreen && !byLabel(all, "Multiple", false).isEmpty()) {          // still on the Multiple App list: the tap on the clone did not open it -> open the SAME clone again (touch / node click alternate)
+                    long nw = android.os.SystemClock.uptimeMillis();
+                    if (openWaitSince == 0) openWaitSince = nw;
+                    if (nw - openWaitSince > 4500 && lastCloneNo > 0) {
+                        openWaitSince = 0; reuseNo = lastCloneNo; rescans = 0; tries = 0; resetListScroll(); scrollUp = false; step = 4;
+                        toast("Clone did not open - tapping it again");
+                    }
+                    return false;
+                }
+                openWaitSince = 0;
                 tries++;
                 // screen is the Mako login but exposes no "Google" text: tap by position after 3 ticks (otherwise after 15)
                 long nowT = android.os.SystemClock.uptimeMillis();
