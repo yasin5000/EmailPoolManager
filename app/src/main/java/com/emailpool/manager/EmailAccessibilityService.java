@@ -1153,6 +1153,79 @@ public class EmailAccessibilityService extends AccessibilityService {
         }, 1200);
     }
 
+    /** Clears the data of the chosen clone app (Settings > Clone app): App info > Storage > Clear data > OK.
+     *  Wipes every clone / login inside it. {@code result} = true when the confirm button was pressed, false when a step could not be found. */
+    void clearAppData(final Done result) {
+        String pkg = null;
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            android.content.Intent q = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                if (getPackageName().equals(ri.activityInfo.packageName)) continue;
+                if (String.valueOf(ri.loadLabel(pm)).trim().equalsIgnoreCase(Cfg.cloneApp())) { pkg = ri.activityInfo.packageName; break; }
+            }
+        } catch (Exception ignored) { }
+        if (pkg == null) { toast(Cfg.cloneApp() + " not found - cannot clear data"); result.run(false); return; }
+        try {
+            startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + pkg)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception e) { toast("Could not open App info"); result.run(false); return; }
+        final int[] n = {0}, clears = {0};
+        final boolean[] clicked = {false};                  // true once "Clear data" was pressed: now a confirm dialog is expected
+        postS(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+                    if (clicked[0]) {                                                  // confirm dialog: OK / Delete
+                        AccessibilityNodeInfo ok = null;
+                        for (AccessibilityNodeInfo x : all) {
+                            String id = x.getViewIdResourceName();
+                            if (id != null && id.endsWith(":id/button1")) { ok = x; break; }
+                        }
+                        if (ok == null) for (AccessibilityNodeInfo x : all) {
+                            if (isField(x) || !x.isClickable()) continue;
+                            if (labelIs(x, "OK", true) || labelIs(x, "Delete", true) || labelIs(x, "Clear", true)) { ok = x; break; }
+                        }
+                        if (ok != null) { clickNode(ok); toast(Cfg.cloneApp() + " data cleared"); postS(() -> result.run(true), 900); return; }
+                        if (n[0] >= 6) { clicked[0] = false; n[0] = 0; }               // no dialog seen: look for the button again
+                    } else {
+                        AccessibilityNodeInfo clear = null, storage = null;
+                        for (AccessibilityNodeInfo x : all) {
+                            if (isField(x)) continue;
+                            if (clear == null && (labelIs(x, "Clear data", true) || labelIs(x, "Clear storage", true) || labelIs(x, "Clear all data", true))) clear = x;
+                            if (storage == null && (labelIs(x, "Storage", true) || labelIs(x, "Storage & cache", true) || labelIs(x, "Storage usage", true) || labelIs(x, "Storage and cache", true))) storage = x;
+                        }
+                        if (clear != null) {
+                            AccessibilityNodeInfo b = clear;
+                            while (b != null && !b.isClickable()) b = b.getParent();
+                            if (b == null) b = clear;
+                            if (!b.isEnabled()) { toast("Nothing to clear"); result.run(true); return; }   // greyed out = already empty
+                            if (clears[0] >= 3) { toast("Clear data not confirmed"); result.run(false); return; }
+                            clickNode(clear); clears[0]++; clicked[0] = true; n[0] = 0;
+                            postS(this, 800);
+                            return;
+                        }
+                        if (storage != null && n[0] % 4 == 0) {                        // App info page: open Storage (retry now and then)
+                            AccessibilityNodeInfo b = storage;
+                            while (b != null && !b.isClickable()) b = b.getParent();
+                            clickNode(b != null ? b : storage);
+                        } else if (storage == null && n[0] % 3 == 2) {                 // Storage row below the fold: scroll the page
+                            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                            android.graphics.Path p = new android.graphics.Path();
+                            p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
+                            p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
+                            dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
+                        }
+                    }
+                } catch (Exception ignored) { }
+                if (++n[0] >= 24) { toast("Clear data button not found"); result.run(false); return; }
+                postS(this, 700);
+            }
+        }, 1200);
+    }
+
     /** Two-part drag with a short hold, like a real finger: some ROMs ignore a one-shot straight swipe. */
     private void slowDragUp(android.graphics.Rect card, float x, float y, android.util.DisplayMetrics dm, final Runnable after) {
         final float sy = Math.max(card.top + 20f, Math.min(y, card.top + card.height() * 0.6f));
@@ -1223,7 +1296,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             for (AccessibilityNodeInfo n : allWindowNodes()) {
                 if (isField(n)) continue;
                 if (!isRecentsPkg(String.valueOf(n.getPackageName()))) continue;             // never the app itself / Clone Master / any other window
-                if (!(recentTitle(n, "Multiple App") || recentTitle(n, "Clone Master") || recentTitle(n, "Mako"))) continue;
+                if (!(recentTitle(n, "Multiple App") || recentTitle(n, "Clone Master") || recentTitle(n, "Mako") || recentTitle(n, "Tigo") || recentTitle(n, "Niko"))) continue;
                 android.graphics.Rect r = new android.graphics.Rect();
                 n.getBoundsInScreen(r);
                 if (r.isEmpty() || r.centerX() < 0 || r.centerX() > dm.widthPixels

@@ -141,6 +141,22 @@ final class Cfg {
         sp.edit().putString("clone_app", APP_MASTER.equalsIgnoreCase(v == null ? "" : v.trim()) ? APP_MASTER : APP_MULTIPLE).apply();
     }
 
+    // ---- which app PLAY clones / opens inside the clone app: Mako (default), Tigo or Niko
+    static final String[] TARGETS = {"Mako", "Tigo", "Niko"};
+
+    static String targetApp() {
+        String v = sp == null ? TARGETS[0] : sp.getString("target_app", TARGETS[0]);
+        for (String t : TARGETS) if (t.equalsIgnoreCase(v)) return t;
+        return TARGETS[0];
+    }
+
+    static void setTargetApp(String v) {
+        if (sp == null) return;
+        String x = v == null ? "" : v.trim();
+        for (String t : TARGETS) if (t.equalsIgnoreCase(x)) { sp.edit().putString("target_app", t).apply(); return; }
+        sp.edit().putString("target_app", TARGETS[0]).apply();
+    }
+
     static String closeMode() {
         String v = sp == null ? CLOSE_BOTH : sp.getString("close_mode", CLOSE_BOTH);
         if (CLOSE_RECENTS.equals(v) || CLOSE_FORCE.equals(v)) return v;
@@ -154,6 +170,6 @@ final class Cfg {
     }
 
     static void reset() {
-        if (sp != null) { String keep = cloneApp(), keepClose = closeMode(); sp.edit().clear().putString("clone_app", keep).putString("close_mode", keepClose).apply(); }   // Reset all = speeds only; the chosen clone app and close method stay
+        if (sp != null) { String keep = cloneApp(), keepClose = closeMode(), keepTarget = targetApp(); sp.edit().clear().putString("clone_app", keep).putString("close_mode", keepClose).putString("target_app", keepTarget).apply(); }   // Reset all = speeds only; the chosen clone app and close method stay
     }
 }

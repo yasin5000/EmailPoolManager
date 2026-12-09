@@ -80,7 +80,8 @@ public class OverlayService extends Service {
     private static final long WATCHDOG_MS = 10 * 60_000L;
     private final Runnable watchdog = () -> restartCycle("Stuck for 10 min");
     private int findTries;
-    private static final String CLONE_APP = "Mako";
+    /** The app that is cloned / opened inside the clone app (Settings > Target app: Mako, Tigo or Niko). */
+    private static String cloneApp() { return Cfg.targetApp(); }
     /** The app PLAY opens first: "Multiple App" or "Clone Master" (Settings > Clone app). */
     private static String target() { return Cfg.cloneApp(); }
     private TextView statsView, pendView;
@@ -789,18 +790,18 @@ public class OverlayService extends Service {
         });
     }
 
-    /** Inside Multiple App: clone "Mako" and open the new clone. Inside Clone Master: open the existing Mako clone (no cloning). */
+    /** Inside Multiple App: clone the target app (Mako / Tigo / Niko) and open the new clone. Inside Clone Master: open the existing clone (no cloning). */
     private void startClone(String pkg) {
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) {
-            Toast.makeText(this, "Turn on Email Pool in Accessibility to clone " + CLONE_APP, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Turn on Email Pool in Accessibility to clone " + cloneApp(), Toast.LENGTH_LONG).show();
             playing = false;
             updatePlayState();
             return;
         }
         final boolean same = reopenSame; reopenSame = false;
         EmailAccessibilityService.Done cb = cloneCallback();   // ok: stays RUNNING until the mission ends, STOP or an error
-        if (same) s.reopenClone(CLONE_APP, pkg, cb); else s.cloneAndOpen(CLONE_APP, pkg, cb);
+        if (same) s.reopenClone(cloneApp(), pkg, cb); else s.cloneAndOpen(cloneApp(), pkg, cb);
     }
 
     private Intent findAppLauncher() {
@@ -817,6 +818,32 @@ public class OverlayService extends Service {
         return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setClassName(best.activityInfo.packageName, best.activityInfo.name)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    }
+
+    private Button clearDataBtn;
+    private boolean clearArmed, clearRunning;
+    private final Runnable clearDisarm = () -> { clearArmed = false; if (!clearRunning && clearDataBtn != null) clearDataBtn.setText("CLEAR APP DATA"); };
+
+    /** 1st tap arms ("SURE? <app>"), 2nd tap within 4 s clears the data of the chosen clone app via App info > Storage > Clear data. */
+    private void doClearData() {
+        if (clearRunning) return;
+        if (playing) { Toast.makeText(this, "Press STOP first", Toast.LENGTH_SHORT).show(); return; }
+        EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) { Toast.makeText(this, "Turn on Email Pool in Accessibility first", Toast.LENGTH_LONG).show(); return; }
+        if (!clearArmed) {
+            clearArmed = true;
+            clearDataBtn.setText("SURE? clear " + target() + " data");
+            main.removeCallbacks(clearDisarm); main.postDelayed(clearDisarm, 4000);
+            return;
+        }
+        clearArmed = false; clearRunning = true; main.removeCallbacks(clearDisarm);
+        clearDataBtn.setText("CLEARING...");
+        a.clearAppData(ok -> main.post(() -> {
+            clearRunning = false;
+            clearDataBtn.setText(ok ? "DATA CLEARED" : "FAILED");
+            main.postDelayed(() -> clearDataBtn.setText("CLEAR APP DATA"), 1500);
+            a.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
+        }));
     }
 
     private void flash(Button b, String temp, String normal) {
@@ -980,6 +1007,15 @@ public class OverlayService extends Service {
         row7.addView(countYesBtn);
         row7.addView(countClearBtn);
 
+        // CLEAR DATA: wipes the data of the chosen clone app (Multiple App / Clone Master). Two taps (SURE?) so it never happens by accident.
+        LinearLayout row8 = new LinearLayout(this);
+        row8.setOrientation(LinearLayout.HORIZONTAL);
+        clearDataBtn = makeButton("CLEAR APP DATA", 0xFF7F1D1D, 0xFF450A0A, v -> doClearData());
+        LinearLayout.LayoutParams cp = (LinearLayout.LayoutParams) clearDataBtn.getLayoutParams();
+        cp.width = dp(134);
+        clearDataBtn.setLayoutParams(cp);
+        row8.addView(clearDataBtn);
+
         grid.addView(statsView);
         grid.addView(row1);
         grid.addView(row2);
@@ -990,6 +1026,7 @@ public class OverlayService extends Service {
         grid.addView(row5);
         grid.addView(row6);
         grid.addView(row7);
+        grid.addView(row8);
         updatePlayState();
         updateRepeatState();
         root.addView(grid);

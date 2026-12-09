@@ -1085,6 +1085,25 @@ function cloneAppCard(){
   row.appendChild(sv); card.appendChild(row); card.appendChild(st); paint();
   return card;
 }
+function targetAppCard(){
+  const card=document.createElement('div'); card.className='card';
+  const h=document.createElement('h2'); h.textContent='Target app'; card.appendChild(h);
+  const hint=document.createElement('div'); hint.className='hint';
+  hint.innerHTML='The app <b>PLAY</b> clones / opens inside the clone app: <b>Mako</b>, <b>Tigo</b> or <b>Niko</b>. The one you select is searched, cloned and opened.';
+  card.appendChild(hint);
+  let saved='Mako', sel;
+  try{ saved=N.getTargetApp()||saved; }catch(e){}
+  sel=saved;
+  const row=document.createElement('div'); row.className='actions'; row.style.flexWrap='wrap';
+  const st=document.createElement('div'); st.className='hint';
+  const btns={};
+  const paint=()=>{ Object.keys(btns).forEach(k=>{ btns[k].className=(k===sel?'primary':'ghost')+' small'; btns[k].textContent=(k===sel?'● ':'○ ')+k; }); };
+  ['Mako','Tigo','Niko'].forEach(k=>{ const b=document.createElement('button'); b.onclick=()=>{ sel=k; st.textContent=''; paint(); }; btns[k]=b; row.appendChild(b); });
+  const sv=document.createElement('button'); sv.className='primary small'; sv.textContent='Save';
+  sv.onclick=()=>{ let r=sel; try{ r=N.setTargetApp(sel)||sel; }catch(e){} saved=r; sel=r; paint(); st.textContent='Saved: PLAY will open '+r+'. Press STOP then PLAY if a job is running.'; st.style.color='var(--ok)'; };
+  row.appendChild(sv); card.appendChild(row); card.appendChild(st); paint();
+  return card;
+}
 function closeModeCard(){
   const card=document.createElement('div'); card.className='card';
   const h=document.createElement('h2'); h.textContent='Close method'; card.appendChild(h);
@@ -1110,6 +1129,7 @@ function buildSettings(){
   let groups=[]; try{ groups=JSON.parse(N.cfg()); }catch(e){}
   if(!groups.length){ body.innerHTML='<div class="card"><div class="empty">Settings are available inside the app.</div></div>'; return; }
   body.appendChild(cloneAppCard());
+  body.appendChild(targetAppCard());
   body.appendChild(closeModeCard());
   groups.forEach(g=>{
     const card=document.createElement('div'); card.className='card';

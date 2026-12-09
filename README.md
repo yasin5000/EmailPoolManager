@@ -491,3 +491,11 @@ I agree: ONE tap, then it watches. Loading ("Checking info" / "Getting account i
   4. **Multiple App / Clone Master** in front (list or add screen) -> the clone flow continues from there.
   5. **Nothing known** -> opens the clone app like PLAY does (nothing is closed).
 * Needs a mail in the pool (or in stock) and Accessibility on.
+
+## v2.91+ (Target app)
+Settings > **Target app**: Mako (default), Tigo or Niko. PLAY searches, clones and opens the selected app inside Multiple App / Clone Master
+(the selected name is typed in the search box and used to find the clone and its Recents card). The login / bind steps after opening are still the Mako ones.
+
+## v2.93 (CLEAR APP DATA)
+New floating button **CLEAR APP DATA** (bottom). Tap once -> "SURE? clear <app> data", tap again within 4 s -> opens App info of the clone app chosen in
+Settings (Multiple App / Clone Master), presses Storage > Clear data > OK, then goes Home. This wipes every clone / login inside that app. Not available while PLAY runs (press STOP first).
