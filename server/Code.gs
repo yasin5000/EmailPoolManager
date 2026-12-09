@@ -183,6 +183,36 @@ function app_(p) {
       rng.setValues([[email, 'yes', pass, who]]);             // A = email | B = yes | C = password | D = name
       return { ok: true };
     }
+
+    // CANCEL from the app (v2.92): remove every row of this email (column A) from the user's sheet.
+    //   p.e = email, p.s = sheet id, p.t = tab name. Not found = fine (it was never written / already removed).
+    if (a === 'yesdel') {
+      const live2 = all.some(o => ids.indexOf(o.id) >= 0 && o.deviceId === dev && !o.revoked &&
+                                  (o.expires === -1 || o.expires > now));
+      if (!live2) return { ok: false, code: 'nolic', msg: 'No active key on this device', now: now };
+
+      const email2 = String(p.e || '').trim().toLowerCase();
+      if (!email2 || email2.length > 200) return { ok: false, code: 'bademail', msg: 'Bad email' };
+      const sid2 = String(p.s || '');
+      if (!/^[0-9A-Za-z_-]{20,120}$/.test(sid2)) return { ok: false, code: 'bad', msg: 'Bad sheet link' };
+      const tab2 = String(p.t || '').slice(0, 80);
+
+      let ss2;
+      try { ss2 = SpreadsheetApp.openById(sid2); }
+      catch (err) { return { ok: false, code: 'nosheet', msg: 'Cannot open that Google Sheet' }; }
+      const tsh2 = tab2 ? ss2.getSheetByName(tab2) : ss2.getSheets()[0];
+      if (!tsh2) return { ok: false, code: 'notab', msg: 'Tab "' + tab2 + '" was not found in that sheet' };
+
+      const last2 = tsh2.getLastRow();
+      let removed = 0;
+      if (last2 > 0) {
+        const col = tsh2.getRange(1, 1, last2, 1).getValues();
+        for (let i = col.length - 1; i >= 0; i--) {                 // bottom up: row numbers stay valid
+          if (String(col[i][0]).trim().toLowerCase() === email2) { tsh2.deleteRow(i + 1); removed++; }
+        }
+      }
+      return { ok: true, removed: removed };
+    }
     return { ok: false, code: 'bad', msg: 'Unknown action' };
   });
 }
@@ -216,6 +246,15 @@ function rIsAdmin_(p) {
 
 function remote_(p) {
   const a = String(p.a || '');
+  // v2.96: chat does NOT wait for the global lock (that lock is held by every phone's r_pull) and uses a cache
+  switch (a) {
+    case 'r_cs':       return cSend_(p);       // phone: message to the admin
+    case 'r_cg':       return cGet_(p);        // phone: the messages of this phone (both directions)
+    case 'r_cthreads': return cThreads_(p);    // admin: every conversation with its unread count
+    case 'r_cunread':  return cUnread_(p);     // admin: unread count + who wrote last (cached, very cheap)
+    case 'r_cthread':  return cThread_(p);     // admin: one conversation (marks the phone's messages as read)
+    case 'r_creply':   return cReply_(p);      // admin: reply to a phone
+  }
   return withLock_(() => {
     const now = Date.now();
 
@@ -377,12 +416,6 @@ function remote_(p) {
       case 'r_smine':    return sMine_(p);       // phone: own accounts with status + balance
       case 'r_scancel':  return sCancel_(p);     // phone: owner cancels his own pending / working account (v2.87)
       case 'r_sremove':  return sRemove_(p);     // admin: remove a paid / rejected account from the admin list (v2.87)
-      case 'r_cs':       return cSend_(p);       // phone: message to the admin (v2.94 chat)
-      case 'r_cg':       return cGet_(p);        // phone: the messages of this phone (both directions)
-      case 'r_cthreads': return cThreads_(p);    // admin: every conversation with its unread count
-      case 'r_cunread':  return cUnread_(p);     // admin: only the unread count (cheap, used for the notification)
-      case 'r_cthread':  return cThread_(p);     // admin: one conversation (marks the phone's messages as read)
-      case 'r_creply':   return cReply_(p);      // admin: reply to a phone
     }
 
     return { ok: false, msg: 'Unknown action' };
@@ -981,35 +1014,52 @@ function sRemove_(p) {
 }
 
 
-/* ================================================================== v2.94 CHAT: user <-> admin messages
+/* ================================================================== v2.96 CHAT: user <-> admin messages (fast)
  * Sheet "chat" (auto-created):  A id | B device | C from ('u' = user, 'a' = admin) | D text | E ts | F read ('1' = admin has read a user message)
- * The phones poll (about every 30 s while the app is open, every ~15 min in the background) and show a notification for a new message.
+ * v2.96: no global lock, CacheService makes the 6-second polling nearly free, only the last CHAT_TAIL rows are read,
+ *        every phone gets its own short ID (shown as  Name #ABC123  to the admin).
  */
 const CHAT_SHEET = 'chat';
 const CHAT_HDR = ['id', 'device', 'from', 'text', 'ts', 'read'];
 const CHAT_MAXLEN = 500;
+const CHAT_TAIL = 3000;
 
 function cSheet_() { return rSheet_(CHAT_SHEET, CHAT_HDR); }
+function cCache_() { return CacheService.getScriptCache(); }
 
 function cDev_(p) {
   const d = String(p.d || '');
   return /^[0-9A-Za-z_-]{6,64}$/.test(d) ? d : '';
 }
 
+/** Short unique ID of a phone (last 6 characters of its device id). */
+function cShort_(d) { return String(d).slice(-6).toUpperCase(); }
+
 function cAll_() {
   const sh = cSheet_();
   const last = sh.getLastRow();
-  return { sh: sh, rows: last > 1 ? sh.getRange(2, 1, last - 1, 6).getValues() : [] };
+  if (last < 2) return { sh: sh, start: 2, rows: [] };
+  const start = Math.max(2, last - CHAT_TAIL + 1);
+  return { sh: sh, start: start, rows: sh.getRange(start, 1, last - start + 1, 6).getValues() };
 }
 
 function cMsg_(r) { return { i: String(r[0]), f: String(r[2]), t: String(r[3]), ts: Number(r[4]) || 0 }; }
 
 function cAdd_(dev, from, text) {
-  const sh = cSheet_();
-  if (sh.getLastRow() > 20000) return false;
-  const rng = sh.getRange(sh.getLastRow() + 1, 1, 1, 6);
-  rng.setNumberFormat('@');
-  rng.setValues([[Utilities.getUuid(), dev, from, text, Date.now(), '']]);
+  const lock = LockService.getDocumentLock();               // own lock: never waits for the r_pull traffic
+  lock.waitLock(8000);
+  let ts;
+  try {
+    const sh = cSheet_();
+    if (sh.getLastRow() > 20000) return false;
+    ts = Date.now();
+    const rng = sh.getRange(sh.getLastRow() + 1, 1, 1, 6);
+    rng.setNumberFormat('@');
+    rng.setValues([[Utilities.getUuid(), dev, from, text, ts, '']]);
+  } finally { lock.releaseLock(); }
+  const c = cCache_();
+  c.put('cl:' + dev, String(ts), 21600);                    // newest message time of this phone
+  if (from === 'u') c.remove('cu');                         // admin unread summary is stale now
   return true;
 }
 
@@ -1019,10 +1069,9 @@ function cSend_(p) {
   if (!d) return { ok: false, msg: 'Bad device' };
   const t = String(p.t || '').trim().slice(0, CHAT_MAXLEN);
   if (!t) return { ok: false, msg: 'Empty message' };
-  const all = cAll_();
   const now = Date.now();
-  let recent = 0;                                         // at most 20 messages per phone per 10 minutes
-  all.rows.forEach(r => { if (String(r[1]) === d && String(r[2]) === 'u' && now - (Number(r[4]) || 0) < 600000) recent++; });
+  let recent = 0;                                           // at most 20 messages per phone per 10 minutes
+  cAll_().rows.forEach(r => { if (String(r[1]) === d && String(r[2]) === 'u' && now - (Number(r[4]) || 0) < 600000) recent++; });
   if (recent >= 20) return { ok: false, msg: 'Too many messages - wait a few minutes' };
   if (!cAdd_(d, 'u', t)) return { ok: false, msg: 'Chat is full' };
   return { ok: true, now: Date.now() };
@@ -1033,27 +1082,60 @@ function cGet_(p) {
   const d = cDev_(p);
   if (!d) return { ok: false, msg: 'Bad device' };
   const s = Number(p.s) || 0;
-  const items = cAll_().rows.filter(r => String(r[1]) === d && (Number(r[4]) || 0) > s).map(cMsg_);
+  const cache = cCache_();
+  if (s > 0) {                                              // the 6-second poll: answered from the cache, no sheet read
+    const L = cache.get('cl:' + d);
+    if (L !== null && Number(L) <= s) return { ok: true, now: Date.now(), items: [] };
+  }
+  let newest = 0;
+  const items = [];
+  cAll_().rows.forEach(r => {
+    if (String(r[1]) !== d) return;
+    const ts = Number(r[4]) || 0;
+    if (ts > newest) newest = ts;
+    if (ts > s) items.push(cMsg_(r));
+  });
+  cache.put('cl:' + d, String(newest), 21600);
   items.sort((a, b) => a.ts - b.ts);
   return { ok: true, now: Date.now(), items: items.slice(-100) };
 }
 
+/** device id -> "Name #ID" (the name you gave in Admin > Rename wins over the phone's own name). */
 function cNames_() {
   const names = {};
   const dsh = rSheet_(DEV_SHEET, ['id', 'name', 'lastSeen', 'queue', 'ver']);
   const dl = dsh.getLastRow();
-  if (dl > 1) dsh.getRange(2, 1, dl - 1, 6).getValues().forEach(r => { names[String(r[0])] = String(r[5] || '') || String(r[1] || ''); });
+  if (dl > 1) dsh.getRange(2, 1, dl - 1, 6).getValues().forEach(r => {
+    const nm = String(r[5] || '') || String(r[1] || '');
+    names[String(r[0])] = nm;
+  });
   return names;
 }
 
-/** Admin: only how many user messages are unread, and the time of the newest one. */
+function cLabel_(names, d) {
+  const nm = names[d] || '';
+  return (nm ? nm + ' ' : '') + '#' + cShort_(d);
+}
+
+/** Admin: how many user messages are unread, who wrote the newest one and what it says (cached). */
 function cUnread_(p) {
   if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
-  let n = 0, last = 0;
+  const cache = cCache_();
+  const hit = cache.get('cu');
+  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  let n = 0, last = 0, ld = '', lt = '';
+  const senders = {};
   cAll_().rows.forEach(r => {
-    if (String(r[2]) === 'u' && String(r[5]) !== '1') { n++; last = Math.max(last, Number(r[4]) || 0); }
+    if (String(r[2]) === 'u' && String(r[5]) !== '1') {
+      n++; senders[String(r[1])] = 1;
+      const ts = Number(r[4]) || 0;
+      if (ts >= last) { last = ts; ld = String(r[1]); lt = String(r[3]).slice(0, 100); }
+    }
   });
-  return { ok: true, unread: n, last: last };
+  const res = { ok: true, unread: n, last: last, who: Object.keys(senders).length, d: ld, id: ld ? cShort_(ld) : '',
+                name: ld ? cLabel_(cNames_(), ld) : '', t: lt };
+  cache.put('cu', JSON.stringify(res), 600);
+  return res;
 }
 
 /** Admin: conversations, newest activity first. */
@@ -1062,7 +1144,7 @@ function cThreads_(p) {
   const names = cNames_(), map = {};
   cAll_().rows.forEach(r => {
     const d = String(r[1]);
-    const m = map[d] || (map[d] = { d: d, name: names[d] || '', unread: 0, ts: 0, t: '', f: '' });
+    const m = map[d] || (map[d] = { d: d, id: cShort_(d), name: cLabel_(names, d), unread: 0, ts: 0, t: '', f: '' });
     const ts = Number(r[4]) || 0;
     if (String(r[2]) === 'u' && String(r[5]) !== '1') m.unread++;
     if (ts >= m.ts) { m.ts = ts; m.t = String(r[3]).slice(0, 80); m.f = String(r[2]); }
@@ -1079,13 +1161,16 @@ function cThread_(p) {
   if (!d) return { ok: false, msg: 'Bad device' };
   const all = cAll_();
   const items = [];
+  const mark = [];
   all.rows.forEach((r, i) => {
     if (String(r[1]) !== d) return;
     items.push(cMsg_(r));
-    if (String(r[2]) === 'u' && String(r[5]) !== '1') all.sh.getRange(i + 2, 6).setValue('1');
+    if (String(r[2]) === 'u' && String(r[5]) !== '1') mark.push(all.start + i);
   });
+  mark.forEach(row => all.sh.getRange(row, 6).setValue('1'));
+  if (mark.length) cCache_().remove('cu');
   items.sort((a, b) => a.ts - b.ts);
-  return { ok: true, now: Date.now(), d: d, name: cNames_()[d] || '', items: items.slice(-100) };
+  return { ok: true, now: Date.now(), d: d, id: cShort_(d), name: cLabel_(cNames_(), d), items: items.slice(-100) };
 }
 
 /** Admin: reply to a phone (also starts a conversation). */

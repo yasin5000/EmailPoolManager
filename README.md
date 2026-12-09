@@ -512,3 +512,9 @@ Settings (Multiple App / Clone Master), presses Storage > Clear data > OK, then 
 Home now shows a grid of icon cards (Activation, Floating tool, Add emails, Queue, YES / NO, Balance, Codes, Message admin, Background). Tap one to open only that feature; the phone Back button
 (or the Back bar) returns to the grid. The admin cards (Admin panel, User messages, Admin tools) are in a separate "Admin" row that stays hidden for everyone until the admin logs in
 (tap the "Email Pool" title 5 times, as before); Lock admin hides them again.
+
+## v2.96 (Chat: fast + who is writing)
+* **Server**: chat no longer waits for the global lock and uses CacheService, so sending / polling is fast. Replace Code.gs, then Deploy > New version.
+* **Speed**: phones check for messages every 6 s (own thread, started from the app and the floating tool); the heavy balance / status read runs once a minute instead of every 30 s.
+* **Notifications**: new channel "messages_v2" with sound + vibration; admin notification shows the sender and the text.
+* **IDs**: every phone has its own short ID (last 6 characters of its device id), shown as "Name #ABC123" in the thread list, chat title and notification.

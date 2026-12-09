@@ -60,6 +60,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Chat.startFast(this);
         web = new WebView(this);
         web.setBackgroundColor(0xFF0B0F1A);
         web.setOverScrollMode(WebView.OVER_SCROLL_NEVER);

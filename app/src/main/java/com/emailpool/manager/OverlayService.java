@@ -95,6 +95,7 @@ public class OverlayService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         prefs = getSharedPreferences("overlay", MODE_PRIVATE);
         Cfg.init(this);
+        Chat.startFast(this);
         repeatOn = prefs.getBoolean("repeat", false);
         NotificationChannel ch = new NotificationChannel(CHANNEL, "Floating tool", NotificationManager.IMPORTANCE_LOW);
         ch.setShowBadge(false);

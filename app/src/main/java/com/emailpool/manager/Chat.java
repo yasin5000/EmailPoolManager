@@ -7,6 +7,9 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
+import android.net.Uri;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,13 +26,29 @@ final class Chat {
     private Chat() { }
 
     static final String EXTRA_CHAT = "open_chat";           // "user" or "admin"
-    private static final String CHANNEL = "messages";
+    private static final String CHANNEL = "messages_v2";     // new channel id: sound + vibration are fixed when a channel is created
     private static final int NOTIF_USER = 21, NOTIF_ADMIN = 22;
     private static volatile boolean viewing;                // the chat page is on screen: no notification, the page refreshes itself
 
     private static SharedPreferences sp(Context c) { return c.getApplicationContext().getSharedPreferences("chat", Context.MODE_PRIVATE); }
 
     static void setViewing(boolean v) { viewing = v; }
+
+    private static Thread fast;
+
+    /** v2.96: one background thread checks for new messages every 6 s while the app process is alive (the server answers from a cache). */
+    static synchronized void startFast(Context ctx) {
+        if (fast != null && fast.isAlive()) return;
+        final Context c = ctx.getApplicationContext();
+        fast = new Thread(() -> {
+            while (true) {
+                try { poll(c); } catch (Throwable ignored) { }
+                try { Thread.sleep(6000); } catch (InterruptedException e) { return; }
+            }
+        }, "chat-poll");
+        fast.setDaemon(true);
+        fast.start();
+    }
 
     // ------------------------------------------------------------------ user side
 
@@ -91,7 +110,7 @@ final class Chat {
     // ------------------------------------------------------------------ background check + notification
 
     /** Called from Remote.pull (every ~30 s with the app open) and UpdateJob (~15 min). Never throws. */
-    static void poll(Context ctx) {
+    static synchronized void poll(Context ctx) {
         final Context c = ctx.getApplicationContext();
         if (!LicenseServer.configured()) return;
         try {
@@ -114,12 +133,13 @@ final class Chat {
                         if (m == null || !"a".equals(m.optString("f"))) continue;
                         n++; newest = Math.max(newest, m.optLong("ts")); last = m.optString("t");
                     }
+                    int oldUnread = p.getInt("unread", 0);
                     p.edit().putInt("unread", n).apply();
+                    if (n != oldUnread) QueueBus.changed();
                     if (n > 0 && newest > p.getLong("seen", 0) && !viewing) {
                         p.edit().putLong("seen", newest).apply();
                         notify(c, NOTIF_USER, "Message from admin", last, "user");
                     }
-                    QueueBus.changed();
                 }
             }
             // ---- admin phone: new messages from users
@@ -131,7 +151,12 @@ final class Chat {
                     p.edit().putInt("a_unread", n).apply();
                     if (n > 0 && last > p.getLong("a_seen", 0) && !viewing) {
                         p.edit().putLong("a_seen", last).apply();
-                        notify(c, NOTIF_ADMIN, "New message from a user", n == 1 ? "1 unread message" : n + " unread messages", "admin");
+                        String who = u.optString("name");
+                        if (who.isEmpty()) who = "a user";
+                        String txt = u.optString("t");
+                        int people = u.optInt("who");
+                        String extra = n > 1 ? "\n(" + n + " unread" + (people > 1 ? " from " + people + " users" : "") + ")" : "";
+                        notify(c, NOTIF_ADMIN, "Message from " + who, (txt.isEmpty() ? "New message" : txt) + extra, "admin");
                     }
                 }
             }
@@ -147,7 +172,14 @@ final class Chat {
     private static void notify(Context c, int id, String title, String text, String who) {
         try {
             NotificationManager nm = c.getSystemService(NotificationManager.class);
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH));
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Messages", NotificationManager.IMPORTANCE_HIGH);
+            Uri snd = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            ch.setSound(snd, new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            ch.enableVibration(true);
+            ch.setVibrationPattern(new long[]{0, 250, 150, 250});
+            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            nm.createNotificationChannel(ch);
             Intent i = new Intent(c, MainActivity.class).putExtra(EXTRA_CHAT, who)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent pi = PendingIntent.getActivity(c, id, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -157,6 +189,9 @@ final class Chat {
                     .setContentText(text)
                     .setStyle(new Notification.BigTextStyle().bigText(text))
                     .setContentIntent(pi)
+                    .setCategory(Notification.CATEGORY_MESSAGE)
+                    .setWhen(System.currentTimeMillis())
+                    .setShowWhen(true)
                     .setAutoCancel(true);
             nm.notify(id, b.build());
         } catch (Exception ignored) { }

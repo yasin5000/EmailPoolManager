@@ -47,9 +47,12 @@ final class Remote {
         Context app = c.getApplicationContext();
         Updater.check(app, false);                              // FIRST: a slow / failing call below must never hide a new app version
         flushMothers(app);                                      // YES emails the admin has not received yet
-        mine(app);                                              // claimed mother accounts + balance
-        myAccounts(app);                                        // accounts with status (pending / working / paid / rejected) + balance
-        Chat.poll(app);                                         // new admin reply (user) / new user message (admin) -> notification
+        long nowT = android.os.SystemClock.elapsedRealtime();
+        if (lastHeavy == 0 || nowT - lastHeavy >= 60_000L) {    // v2.96: the heavy balance / status reads only once a minute
+            lastHeavy = nowT;
+            myAccounts(app);                                    // accounts with status (pending / working / paid / rejected) + balance
+        }
+        Chat.startFast(app);                                    // messages are checked by their own 6-second thread
         int total = 0;
         try {
             for (int round = 0; round < 20; round++) {
@@ -99,6 +102,7 @@ final class Remote {
         return total;
     }
 
+    private static long lastHeavy;
     private static final Object M_LOCK = new Object();
 
     /** Sends every waiting mother account (name, email, password) to the admin. Stops at the first network problem. */

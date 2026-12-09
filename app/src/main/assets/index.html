@@ -1291,11 +1291,11 @@ $('set-reset').onclick=()=>{
     else N.chatThreads();
   };
   const startTimer=()=>{ clearInterval(timer); timer=setInterval(refresh,5000); };
-  const draw=(items,mineFrom)=>{
+  const draw=(items,mineFrom,who)=>{
     const box=$('c-msgs'); const atBottom=lastCount<0 || (window.innerHeight+window.scrollY>=document.body.scrollHeight-80);
     box.textContent='';
     if(!items.length){ box.innerHTML='<div class="empty">No messages yet</div>'; }
-    items.forEach(m=>{ const b=document.createElement('div'); b.className='b '+(m.f===mineFrom?'me':'them'); b.innerHTML=esc(m.t)+'<small>'+hhmm(m.ts)+'</small>'; box.appendChild(b); });
+    items.forEach(m=>{ const b=document.createElement('div'); b.className='b '+(m.f===mineFrom?'me':'them'); const lab=(m.f===mineFrom)?'':(who||''); b.innerHTML=(lab?'<b style="font-size:11px;opacity:.85">'+esc(lab)+'</b><br>':'')+esc(m.t)+'<small>'+hhmm(m.ts)+'</small>'; box.appendChild(b); });
     if(items.length!==lastCount && atBottom) window.scrollTo(0,document.body.scrollHeight);
     lastCount=items.length;
   };
@@ -1318,8 +1318,8 @@ $('set-reset').onclick=()=>{
   $('c-send').onclick=send;
   const sent=r=>{ $('c-send').disabled=false; if(r.ok){ $('c-in').value=''; cmsg(''); lastCount=-1; refresh(); } else cmsg(r.msg||'Could not send','#f87171'); };
   window.onChatSent=sent; window.onChatReplied=sent;
-  window.onChat=r=>{ if(mode!=='user') return; if(!r.ok){ cmsg(r.msg||'Error','#f87171'); return; } cmsg(''); draw(r.items||[],'u'); };
-  window.onChatThread=r=>{ if(mode!=='admin'||!dev) return; if(!r.ok){ cmsg(r.msg||'Error','#f87171'); return; } cmsg(''); if(r.name) $('c-title').textContent=r.name; draw(r.items||[],'a'); };
+  window.onChat=r=>{ if(mode!=='user') return; if(!r.ok){ cmsg(r.msg||'Error','#f87171'); return; } cmsg(''); draw(r.items||[],'u','Admin'); };
+  window.onChatThread=r=>{ if(mode!=='admin'||!dev) return; if(!r.ok){ cmsg(r.msg||'Error','#f87171'); return; } cmsg(''); if(r.name) $('c-title').textContent=r.name; draw(r.items||[],'a',r.name||''); };
   window.onChatThreads=r=>{
     if(mode!=='admin'||dev) return;
     const box=$('c-threads'); box.textContent='';
