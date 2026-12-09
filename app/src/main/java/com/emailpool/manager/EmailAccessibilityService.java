@@ -119,10 +119,28 @@ public class EmailAccessibilityService extends AccessibilityService {
         return r;
     }
 
+    /** Every automatic tap / swipe goes through here: while the gesture runs the floating tool stays VISIBLE but lets touches pass through to the app below,
+     *  so a tap that lands where the tool is drawn hits the app (not a tool button). The tool is touchable again right after. */
+    private boolean dispatchG(final android.accessibilityservice.GestureDescription g, final GestureResultCallback cb, final android.os.Handler h) {
+        long end = 0;
+        try {
+            for (int i = 0; i < g.getStrokeCount(); i++) {
+                android.accessibilityservice.GestureDescription.StrokeDescription st = g.getStroke(i);
+                end = Math.max(end, st.getStartTime() + st.getDuration());
+            }
+        } catch (Exception ignored) { }
+        boolean ready = OverlayService.passThrough(end + 900);      // true when the tool was already touch-through (continuing a gesture: no delay)
+        if (ready) return dispatchGesture(g, cb, h);
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            try { dispatchGesture(g, cb, h); } catch (Exception ignored) { }
+        }, OverlayService.instance == null ? 0L : 100L);             // let the window flag take effect first
+        return true;
+    }
+
     private void tapAt(float x, float y) {
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
-        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+        dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms"))).build(), null, null);
     }
 
@@ -229,7 +247,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 android.graphics.Path path = new android.graphics.Path();
                 path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_from"));
                 path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("list_to"));
-                dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                         new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(300))).build(), null, null);
             } catch (Exception ignored) { }
         }
@@ -1037,7 +1055,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             } else {                                                              // way 1: normal swipe up from the card centre
                 p.moveTo(x, y); p.lineTo(x, Math.max(1f, y - dm.heightPixels * 0.55f)); dur = Cfg.swipe(220);
             }
-            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+            boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(),
                     new GestureResultCallback() {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
@@ -1066,7 +1084,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             p.moveTo(dm.widthPixels * (older ? 0.2f : 0.8f), y);
             p.lineTo(dm.widthPixels * (older ? 0.8f : 0.2f), y);
             final Runnable next = () -> recentsStep(token, 2, scrolls + 1, closed, done);
-            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+            boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(),
                     new GestureResultCallback() {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
@@ -1155,7 +1173,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                             android.graphics.Path p = new android.graphics.Path();
                             p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
                             p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
-                            dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                            dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                                     new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
                         }
                     }
@@ -1228,7 +1246,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                             android.graphics.Path p = new android.graphics.Path();
                             p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
                             p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
-                            dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                            dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                                     new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
                         }
                     }
@@ -1249,10 +1267,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.accessibilityservice.GestureDescription.StrokeDescription s1 =
                 new android.accessibilityservice.GestureDescription.StrokeDescription(p1, 0, 350, true);
         final android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, 150, false);
-        boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+        boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
-                        boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                        boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
                                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
                                     @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
@@ -1709,7 +1727,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_from"));       // start on the vertical list (not the sideways Sign-in row)
             path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_to"));
             final Runnable check = this::profileSwipeCheck;
-            boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+            boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(350))).build(),
                     new GestureResultCallback() {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
@@ -1991,7 +2009,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
-        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+        dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40)).build(), null, null);
         toast("Tapped profile");
     }
@@ -2044,7 +2062,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         p.moveTo(x, y);
         p.lineTo(x, y + rows * pitch);
         long dur = 450 + (long) (Math.abs(rows) * 60);
-        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+        dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(), null, null);
         birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.ms(dur + 900);
     }
@@ -2235,11 +2253,11 @@ public class EmailAccessibilityService extends AccessibilityService {
         move.lineTo(sx, ty);
         final android.accessibilityservice.GestureDescription.StrokeDescription s1 =
                 new android.accessibilityservice.GestureDescription.StrokeDescription(hold, 0, Cfg.i("hold_ms"), true);   // press and hold
-        boolean ok = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+        boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
                         android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
-                        boolean ok2 = dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                        boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
                                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
                                     @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }

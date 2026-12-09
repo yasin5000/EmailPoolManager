@@ -602,3 +602,7 @@ If the button is not readable, for Tigo / Niko the tap goes ~9 % of the screen h
 * **User**: Codes page now has 3 groups (Mako, Tigo, Niko), each with its own **Host code** and **Mother code** box. The floating HOST CODE / MOTHER CODE buttons and the automatic Bind step use the codes of the app chosen in Settings > Target app (the group of the selected app is marked). Codes saved before this version are kept as the Mako codes.
 * **Admin**: Admin tools > Settings for all users has 6 boxes (Host + Mother for Mako, Tigo, Niko) next to the sheet link / tab. A box that is filled is set on every user's phone and locked there ("set by the admin"); an empty box = the user's own value.
 * **Server**: replace `server/Code.gs` in Apps Script, then Deploy > Manage deployments > New version (new fields: host_tigo, host_niko, mom_mako, mom_tigo, mom_niko; `host` stays the Mako host code). Then install the new APK.
+
+## v2.103 (floating tool no longer blocks the automatic taps)
+The floating tool now has many buttons and covers a big part of the screen, so an automatic tap / swipe that landed under it hit one of ITS buttons (PLAY, STOP, RESUME ...) instead of the app.
+Every automatic gesture now goes through `dispatchG`: for the length of the gesture the tool stays visible but is touch-through (`FLAG_NOT_TOUCHABLE`), then it is touchable again. The tool can stay open and the service can tap anywhere on the screen.

@@ -1153,6 +1153,43 @@ public class OverlayService extends Service {
     }
 
     private int dragOrigY = -1;
+    private boolean closeHidden;                 // true while hideForClose(true) is active
+    private long passUntil, passSince;
+    private final Runnable passRestore = new Runnable() {
+        @Override public void run() {
+            if (root == null || lp == null) return;
+            long left = passUntil - android.os.SystemClock.uptimeMillis();
+            if (left > 10) { main.postDelayed(this, left + 20); return; }
+            passSince = 0;
+            if (!closeHidden) {
+                lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                try { if (root.isAttachedToWindow()) wm.updateViewLayout(root, lp); } catch (Exception ignored) { }
+            }
+        }
+    };
+
+    /** Makes the tool touch-through (still visible) for {@code ms} ms, so the automation's gestures reach the app under it. Returns true when it already was
+     *  touch-through (and the flag has had time to take effect), false when it was just switched on (the caller waits ~100 ms before its gesture). */
+    static boolean passThrough(final long ms) {
+        final OverlayService s = instance;
+        if (s == null) return true;
+        final long now = android.os.SystemClock.uptimeMillis();
+        final boolean ready = s.passSince != 0 && now - s.passSince > 100 && s.passUntil > now;
+        s.main.post(() -> {
+            if (s.root == null || s.lp == null) return;
+            long t = android.os.SystemClock.uptimeMillis();
+            s.passUntil = Math.max(s.passUntil, t + ms);
+            if (s.passSince == 0) s.passSince = t;
+            if ((s.lp.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0) {
+                s.lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                try { if (s.root.isAttachedToWindow()) s.wm.updateViewLayout(s.root, s.lp); } catch (Exception ignored) { }
+            }
+            s.main.removeCallbacks(s.passRestore);
+            s.main.postDelayed(s.passRestore, s.passUntil - t + 20);
+        });
+        if (!ready && s.passSince == 0) s.passSince = now;      // so a continuing gesture right after can tell the flag is on
+        return ready;
+    }
     private final Runnable hideRestore = () -> hideForClose(false);
 
     /** After the "I agree" step: slide the tool back to the spot it was moved from. */
@@ -1178,6 +1215,7 @@ public class OverlayService extends Service {
         s.main.post(() -> {
             if (s.root == null || s.lp == null) return;
             s.main.removeCallbacks(s.hideRestore);
+            s.closeHidden = hide;
             if (hide) {
                 s.lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
                 s.lp.alpha = 0f;
