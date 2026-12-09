@@ -707,7 +707,18 @@ final class Remote {
         q.put("sheet", sh);
         q.put("tab", tab == null ? "" : tab.trim());
         JSONObject r = LicenseServer.get(q);
-        if (r.optBoolean("ok") && r.optJSONObject("g") != null) applyGlobal(c, r.optJSONObject("g"));   // this phone too
+        JSONObject sg = r.optJSONObject("g");
+        if (r.optBoolean("ok") && sg != null) {
+            applyGlobal(c, sg);                                    // this phone too
+            boolean stale = false;                                 // an OLD server script silently drops the fields it does not know (Tigo / Niko / mother codes)
+            for (String app : Codes.APPS) {
+                String h = hj == null ? "" : hj.optString(app, "").trim(), m = mj == null ? "" : mj.optString(app, "").trim();
+                if (!h.equals(sg.optString(hostField(app), "").trim()) || !m.equals(sg.optString(motherField(app), "").trim())) stale = true;
+            }
+            if (stale) return new JSONObject().put("ok", false).put("msg",
+                    "NOT fully saved: the Google Apps Script on the server is an OLD version (it only keeps the Mako host code). "
+                    + "Paste the new server/Code.gs, then Deploy > Manage deployments > Edit > New version, and press Save again.");
+        }
         return r;
     }
 }

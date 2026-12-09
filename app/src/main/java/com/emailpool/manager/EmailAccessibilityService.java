@@ -1611,13 +1611,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (now - popupGoneAt < Cfg.ms(120L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
         if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
-            if (now - lastProfileTap > 6000) profileTries = 0;
+            if (now - lastProfileTap > 3000) profileTries = 0;
             return true;
         }
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
         // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
         if (now - lastProfileTap < Cfg.ms(400L)) return true;                    // never two taps back to back
-        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(2000L)) return true;   // retry only if the page clearly did not open
+        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(900L)) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         tapProfile(all, profileTries++);
@@ -1967,18 +1967,18 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             AccessibilityNodeInfo row = null;
             for (AccessibilityNodeInfo n : bindRows(all)) if (n.isVisibleToUser()) { row = n; break; }
-            if (row == null || attempt >= 3 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
-                if (row == null || attempt >= 3) { OverlayService.missionFailed("Bind row did not open"); return; }   // never leave the profile page idle
+            if (row == null || attempt >= 6 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
+                if (row == null || attempt >= 6) { OverlayService.missionFailed("Bind row did not open"); return; }   // never leave the profile page idle
                 profileBusy = false; return;
             }
             android.util.DisplayMetrics dm = realDm();
             android.graphics.Rect r = new android.graphics.Rect();
             row.getBoundsInScreen(r);
             boolean clicked = false;                                // ONE click per try (node click first; a real touch only if that failed / on retries)
-            if (attempt == 0) { try { clickNode(row); clicked = true; } catch (Exception ignored) { } }
+            if (attempt % 2 == 0) { try { clickNode(row); clicked = true; } catch (Exception ignored) { } }   // node click, real touch, node click ... until the dialog opens
             if (!clicked) tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
             toast("Tapped Bind Invitation Code");
-            postS(() -> tapBindInvitation(attempt + 1), 2500);   // give the dialog time to open before ever clicking again
+            postS(() -> tapBindInvitation(attempt + 1), 1300);   // the dialog normally opens within ~1 s: if it is still not there, click again
         } catch (Exception e) { profileBusy = false; }
     }
 
@@ -2141,7 +2141,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             return true;
         }
         if (!allOk) return true;
-        if (now - birthdayConfirmAt < Cfg.ms(1800L)) return true;
+        if (now - birthdayConfirmAt < Cfg.ms(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
         AccessibilityNodeInfo btn = null;
         for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
@@ -2196,22 +2196,27 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
         if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
-        if (now - lastGenderTap < Cfg.ms(1500L)) return true;
+        if (now - lastGenderTap < Cfg.ms(600L)) return true;                  // fast loop: one step every ~0.6 s
         lastGenderTap = now;
-        if (genderStage == 0) {
+        AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
+        // stage 0: select Male.  stage 1: press the button, but only when it is not clearly disabled (Tigo's Confirm is grey until Male is selected).
+        // stage 2: the button was pressed and the Gender screen is STILL here 0.6 s later -> it did not work: Male again, then the button again ... until the screen is gone.
+        if (genderStage == 1 && btn != null && !btn.isEnabled()) genderStage = 0;       // Male did not register: select it again
+        if (genderStage == 0 || genderStage == 2) {
             press(male.get(0), genderTry++, 110);                      // 3rd try taps the avatar above the label
             genderStage = 1;
             toast("Gender screen: Male selected");
             return true;
         }
-        AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
         if (btn != null) {
             press(btn, genderTry++, 0);
+            genderStage = 2;
             toast("Gender screen: pressed the button");
         } else {
-            if ("Niko".equalsIgnoreCase(Cfg.targetApp()) && genderBlind++ >= 1) {                // Niko: arrow button without any readable node -> tap its usual spot (bottom centre)
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp())) {                                      // Niko: icon-only arrow without any readable node -> tap its usual spot (bottom centre) at once
                 android.util.DisplayMetrics dm = realDm();
                 tapAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.85f);
+                genderStage = 2;
                 toast("Gender screen: arrow button (by position)");
                 return true;
             }

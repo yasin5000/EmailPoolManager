@@ -625,3 +625,18 @@ While the Bind row is tapped, the code is pasted and Bind / Confirm is pressed, 
 
 ## v2.108
 Version bump only (versionCode 108).
+
+## v2.109 (fast, verified Gender step + faster profile retry)
+* **Gender** (Tigo / Niko / Mako): one step every ~0.6 s. Male is selected; the button is pressed only when it is not clearly disabled (Tigo's grey Confirm); if the Gender screen is still there after the button press, Male is selected again and the button pressed again, until the screen is gone.
+* **Home -> profile**: if the home screen is still there 0.9 s after the profile tap (it did nothing) the tap is repeated (before: 2 s); after 6 tries it rests 3 s (before: 6 s) and starts again. Then Bind -> mission done as before.
+
+## v2.110 (verify-and-repeat on every step, Niko arrow buttons)
+Every step now checks that the screen changed and repeats the click if it did not:
+* **Gender**: Male -> button, repeated every 0.6 s until the screen is gone. Niko's icon-only arrow is tapped at once by position when no node can be read.
+* **Birthday**: wheels re-read each time; the button (or Niko's arrow) is pressed again after 0.9 s if the Birthday screen is still there.
+* **Home -> profile tab**: repeated 0.9 s after a tap that did nothing.
+* **Bind row**: node click / real touch alternately, every 1.3 s, up to 6 tries, until the dialog opens; then code -> Bind / Confirm -> mission done.
+
+## v2.111 (admin: warns when the server script is old)
+If the admin's Tigo / Niko / Mother codes do not come back from the server after Save, the app now says so ("NOT fully saved: the Google Apps Script is an OLD version ..."): an old `Code.gs` only keeps the Mako host code and silently drops the rest.
+Fix: paste the new `server/Code.gs`, Deploy > Manage deployments > Edit (pencil) > Version: **New version** > Deploy, then Save again in the app.
