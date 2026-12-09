@@ -622,3 +622,6 @@ Google's "I agree" could not be tapped while the floating tool was drawn over th
 
 ## v2.107 (floating tool hidden during Bind)
 While the Bind row is tapped, the code is pasted and Bind / Confirm is pressed, the floating tool is invisible and touch-through. It is shown again when the mission is done, fails (retry), the code is missing, or STOP is pressed (and automatically after 2 minutes at the latest).
+
+## v2.108
+Version bump only (versionCode 108).
