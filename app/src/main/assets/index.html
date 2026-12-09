@@ -138,7 +138,122 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 #main.so #tiles,#main.so .hero,#main.so #upd,#main.so #upd-chk{display:none}
 #secbar[hidden]{display:none}
 #secbar{position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0}
-</style></head><body>
+</style><style id="premium">
+/* ===== PREMIUM UI LAYER v3 ===== */
+:root{--bg:#070a14;--card:#0f1424;--card2:#151b30;--line:rgba(255,255,255,.09);--tx:#f2f5ff;--mut:#8f9ab8;--a:#7c5cff;--b:#22d3ee;--ok:#34d399;--warn:#fbbf24;--glow:0 10px 30px -8px rgba(124,92,255,.55);--ease:cubic-bezier(.22,1,.36,1)}
+html,body{font-family:Inter,-apple-system,Roboto,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+/* animated aurora over the wallpaper */
+#shade{background:linear-gradient(180deg,rgba(6,9,18,.30),rgba(6,9,18,.62))}
+#shade::before,#shade::after{content:"";position:absolute;width:75vmax;height:75vmax;border-radius:50%;filter:blur(70px);opacity:.38;will-change:transform}
+#shade::before{left:-30vmax;top:-25vmax;background:radial-gradient(circle,#7c5cff,transparent 65%);animation:aur1 18s ease-in-out infinite alternate}
+#shade::after{right:-35vmax;bottom:-30vmax;background:radial-gradient(circle,#22d3ee,transparent 65%);animation:aur2 22s ease-in-out infinite alternate}
+@keyframes aur1{to{transform:translate(22vmax,18vmax) scale(1.15)}}
+@keyframes aur2{to{transform:translate(-20vmax,-14vmax) scale(1.2)}}
+/* header */
+h1{font-size:22px;font-weight:800;letter-spacing:.2px;background:linear-gradient(90deg,#fff,#a5b4fc 55%,#67e8f9);-webkit-background-clip:text;color:transparent}
+.sub{letter-spacing:.3px}
+.pill{backdrop-filter:blur(8px);border:1px solid var(--line);transition:all .3s var(--ease)}
+.pill.on{background:rgba(52,211,153,.14);border-color:rgba(52,211,153,.4);box-shadow:0 0 18px -4px rgba(52,211,153,.6);animation:pulse 2.2s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 4px -4px rgba(52,211,153,.2)}}
+/* glass cards with gradient border */
+.card,.tile{position:relative;background:linear-gradient(160deg,rgba(26,33,60,.72),rgba(12,16,32,.72));border:1px solid transparent;border-radius:22px;backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);box-shadow:0 14px 40px -18px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.06)}
+.card::before,.tile::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(140deg,rgba(124,92,255,.65),rgba(255,255,255,.06) 40%,rgba(34,211,238,.55));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.card{padding:16px}
+h2{color:#22d3ee;font-size:13px;font-weight:700;letter-spacing:.12em;text-shadow:0 0 14px rgba(34,211,238,.35)}
+/* entrance animation */
+@keyframes rise{from{opacity:0;transform:translateY(22px) scale(.97)}to{opacity:1;transform:none}}
+.card,.tile,.tsep{animation:rise .65s var(--ease) backwards}
+.tgrid .tile:nth-child(1){animation-delay:.05s}.tgrid .tile:nth-child(2){animation-delay:.1s}.tgrid .tile:nth-child(3){animation-delay:.15s}.tgrid .tile:nth-child(4){animation-delay:.2s}.tgrid .tile:nth-child(5){animation-delay:.25s}.tgrid .tile:nth-child(6){animation-delay:.3s}.tgrid .tile:nth-child(7){animation-delay:.35s}.tgrid .tile:nth-child(8){animation-delay:.4s}.tgrid .tile:nth-child(9){animation-delay:.45s}
+/* tiles */
+.tile{min-height:106px;transition:transform .35s var(--ease),box-shadow .35s}
+.tile i{font-size:30px;filter:drop-shadow(0 4px 12px rgba(124,92,255,.55));animation:float 4s ease-in-out infinite}
+.tile:nth-child(even) i{animation-delay:-2s}
+@keyframes float{50%{transform:translateY(-4px)}}
+.tile b{font-size:14.5px}
+.tile:active{transform:scale(.95);box-shadow:var(--glow)}
+.tile.adm::before{background:linear-gradient(140deg,rgba(251,191,36,.7),rgba(255,255,255,.05) 40%,rgba(249,115,22,.55))}
+/* hero counter */
+.hero{overflow:hidden}
+.hero::after{content:"";position:absolute;right:-30px;top:-30px;width:140px;height:140px;border-radius:50%;background:radial-gradient(circle,rgba(124,92,255,.35),transparent 70%);animation:pulse2 4s ease-in-out infinite;pointer-events:none}
+@keyframes pulse2{50%{transform:scale(1.35);opacity:.5}}
+.num{font-size:52px;background:linear-gradient(90deg,#c4b5fd,#67e8f9,#c4b5fd);background-size:200% auto;-webkit-background-clip:text;animation:shine 5s linear infinite;filter:drop-shadow(0 0 16px rgba(124,92,255,.5))}
+@keyframes shine{to{background-position:200% center}}
+/* buttons: gradient + moving shine + glow */
+button{position:relative;overflow:hidden;transition:transform .2s var(--ease),box-shadow .3s,filter .3s;-webkit-user-select:none;user-select:none}
+.primary,.chip.on,.fl button.on,#chat .b.me{background:linear-gradient(110deg,#7c5cff,#2563eb 50%,#22d3ee);background-size:180% 100%;animation:grad 6s ease-in-out infinite alternate}
+@keyframes grad{to{background-position:100% 0}}
+.primary{border-radius:16px;padding:13px 16px;font-size:14.5px;letter-spacing:.3px;box-shadow:var(--glow)}
+.primary::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-20deg);animation:sheen 3.8s ease-in-out infinite}
+@keyframes sheen{0%,55%{left:-60%}100%{left:130%}}
+.primary:active{transform:scale(.96);box-shadow:0 4px 14px -4px rgba(124,92,255,.6);opacity:1}
+.stop,.btn-red{background:linear-gradient(110deg,#f43f5e,#f97316);box-shadow:0 10px 28px -8px rgba(244,63,94,.55);border-radius:16px;padding:13px 16px}
+.ghost{background:rgba(255,255,255,.07);border:1px solid var(--line);backdrop-filter:blur(8px)}
+.ghost:active{background:rgba(255,255,255,.14)}
+.small{border-radius:12px}
+.hbtns .ghost{width:38px;height:38px;padding:0;border-radius:13px;font-size:16px}
+/* ripple (created by JS) */
+.rip{position:absolute;border-radius:50%;background:rgba(255,255,255,.4);transform:scale(0);animation:rip .6s ease-out forwards;pointer-events:none}
+@keyframes rip{to{transform:scale(3.2);opacity:0}}
+/* inputs */
+textarea,input.key,.actions.st input,input[type=text],input[type=password],input[type=number]{background:rgba(6,9,20,.75);border:1px solid rgba(124,92,255,.28);border-radius:16px;transition:border-color .3s,box-shadow .3s}
+textarea:focus,input.key:focus,.actions.st input:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.18),0 0 24px -6px rgba(34,211,238,.5)}
+/* stat boxes, rows, list */
+.tcount div{background:rgba(6,9,20,.6);border-radius:16px;transition:transform .3s var(--ease)}.tcount div:active{transform:scale(.96)}
+li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.12));outline:1px solid rgba(124,92,255,.5);animation:glowrow 2.4s ease-in-out infinite}
+@keyframes glowrow{50%{outline-color:rgba(34,211,238,.6)}}
+li{transition:background .3s}
+.dot{box-shadow:0 0 10px currentColor}.dot.ok{box-shadow:0 0 12px var(--ok);animation:pulse 2s infinite}
+/* progress bar */
+.bar{height:8px;background:rgba(255,255,255,.08)}
+.bar i{background:linear-gradient(90deg,#7c5cff,#22d3ee);box-shadow:0 0 14px rgba(34,211,238,.7);border-radius:9px}
+/* switch */
+.sw i{background:rgba(255,255,255,.16);transition:.3s var(--ease)}.sw i::after{transition:.3s var(--ease);box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.sw input:checked+i{background:linear-gradient(90deg,#34d399,#22d3ee);box-shadow:0 0 16px -2px rgba(52,211,153,.7)}
+.si input[type=range]{accent-color:#22d3ee}
+/* chat */
+#chat .b{border-radius:18px;animation:rise .4s var(--ease) backwards}
+#chat .b.them{background:rgba(255,255,255,.07);backdrop-filter:blur(10px)}
+#chat .cin{background:linear-gradient(180deg,transparent,var(--bg) 30%)}
+.badge{background:linear-gradient(135deg,#f43f5e,#f97316);box-shadow:0 0 12px rgba(244,63,94,.7);animation:pulse 1.8s infinite}
+/* section switch + sticky bar */
+#main.so .sec.cur{animation:rise .5s var(--ease) backwards}
+#secbar{background:rgba(7,10,20,.72);backdrop-filter:blur(14px);border-radius:0 0 16px 16px}
+.sbar b{font-size:17px;background:linear-gradient(90deg,#fff,#67e8f9);-webkit-background-clip:text;color:transparent}
+/* scrollbar + reduced motion */
+::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:rgba(124,92,255,.5);border-radius:9px}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important}}
+</style><style id="xfer-css">
+.xhave{display:flex;align-items:flex-end;justify-content:space-between;background:rgba(6,9,20,.6);border:1px solid var(--line);border-radius:16px;padding:12px 16px}
+.xhave small{display:block;color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.08em}
+.xhave b{font-size:34px;font-weight:800;background:linear-gradient(90deg,#c4b5fd,#67e8f9);-webkit-background-clip:text;color:transparent}
+.xhave span{color:var(--mut);padding-bottom:6px}
+.xchips{display:flex;gap:8px;margin:10px 0 12px}.xchips button{flex:1;border-radius:12px}
+#xmodal{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
+#xmodal[hidden]{display:none}
+.xback{position:absolute;inset:0;background:rgba(3,5,12,.66);backdrop-filter:blur(6px);animation:xfade .25s ease both}
+@keyframes xfade{from{opacity:0}}
+.xsheet{position:relative;width:100%;max-width:560px;max-height:82vh;overflow:auto;background:linear-gradient(170deg,#1a2142,#0c1022);border:1px solid rgba(124,92,255,.4);border-bottom:0;border-radius:26px 26px 0 0;padding:10px 18px calc(22px + env(safe-area-inset-bottom,0px));box-shadow:0 -20px 60px -10px rgba(124,92,255,.45);animation:xup .45s var(--ease) both}
+@keyframes xup{from{transform:translateY(100%)}}
+.xgrip{width:42px;height:4px;border-radius:9px;background:rgba(255,255,255,.22);margin:0 auto 12px}
+.xhead{display:flex;align-items:center;justify-content:space-between}.xhead b{font-size:19px;background:linear-gradient(90deg,#fff,#67e8f9);-webkit-background-clip:text;color:transparent}
+.xsub{color:var(--mut);font-size:12px;margin-top:4px}
+.xu{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:16px;padding:10px 12px;margin-bottom:8px;animation:rise .45s var(--ease) backwards}
+.xu:active{background:rgba(124,92,255,.25);transform:scale(.98)}
+.xav{flex:none;width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:17px;background:linear-gradient(135deg,#7c5cff,#22d3ee);box-shadow:0 6px 16px -6px rgba(124,92,255,.8)}
+.xav.big{width:72px;height:72px;font-size:30px;margin:14px auto 10px}
+.xu .xn{flex:1;min-width:0}.xu .xn b{display:block;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.xu .xn span{font-size:11px;color:var(--mut)}
+.xu i{width:9px;height:9px;border-radius:50%;background:#64748b;flex:none}.xu i.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+#xv-confirm,#xv-busy,#xv-done{text-align:center}
+.xctext{font-size:16px;margin-top:8px}.xcname{font-size:22px;font-weight:800;margin:4px 0 6px;background:linear-gradient(90deg,#fff,#67e8f9);-webkit-background-clip:text;color:transparent}
+#xv-confirm .actions{margin-top:18px}
+.xspin{width:46px;height:46px;margin:26px auto 6px;border-radius:50%;border:4px solid rgba(255,255,255,.12);border-top-color:#22d3ee;animation:xs .8s linear infinite}@keyframes xs{to{transform:rotate(360deg)}}
+.xtick{width:84px;height:84px;margin:18px auto 4px;display:block}
+.xtick circle{fill:none;stroke:#34d399;stroke-width:3;stroke-dasharray:152;stroke-dashoffset:152;animation:xd .6s .05s ease forwards}
+.xtick path{fill:none;stroke:#34d399;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:40;stroke-dashoffset:40;animation:xd .4s .55s ease forwards}
+@keyframes xd{to{stroke-dashoffset:0}}
+.xerr{color:#f87171;text-align:center;padding:16px 0}
+</style>
+</head><body>
 <div id="bgwrap"><div id="photo"></div><canvas id="fx"></canvas><div id="flick"></div><div id="sweep"></div><div id="scan"></div><div id="shade"></div></div>
 <header>
   <div><h1>Email Pool</h1><div class="sub">Queue • copy • paste</div></div>
@@ -179,6 +294,7 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
     <button class="tile" data-sec="tool"><i>▶️</i><b>Floating tool</b><span>Start &amp; permissions</span></button>
     <button class="tile" data-sec="addc"><i>➕</i><b>Add emails</b><span>Upload or paste</span></button>
     <button class="tile" data-sec="queuec"><i>📋</i><b>Queue</b><span>Next pairs</span></button>
+    <button class="tile" data-sec="xfer"><i>🔄</i><b>Transfer pool</b><span>Send to a user</span></button>
     <button class="tile" data-sec="tally"><i>✅</i><b>YES / NO</b><span>Counter &amp; Sheet</span></button>
     <button class="tile" data-sec="bal"><i>💰</i><b>Balance</b><span>Mother accounts</span></button>
     <button class="tile" data-sec="codes"><i>🔐</i><b>Codes</b><span>Host &amp; Mother</span></button>
@@ -281,6 +397,16 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
   <ul id="list"></ul>
 </div>
 
+<div class="card sec" id="xfer" data-t="Transfer pool">
+  <h2>Transfer pool</h2>
+  <div class="xhave"><div><small>Your pool</small><b id="x-have">0</b></div><span>pairs</span></div>
+  <input class="key" id="x-n" type="number" inputmode="numeric" min="1" placeholder="How many do you want to send?" style="margin-top:12px">
+  <div class="xchips" id="x-chips"><button class="ghost small" data-n="10">10</button><button class="ghost small" data-n="50">50</button><button class="ghost small" data-n="100">100</button><button class="ghost small" data-n="all">All</button></div>
+  <div class="actions"><button class="primary" id="x-pick">👤 Select user</button></div>
+  <div id="x-msg" class="hint"></div>
+  <div class="hint">The pairs you send leave your pool and are added to the pool of the user you select. They arrive on his phone within about 30 seconds while his app is open.</div>
+</div>
+
 <div class="card sec" id="bgc" data-t="Live background">
   <h2>Live background</h2>
   <div id="chips"></div>
@@ -289,6 +415,34 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 </div>
 
 </div><!-- /main -->
+
+<div id="xmodal" hidden>
+  <div class="xback"></div>
+  <div class="xsheet" role="dialog" aria-modal="true">
+    <div class="xgrip"></div>
+    <div id="xv-list">
+      <div class="xhead"><b>Select user</b><button class="ghost small" id="xm-close" aria-label="Close">✕</button></div>
+      <div class="xsub" id="xm-sub"></div>
+      <input class="key" id="xm-search" placeholder="Search user…" autocomplete="off" spellcheck="false" style="margin:8px 0">
+      <div id="xm-users"></div>
+    </div>
+    <div id="xv-confirm" hidden>
+      <div class="xav big" id="xc-av"></div>
+      <div class="xctext">Send <b id="xc-n"></b> pairs to</div>
+      <div class="xcname" id="xc-name"></div>
+      <div class="xsub">They leave your pool and go to his pool.</div>
+      <div class="actions"><button class="ghost" id="xc-cancel" style="flex:1">Cancel</button><button class="primary" id="xc-go" style="flex:1.4">Send now</button></div>
+    </div>
+    <div id="xv-busy" hidden><div class="xspin"></div><div class="xctext">Sending…</div></div>
+    <div id="xv-done" hidden>
+      <svg class="xtick" viewBox="0 0 52 52"><circle cx="26" cy="26" r="24"/><path d="M14 27l8 8 16-17"/></svg>
+      <div class="xctext" id="xd-text"></div>
+      <div class="xsub" id="xd-sub"></div>
+    </div>
+  </div>
+</div>
+
+
 
 <div id="chat" hidden>
   <div class="sbar"><button class="ghost small" id="c-back">← Back</button><b id="c-title">Message admin</b><button class="ghost small" id="c-refresh">Refresh</button></div>
@@ -1435,5 +1589,90 @@ $('set-reset').onclick=()=>{
     }).observe(ul,{childList:true});
   };
   hook();
+})();
+
+/* premium: ripple + haptic feel */
+document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.target.closest('button,.tile');if(!b)return;var r=b.getBoundingClientRect(),d=Math.max(r.width,r.height),s=document.createElement('span');s.className='rip';s.style.cssText='width:'+d+'px;height:'+d+'px;left:'+(e.clientX-r.left-d/2)+'px;top:'+(e.clientY-r.top-d/2)+'px';b.appendChild(s);setTimeout(function(){s.remove()},650)},{passive:true});
+
+/* ---------------- Transfer pool (v2.99) ---------------- */
+(function(){
+  const modal=$('xmodal'); let users=[], nowSrv=0, amount=0, chosen=null, busy=false;
+  const views=['xv-list','xv-confirm','xv-busy','xv-done'];
+  const show=id=>views.forEach(v=>$(v).hidden=(v!==id));
+  const poolCount=()=>{ try{ return JSON.parse(N.status()).count|0; }catch(e){ return 0; } };
+  const msg=(t,c)=>{ const m=$('x-msg'); m.style.color=c||'var(--mut)'; m.textContent=t||''; };
+  const initial=n=>((String(n||'?').replace(/^[^A-Za-z0-9\u0980-\u09FF]+/,'')[0])||'?').toUpperCase();
+  function refreshHave(){ $('x-have').textContent=poolCount().toLocaleString(); }
+  function closeModal(){ if(busy) return; modal.hidden=true; }
+  window.xModalOpen=()=>!modal.hidden;
+  window.xModalClose=closeModal;
+
+  document.querySelectorAll('#x-chips button').forEach(b=>b.onclick=()=>{
+    $('x-n').value = b.dataset.n==='all' ? poolCount() : b.dataset.n; msg('');
+  });
+
+  function ago(ms){ const m=Math.floor(ms/60000); if(m<1) return 'online now'; if(m<60) return m+' min ago'; const h=Math.floor(m/60); return h<24 ? h+' h ago' : Math.floor(h/24)+' d ago'; }
+  function renderUsers(){
+    const box=$('xm-users'), f=$('xm-search').value.trim().toLowerCase(); box.textContent='';
+    const list=users.filter(u=>!f || String(u.name).toLowerCase().includes(f));
+    if(!list.length){ const d=document.createElement('div'); d.className='empty'; d.textContent=users.length?'No user found':'No other user yet'; box.appendChild(d); return; }
+    list.forEach((u,i)=>{
+      const b=document.createElement('button'); b.className='xu'; b.style.animationDelay=Math.min(i,12)*30+'ms';
+      const av=document.createElement('div'); av.className='xav'; av.textContent=initial(u.name);
+      const t=document.createElement('div'); t.className='xn';
+      const nm=document.createElement('b'); nm.textContent=u.name||'(no name)';
+      const sn=document.createElement('span'); const age=nowSrv-u.seen; sn.textContent=u.seen?ago(age):'not seen yet';
+      t.append(nm,sn);
+      const dot=document.createElement('i'); if(u.seen && age<120000) dot.className='on';
+      b.append(av,t,dot);
+      b.onclick=()=>{ chosen=u; $('xc-av').textContent=initial(u.name); $('xc-n').textContent=amount.toLocaleString(); $('xc-name').textContent=u.name||'(no name)'; show('xv-confirm'); };
+      box.appendChild(b);
+    });
+  }
+  function loadUsers(){
+    const box=$('xm-users'); box.innerHTML='<div class="xspin"></div>';
+    if(!N.loadXferUsers){ box.innerHTML='<div class="xerr">Only works inside the app</div>'; return; }
+    N.loadXferUsers();
+  }
+  window.onXUsers=r=>{
+    if(modal.hidden) return;
+    if(!r.ok){ const box=$('xm-users'); box.textContent=''; const d=document.createElement('div'); d.className='xerr'; d.textContent=r.msg||'Could not load users'; const b=document.createElement('button'); b.className='ghost'; b.style.cssText='display:block;margin:8px auto 0'; b.textContent='Try again'; b.onclick=loadUsers; box.append(d,b); return; }
+    users=r.users||[]; nowSrv=r.now||Date.now(); renderUsers();
+  };
+
+  $('x-pick').onclick=()=>{
+    const n=Math.floor(Number($('x-n').value)), have=poolCount();
+    if(!(n>=1)){ msg('Type how many pairs you want to send.','#f87171'); $('x-n').focus(); return; }
+    if(n>have){ msg('You only have '+have.toLocaleString()+' in your pool.','#f87171'); return; }
+    msg(''); amount=n; chosen=null; busy=false;
+    $('xm-sub').textContent='Sending '+n.toLocaleString()+' pair'+(n===1?'':'s')+' - tap a user'; $('xm-search').value='';
+    show('xv-list'); modal.hidden=false; loadUsers();
+  };
+  $('xm-search').oninput=renderUsers;
+  $('xm-close').onclick=closeModal; $('xc-cancel').onclick=()=>show('xv-list');
+  modal.querySelector('.xback').onclick=closeModal;
+
+  $('xc-go').onclick=()=>{
+    if(!chosen||busy) return; busy=true; show('xv-busy');
+    N.transferPool(chosen.id, amount);
+  };
+  window.onXfer=r=>{
+    busy=false; render();
+    if(r.ok){
+      $('xd-text').textContent=r.sent.toLocaleString()+' pair'+(r.sent===1?'':'s')+' sent to '+(chosen?chosen.name:'the user');
+      $('xd-sub').textContent='Your pool now: '+(r.left|0).toLocaleString();
+      show('xv-done'); $('x-n').value=''; refreshHave(); msg('');
+      setTimeout(()=>{ if(!$('xv-done').hidden) modal.hidden=true; },2200);
+    } else {
+      modal.hidden=true; refreshHave();
+      msg((r.msg||'Transfer failed')+(r.sent?' ('+r.sent+' already sent)':''),'#f87171');
+    }
+  };
+
+  const _open=window.openSec;
+  window.openSec=id=>{ _open(id); if(id==='xfer'){ refreshHave(); msg(''); } };
+  document.querySelectorAll('.tile[data-sec="xfer"]').forEach(b=>b.onclick=()=>window.openSec('xfer'));
+  const _gb=window.goBack;
+  window.goBack=()=>{ if(!modal.hidden){ if(!$('xv-confirm').hidden) show('xv-list'); else closeModal(); return true; } return _gb(); };
 })();
 </script></body></html>

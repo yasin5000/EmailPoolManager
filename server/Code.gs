@@ -41,7 +41,7 @@ function doPost(e) {
     try { return out_(handleUpdatePost_(e)); }
     catch (err) { return out_({ ok: false, code: 'error', msg: String(err) }); }
   }
-  if (String(((e && e.parameter) || {}).a || '') === 'r_push') {          // v2.98: big chunks by POST (fewer calls for long lists)
+  if (['r_push', 'r_xfer'].indexOf(String(((e && e.parameter) || {}).a || '')) >= 0) {          // v2.98: big chunks by POST (fewer calls for long lists); v2.99: r_xfer = pool transfer between users
     try {
       const q = {}; Object.keys(e.parameter).forEach(k => { q[k] = e.parameter[k]; });
       q.t = String((e.postData && e.postData.contents) || '');
@@ -421,6 +421,10 @@ function remote_(p) {
       return { ok: true, revoked: n };
     }
 
+    // ---------- v2.99: pool transfer between two user phones
+    if (a === 'r_xusers') return xUsers_(p, now);       // phone: list of the other users it can send to
+    if (a === 'r_xfer')   return xfer_(p, now);         // phone: send a chunk of its pool to another user
+
     // ---------- NEW v2.69: mother accounts + claim + balance (code at the bottom of this file)
     switch (a) {
       case 'r_madd':     return rMAdd_(p);       // phone: a YES email = mother account, goes to the admin
@@ -448,7 +452,7 @@ function remote_(p) {
   return result;
 }
 
-const LOCKLESS_ = { r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1 };
+const LOCKLESS_ = { r_xusers: 1, r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1 };
 
 function cClear_() { try { CacheService.getScriptCache().removeAll(['tot', 'led']); } catch (e) {} }
 
@@ -1313,4 +1317,72 @@ function sBulk_(p, body) {
     }
   }
   return res;
+}
+
+
+/* ------------------------------------------------------------------ v2.99 pool transfer
+ * A user picks another user and an amount. The sending phone removes that many pairs from its own pool and uploads
+ * them with r_xfer; the server puts them in the receiver's inbox (same inbox the admin uses), and the receiver's
+ * normal r_pull adds them to its pool. Both phones need valid access. Every transfer is logged in the "transfers" tab.
+ */
+function xAccess_(now) {                                // device id -> true when it has a valid (not revoked, not expired) key
+  const ok = {};
+  load_(sheet_()).forEach(function (k) {
+    if (!k.deviceId || k.revoked) return;
+    if (k.expires === -1 || k.expires > now) ok[k.deviceId] = true;
+  });
+  return ok;
+}
+
+function xDevices_() {                                  // device id -> {name, seen}; name = what the admin set (alias / key label) or the phone's own
+  const label = {};
+  load_(sheet_()).forEach(function (k) {
+    if (k.deviceId && !k.revoked && k.label && k.label.indexOf('Grant') !== 0 && !label[k.deviceId]) label[k.deviceId] = k.label;
+  });
+  const dsh = rSheet_(DEV_SHEET, ['id', 'name', 'lastSeen', 'queue', 'ver']);
+  const dl = dsh.getLastRow();
+  const out = {};
+  if (dl > 1) dsh.getRange(2, 1, dl - 1, 6).getValues().forEach(function (r) {
+    const id = String(r[0]), alias = String(r[5] || '');
+    out[id] = { name: alias ? alias : (label[id] ? label[id] + ' \u2022 ' : '') + String(r[1]), seen: Number(r[2]) || 0 };
+  });
+  return out;
+}
+
+function xUsers_(p, now) {
+  const me = String(p.d || '');
+  if (!/^[0-9A-Za-z_-]{6,64}$/.test(me)) return { ok: false, msg: 'Bad device' };
+  const acc = xAccess_(now);
+  if (!acc[me]) return { ok: false, msg: 'This phone has no active access' };
+  const dev = xDevices_();
+  const users = [];
+  Object.keys(dev).forEach(function (id) {
+    if (id !== me && acc[id]) users.push({ id: id, name: dev[id].name, seen: dev[id].seen });
+  });
+  users.sort(function (x, y) { return String(x.name).toLowerCase() < String(y.name).toLowerCase() ? -1 : 1; });
+  return { ok: true, now: now, users: users.slice(0, 300) };
+}
+
+function xfer_(p, now) {
+  const from = String(p.d || ''), to = String(p.to || ''), t = String(p.t || ''), x = String(p.x || '').slice(0, 80);
+  const idRe = /^[0-9A-Za-z_-]{6,64}$/;
+  if (!idRe.test(from) || !idRe.test(to)) return { ok: false, msg: 'Bad device' };
+  if (from === to) return { ok: false, msg: 'You cannot send to yourself' };
+  const lines = t.split(/\r?\n/).filter(function (l) { return l.indexOf('@') > 0; });
+  if (!lines.length) return { ok: false, msg: 'Nothing to send' };
+  if (t.length > 6000) return { ok: false, msg: 'Chunk too big' };
+  const cache = CacheService.getScriptCache();
+  if (x && cache.get('xf:' + x)) return { ok: true, count: lines.length, dup: true };   // same chunk sent twice: do not add it twice
+  const acc = xAccess_(now);
+  if (!acc[from]) return { ok: false, msg: 'This phone has no active access' };
+  if (!acc[to]) return { ok: false, msg: 'That user has no active access' };
+  const dev = xDevices_();
+  if (!dev[to]) return { ok: false, msg: 'Unknown user' };
+  const ib = rSheet_(INBOX_SHEET, ['id', 'device', 'text', 'ts']);
+  if (ib.getLastRow() > 5000) return { ok: false, msg: 'Server is busy - try again in a minute' };
+  ib.appendRow([Utilities.getUuid(), to, lines.join('\n'), now]);
+  if (x) cache.put('xf:' + x, '1', 21600);
+  const lg = rSheet_('transfers', ['time', 'from', 'fromName', 'to', 'toName', 'count']);
+  lg.appendRow([now, from, dev[from] ? dev[from].name : '', to, dev[to].name, lines.length]);
+  return { ok: true, count: lines.length };
 }

@@ -529,3 +529,10 @@ Home now shows a grid of icon cards (Activation, Floating tool, Add emails, Queu
 * **User**: Add emails card > "or ask the admin for emails": type how many you need > **Request**. An automatic chat message ("Wants N emails") goes to the admin.
 * **Admin**: the message shows an **Upload .txt** button in the user's chat (and the notification says "Requests N emails"). Pick the .txt (email|password lines): it goes to that phone's inbox and the emails are added to its queue within ~30 s; the user also gets an automatic "Sent N emails" reply, and the request shows "Sent".
 * Uploads to a phone are now sent as POST with 5000-character parts (a few calls instead of one per 900 characters). Replace Code.gs + Deploy > New version, install the new APK.
+
+## v2.99 (Premium UI + Transfer pool)
+* New glass / aurora / animated UI layer (`<style id="premium">` in index.html).
+* **Transfer pool** tile: type how many, tap *Select user*, pick a user in the popup, confirm -> that many pairs leave your pool
+  and are added to his pool. Server: `r_xusers` (list users) and `r_xfer` (send a chunk) in Code.gs, logged in a `transfers` tab.
+  The mail currently in use is never sent. Pairs are removed locally before the upload and put back if the server does not confirm.
+* **Deploy:** paste the new `server/Code.gs` into Apps Script, then Deploy > Manage deployments > New version.

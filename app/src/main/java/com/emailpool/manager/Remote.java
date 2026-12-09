@@ -97,7 +97,7 @@ final class Remote {
         } catch (Exception e) {
             return total > 0 ? total : -1;
         } finally {
-            if (total > 0) toast(app, "Admin sent " + total + " new email(s)");
+            if (total > 0) toast(app, total + " new email(s) received");
         }
         return total;
     }
@@ -426,5 +426,83 @@ final class Remote {
             }
         }
         return new JSONObject().put("ok", true).put("lines", lines);
+    }
+
+    // ------------------------------------------------------------------ pool transfer (v2.99)
+
+    private static final Object X_LOCK = new Object();
+
+    /** Other users this phone can send pairs to: {ok, now, users:[{id,name,seen}]}. */
+    static JSONObject xferUsers(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_xusers");
+        q.put("d", LicenseManager.deviceId(c.getApplicationContext()));
+        return LicenseServer.get(q);
+    }
+
+    /**
+     * Moves n pairs from this phone's pool to another user. Pairs are taken out of the local pool before each upload and
+     * put back if the server does not confirm, so nothing is lost or sent twice. The mail in use is never sent.
+     * Returns {ok, sent, left, msg}.
+     */
+    static JSONObject xfer(Context ctx, String to, int n) {
+        final Context c = ctx.getApplicationContext();
+        JSONObject res = new JSONObject();
+        int sent = 0;
+        try {
+            if (!LicenseServer.configured()) return res.put("ok", false).put("sent", 0).put("msg", "The server is not set up");
+            if (to == null || to.trim().isEmpty()) return res.put("ok", false).put("sent", 0).put("msg", "Select a user first");
+            if (n < 1) return res.put("ok", false).put("sent", 0).put("msg", "Type how many to send");
+            synchronized (X_LOCK) {
+                QueueStore store = QueueStore.get(c);
+                String inUse = c.getSharedPreferences("overlay", Context.MODE_PRIVATE).getString("stock_e", "");
+                if (inUse == null) inUse = "";
+                int have = store.count() - (!inUse.isEmpty() && store.contains(inUse) ? 1 : 0);
+                if (n > have) return res.put("ok", false).put("sent", 0).put("left", store.count())
+                        .put("msg", have <= 0 ? "Your pool is empty" : "You can send at most " + have + " right now");
+                String tid = java.util.UUID.randomUUID().toString().replace("-", "");
+                String err = null;
+                int part = 0;
+                while (sent < n) {
+                    List<QueueStore.Pair> cand = store.list(Math.min(n - sent, 120) + 1);
+                    List<QueueStore.Pair> batch = new ArrayList<>();
+                    StringBuilder sb = new StringBuilder();
+                    for (QueueStore.Pair p : cand) {
+                        if (p.email.equals(inUse)) continue;
+                        if (batch.size() >= n - sent) break;
+                        String line = p.email + "|" + (p.password == null ? "" : p.password.replace("\n", " ").replace("\r", " ")) + "\n";
+                        if (sb.length() + line.length() > CHUNK) break;
+                        sb.append(line);
+                        batch.add(p);
+                    }
+                    if (batch.isEmpty()) { err = "Your pool changed - try again"; break; }
+                    for (QueueStore.Pair p : batch) store.remove(p.email);       // out of the pool first ...
+                    QueueBus.changed();
+                    boolean ok = false;
+                    String msg = "";
+                    try {
+                        Map<String, String> q = new LinkedHashMap<>();
+                        q.put("a", "r_xfer");
+                        q.put("d", LicenseManager.deviceId(c));
+                        q.put("to", to);
+                        q.put("x", tid + "-" + part);
+                        JSONObject r = LicenseServer.post(q, sb.toString().getBytes("UTF-8"));
+                        ok = r.optBoolean("ok");
+                        msg = r.optString("msg", "The server said no");
+                    } catch (Exception e) {
+                        msg = "No connection to the server";
+                    }
+                    if (!ok) { store.addAll(batch); QueueBus.changed(); err = msg; break; }   // ... and back if it was not confirmed
+                    sent += batch.size();
+                    part++;
+                }
+                res.put("sent", sent).put("left", store.count());
+                if (err == null) return res.put("ok", true);
+                return res.put("ok", false).put("msg", sent > 0 ? "Sent " + sent + " of " + n + ". Then: " + err : err);
+            }
+        } catch (Exception e) {
+            try { res.put("ok", false).put("sent", sent).put("msg", "Transfer failed - try again"); } catch (Exception ignored) { }
+            return res;
+        }
     }
 }

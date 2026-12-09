@@ -563,6 +563,25 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        // ---- Pool transfer (v2.99) ----
+
+        /** Users this phone can send pairs to. Answer in window.onXUsers(json). */
+        @JavascriptInterface public void loadXferUsers() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.xferUsers(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onXUsers", json);
+            }).start();
+        }
+
+        /** Moves n pairs from this pool to another user. Answer in window.onXfer(json). */
+        @JavascriptInterface public void transferPool(final String to, final int n) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> sendToWeb("onXfer", Remote.xfer(app, to, n).toString())).start();
+        }
+
         // ---- Admin panel (separate page) ----
 
         /** Everything about every phone. Answer in window.onAdminAll(json). */
