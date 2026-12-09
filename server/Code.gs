@@ -310,7 +310,10 @@ function remote_(p) {
             if (String(rows[j][1]) === dev) items.push({ id: String(rows[j][0]), t: String(rows[j][2]) });
         }
       }
-      return { ok: true, now: now, items: items, lic: mine };
+      const out = { ok: true, now: now, items: items, lic: mine };
+      const gc = mine.length ? gGet_() : null;                         // v2.100: host code + sheet link set by the admin
+      if (gc && gc.v && String(gc.v) !== String(p.gv || '')) out.g = gc;
+      return out;
     }
 
     // ---------- user phone: it saved the chunks, delete them from the inbox
@@ -422,6 +425,8 @@ function remote_(p) {
     }
 
     // ---------- v2.99: pool transfer between two user phones
+    if (a === 'r_gset')   return gSet_(p, now);          // admin: host code + sheet link for ALL users
+    if (a === 'r_gget')   return rIsAdmin_(p) ? { ok: true, g: gGet_() } : { ok: false, msg: 'Wrong admin key' };
     if (a === 'r_xusers') return xUsers_(p, now);       // phone: list of the other users it can send to
     if (a === 'r_xfer')   return xfer_(p, now);         // phone: send a chunk of its pool to another user
 
@@ -452,7 +457,7 @@ function remote_(p) {
   return result;
 }
 
-const LOCKLESS_ = { r_xusers: 1, r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1 };
+const LOCKLESS_ = { r_gget: 1, r_xusers: 1, r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1 };
 
 function cClear_() { try { CacheService.getScriptCache().removeAll(['tot', 'led']); } catch (e) {} }
 
@@ -1385,4 +1390,21 @@ function xfer_(p, now) {
   const lg = rSheet_('transfers', ['time', 'from', 'fromName', 'to', 'toName', 'count']);
   lg.appendRow([now, from, dev[from] ? dev[from].name : '', to, dev[to].name, lines.length]);
   return { ok: true, count: lines.length };
+}
+
+
+/* ------------------------------------------------------------------ v2.100 admin-set host code + Google Sheet link
+ * The admin saves host code / sheet link / tab once (r_gset). Every phone with access receives them inside its normal
+ * r_pull answer (only when its version "gv" differs) and applies them. Stored as one script property "GCFG".
+ */
+function gGet_() {
+  try { const s = PropertiesService.getScriptProperties().getProperty('GCFG'); return s ? JSON.parse(s) : null; }
+  catch (e) { return null; }
+}
+
+function gSet_(p, now) {
+  if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  const g = { v: now, host: String(p.host || '').trim().slice(0, 200), sheet: String(p.sheet || '').trim().slice(0, 500), tab: String(p.tab || '').trim().slice(0, 80) };
+  PropertiesService.getScriptProperties().setProperty('GCFG', JSON.stringify(g));
+  return { ok: true, g: g };
 }

@@ -139,87 +139,58 @@ body.peek .card,body.peek header .sub,body.peek header h1,body.peek #state{opaci
 #secbar[hidden]{display:none}
 #secbar{position:sticky;top:0;z-index:5;background:var(--bg);padding:6px 0}
 </style><style id="premium">
-/* ===== PREMIUM UI LAYER v3 ===== */
-:root{--bg:#070a14;--card:#0f1424;--card2:#151b30;--line:rgba(255,255,255,.09);--tx:#f2f5ff;--mut:#8f9ab8;--a:#7c5cff;--b:#22d3ee;--ok:#34d399;--warn:#fbbf24;--glow:0 10px 30px -8px rgba(124,92,255,.55);--ease:cubic-bezier(.22,1,.36,1)}
+/* ===== PREMIUM UI LAYER v3.1 (light: no blur, no endless animation -> smooth scrolling) ===== */
+:root{--bg:#070a14;--card:#0f1424;--card2:#151b30;--line:rgba(255,255,255,.09);--tx:#f2f5ff;--mut:#8f9ab8;--a:#7c5cff;--b:#22d3ee;--ok:#34d399;--warn:#fbbf24;--ease:cubic-bezier(.22,1,.36,1)}
 html,body{font-family:Inter,-apple-system,Roboto,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
-/* animated aurora over the wallpaper */
-#shade{background:linear-gradient(180deg,rgba(6,9,18,.30),rgba(6,9,18,.62))}
-#shade::before,#shade::after{content:"";position:absolute;width:75vmax;height:75vmax;border-radius:50%;filter:blur(70px);opacity:.38;will-change:transform}
-#shade::before{left:-30vmax;top:-25vmax;background:radial-gradient(circle,#7c5cff,transparent 65%);animation:aur1 18s ease-in-out infinite alternate}
-#shade::after{right:-35vmax;bottom:-30vmax;background:radial-gradient(circle,#22d3ee,transparent 65%);animation:aur2 22s ease-in-out infinite alternate}
-@keyframes aur1{to{transform:translate(22vmax,18vmax) scale(1.15)}}
-@keyframes aur2{to{transform:translate(-20vmax,-14vmax) scale(1.2)}}
-/* header */
+/* static aurora (plain gradients: free to draw, no animation) */
+#shade{background:radial-gradient(60vmax 60vmax at 0% 0%,rgba(124,92,255,.30),transparent 62%),radial-gradient(60vmax 60vmax at 100% 100%,rgba(34,211,238,.22),transparent 62%),linear-gradient(180deg,rgba(6,9,18,.30),rgba(6,9,18,.62))}
 h1{font-size:22px;font-weight:800;letter-spacing:.2px;background:linear-gradient(90deg,#fff,#a5b4fc 55%,#67e8f9);-webkit-background-clip:text;color:transparent}
-.sub{letter-spacing:.3px}
-.pill{backdrop-filter:blur(8px);border:1px solid var(--line);transition:all .3s var(--ease)}
-.pill.on{background:rgba(52,211,153,.14);border-color:rgba(52,211,153,.4);box-shadow:0 0 18px -4px rgba(52,211,153,.6);animation:pulse 2.2s ease-in-out infinite}
-@keyframes pulse{50%{box-shadow:0 0 4px -4px rgba(52,211,153,.2)}}
-/* glass cards with gradient border */
-.card,.tile{position:relative;background:linear-gradient(160deg,rgba(26,33,60,.72),rgba(12,16,32,.72));border:1px solid transparent;border-radius:22px;backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);box-shadow:0 14px 40px -18px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.06)}
-.card::before,.tile::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(140deg,rgba(124,92,255,.65),rgba(255,255,255,.06) 40%,rgba(34,211,238,.55));-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.pill{border:1px solid var(--line)}
+.pill.on{background:rgba(52,211,153,.14);border-color:rgba(52,211,153,.45)}
+/* cards: solid gradient + coloured hairline border (no blur, no mask) */
+.card,.tile{background:linear-gradient(160deg,rgba(28,36,66,.93),rgba(13,17,34,.94));border:1px solid rgba(124,92,255,.28);border-top-color:rgba(103,232,249,.35);border-radius:22px;box-shadow:0 6px 16px -10px rgba(0,0,0,.8)}
 .card{padding:16px}
-h2{color:#22d3ee;font-size:13px;font-weight:700;letter-spacing:.12em;text-shadow:0 0 14px rgba(34,211,238,.35)}
-/* entrance animation */
-@keyframes rise{from{opacity:0;transform:translateY(22px) scale(.97)}to{opacity:1;transform:none}}
-.card,.tile,.tsep{animation:rise .65s var(--ease) backwards}
-.tgrid .tile:nth-child(1){animation-delay:.05s}.tgrid .tile:nth-child(2){animation-delay:.1s}.tgrid .tile:nth-child(3){animation-delay:.15s}.tgrid .tile:nth-child(4){animation-delay:.2s}.tgrid .tile:nth-child(5){animation-delay:.25s}.tgrid .tile:nth-child(6){animation-delay:.3s}.tgrid .tile:nth-child(7){animation-delay:.35s}.tgrid .tile:nth-child(8){animation-delay:.4s}.tgrid .tile:nth-child(9){animation-delay:.45s}
-/* tiles */
-.tile{min-height:106px;transition:transform .35s var(--ease),box-shadow .35s}
-.tile i{font-size:30px;filter:drop-shadow(0 4px 12px rgba(124,92,255,.55));animation:float 4s ease-in-out infinite}
-.tile:nth-child(even) i{animation-delay:-2s}
-@keyframes float{50%{transform:translateY(-4px)}}
-.tile b{font-size:14.5px}
-.tile:active{transform:scale(.95);box-shadow:var(--glow)}
-.tile.adm::before{background:linear-gradient(140deg,rgba(251,191,36,.7),rgba(255,255,255,.05) 40%,rgba(249,115,22,.55))}
+h2{color:#22d3ee;font-size:13px;font-weight:700;letter-spacing:.12em}
+/* one-time entrance only (opacity/transform = GPU cheap) */
+@keyframes rise{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.tile,.tsep{animation:rise .5s var(--ease) backwards}
+.tgrid .tile:nth-child(1){animation-delay:.03s}.tgrid .tile:nth-child(2){animation-delay:.06s}.tgrid .tile:nth-child(3){animation-delay:.09s}.tgrid .tile:nth-child(4){animation-delay:.12s}.tgrid .tile:nth-child(5){animation-delay:.15s}.tgrid .tile:nth-child(6){animation-delay:.18s}.tgrid .tile:nth-child(7){animation-delay:.21s}.tgrid .tile:nth-child(8){animation-delay:.24s}.tgrid .tile:nth-child(9){animation-delay:.27s}.tgrid .tile:nth-child(10){animation-delay:.3s}
+#main.so .sec.cur{animation:rise .35s var(--ease) backwards}
+.tile{min-height:106px;transition:transform .2s var(--ease)}
+.tile i{font-size:30px}
+.tile:active{transform:scale(.96)}
+.tile.adm{border-color:rgba(251,191,36,.4)}
 /* hero counter */
-.hero{overflow:hidden}
-.hero::after{content:"";position:absolute;right:-30px;top:-30px;width:140px;height:140px;border-radius:50%;background:radial-gradient(circle,rgba(124,92,255,.35),transparent 70%);animation:pulse2 4s ease-in-out infinite;pointer-events:none}
-@keyframes pulse2{50%{transform:scale(1.35);opacity:.5}}
-.num{font-size:52px;background:linear-gradient(90deg,#c4b5fd,#67e8f9,#c4b5fd);background-size:200% auto;-webkit-background-clip:text;animation:shine 5s linear infinite;filter:drop-shadow(0 0 16px rgba(124,92,255,.5))}
-@keyframes shine{to{background-position:200% center}}
-/* buttons: gradient + moving shine + glow */
-button{position:relative;overflow:hidden;transition:transform .2s var(--ease),box-shadow .3s,filter .3s;-webkit-user-select:none;user-select:none}
-.primary,.chip.on,.fl button.on,#chat .b.me{background:linear-gradient(110deg,#7c5cff,#2563eb 50%,#22d3ee);background-size:180% 100%;animation:grad 6s ease-in-out infinite alternate}
-@keyframes grad{to{background-position:100% 0}}
-.primary{border-radius:16px;padding:13px 16px;font-size:14.5px;letter-spacing:.3px;box-shadow:var(--glow)}
-.primary::after{content:"";position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.35),transparent);transform:skewX(-20deg);animation:sheen 3.8s ease-in-out infinite}
-@keyframes sheen{0%,55%{left:-60%}100%{left:130%}}
-.primary:active{transform:scale(.96);box-shadow:0 4px 14px -4px rgba(124,92,255,.6);opacity:1}
-.stop,.btn-red{background:linear-gradient(110deg,#f43f5e,#f97316);box-shadow:0 10px 28px -8px rgba(244,63,94,.55);border-radius:16px;padding:13px 16px}
-.ghost{background:rgba(255,255,255,.07);border:1px solid var(--line);backdrop-filter:blur(8px)}
-.ghost:active{background:rgba(255,255,255,.14)}
+.num{font-size:52px;background:linear-gradient(90deg,#c4b5fd,#67e8f9);-webkit-background-clip:text;color:transparent}
+/* buttons: static gradient + tap feedback */
+button{position:relative;overflow:hidden;transition:transform .15s var(--ease);-webkit-user-select:none;user-select:none}
+.primary,.chip.on,.fl button.on,#chat .b.me{background:linear-gradient(110deg,#7c5cff,#2563eb 55%,#22d3ee)}
+.primary{border-radius:16px;padding:13px 16px;font-size:14.5px;letter-spacing:.3px;box-shadow:0 4px 12px -6px rgba(124,92,255,.7)}
+.primary:active{transform:scale(.96);opacity:1}
+.stop,.btn-red{background:linear-gradient(110deg,#f43f5e,#f97316);border-radius:16px;padding:13px 16px}
+.ghost{background:rgba(255,255,255,.08);border:1px solid var(--line)}
+.ghost:active{background:rgba(255,255,255,.16)}
 .small{border-radius:12px}
 .hbtns .ghost{width:38px;height:38px;padding:0;border-radius:13px;font-size:16px}
-/* ripple (created by JS) */
-.rip{position:absolute;border-radius:50%;background:rgba(255,255,255,.4);transform:scale(0);animation:rip .6s ease-out forwards;pointer-events:none}
-@keyframes rip{to{transform:scale(3.2);opacity:0}}
+.rip{position:absolute;border-radius:50%;background:rgba(255,255,255,.35);transform:scale(0);animation:rip .5s ease-out forwards;pointer-events:none}
+@keyframes rip{to{transform:scale(3);opacity:0}}
 /* inputs */
-textarea,input.key,.actions.st input,input[type=text],input[type=password],input[type=number]{background:rgba(6,9,20,.75);border:1px solid rgba(124,92,255,.28);border-radius:16px;transition:border-color .3s,box-shadow .3s}
-textarea:focus,input.key:focus,.actions.st input:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.18),0 0 24px -6px rgba(34,211,238,.5)}
-/* stat boxes, rows, list */
-.tcount div{background:rgba(6,9,20,.6);border-radius:16px;transition:transform .3s var(--ease)}.tcount div:active{transform:scale(.96)}
-li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.12));outline:1px solid rgba(124,92,255,.5);animation:glowrow 2.4s ease-in-out infinite}
-@keyframes glowrow{50%{outline-color:rgba(34,211,238,.6)}}
-li{transition:background .3s}
-.dot{box-shadow:0 0 10px currentColor}.dot.ok{box-shadow:0 0 12px var(--ok);animation:pulse 2s infinite}
-/* progress bar */
+textarea,input.key,.actions.st input,input[type=text],input[type=password],input[type=number]{background:rgba(6,9,20,.85);border:1px solid rgba(124,92,255,.3);border-radius:16px}
+textarea:focus,input.key:focus,.actions.st input:focus{border-color:#22d3ee;box-shadow:0 0 0 3px rgba(34,211,238,.18)}
+.tcount div{background:rgba(6,9,20,.7);border-radius:16px}
+li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.12));outline:1px solid rgba(124,92,255,.55)}
+.dot.ok{box-shadow:0 0 8px var(--ok)}
 .bar{height:8px;background:rgba(255,255,255,.08)}
-.bar i{background:linear-gradient(90deg,#7c5cff,#22d3ee);box-shadow:0 0 14px rgba(34,211,238,.7);border-radius:9px}
-/* switch */
-.sw i{background:rgba(255,255,255,.16);transition:.3s var(--ease)}.sw i::after{transition:.3s var(--ease);box-shadow:0 2px 6px rgba(0,0,0,.4)}
-.sw input:checked+i{background:linear-gradient(90deg,#34d399,#22d3ee);box-shadow:0 0 16px -2px rgba(52,211,153,.7)}
+.bar i{background:linear-gradient(90deg,#7c5cff,#22d3ee);border-radius:9px}
+.sw i{background:rgba(255,255,255,.16);transition:.2s}.sw i::after{transition:.2s}
+.sw input:checked+i{background:linear-gradient(90deg,#34d399,#22d3ee)}
 .si input[type=range]{accent-color:#22d3ee}
-/* chat */
-#chat .b{border-radius:18px;animation:rise .4s var(--ease) backwards}
-#chat .b.them{background:rgba(255,255,255,.07);backdrop-filter:blur(10px)}
+#chat .b{border-radius:18px}
+#chat .b.them{background:rgba(255,255,255,.08)}
 #chat .cin{background:linear-gradient(180deg,transparent,var(--bg) 30%)}
-.badge{background:linear-gradient(135deg,#f43f5e,#f97316);box-shadow:0 0 12px rgba(244,63,94,.7);animation:pulse 1.8s infinite}
-/* section switch + sticky bar */
-#main.so .sec.cur{animation:rise .5s var(--ease) backwards}
-#secbar{background:rgba(7,10,20,.72);backdrop-filter:blur(14px);border-radius:0 0 16px 16px}
+.badge{background:linear-gradient(135deg,#f43f5e,#f97316)}
+#secbar{background:rgba(7,10,20,.96);border-radius:0 0 16px 16px}
 .sbar b{font-size:17px;background:linear-gradient(90deg,#fff,#67e8f9);-webkit-background-clip:text;color:transparent}
-/* scrollbar + reduced motion */
 ::-webkit-scrollbar{width:4px}::-webkit-scrollbar-thumb{background:rgba(124,92,255,.5);border-radius:9px}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important}}
 </style><style id="xfer-css">
@@ -230,9 +201,9 @@ li{transition:background .3s}
 .xchips{display:flex;gap:8px;margin:10px 0 12px}.xchips button{flex:1;border-radius:12px}
 #xmodal{position:fixed;inset:0;z-index:50;display:flex;align-items:flex-end;justify-content:center}
 #xmodal[hidden]{display:none}
-.xback{position:absolute;inset:0;background:rgba(3,5,12,.66);backdrop-filter:blur(6px);animation:xfade .25s ease both}
+.xback{position:absolute;inset:0;background:rgba(3,5,12,.78);animation:xfade .2s ease both}
 @keyframes xfade{from{opacity:0}}
-.xsheet{position:relative;width:100%;max-width:560px;max-height:82vh;overflow:auto;background:linear-gradient(170deg,#1a2142,#0c1022);border:1px solid rgba(124,92,255,.4);border-bottom:0;border-radius:26px 26px 0 0;padding:10px 18px calc(22px + env(safe-area-inset-bottom,0px));box-shadow:0 -20px 60px -10px rgba(124,92,255,.45);animation:xup .45s var(--ease) both}
+.xsheet{position:relative;width:100%;max-width:560px;max-height:82vh;overflow:auto;background:linear-gradient(170deg,#1a2142,#0c1022);border:1px solid rgba(124,92,255,.4);border-bottom:0;border-radius:26px 26px 0 0;padding:10px 18px calc(22px + env(safe-area-inset-bottom,0px));animation:xup .35s var(--ease) both}
 @keyframes xup{from{transform:translateY(100%)}}
 .xgrip{width:42px;height:4px;border-radius:9px;background:rgba(255,255,255,.22);margin:0 auto 12px}
 .xhead{display:flex;align-items:center;justify-content:space-between}.xhead b{font-size:19px;background:linear-gradient(90deg,#fff,#67e8f9);-webkit-background-clip:text;color:transparent}
@@ -380,6 +351,15 @@ li{transition:background .3s}
   <div class="actions"><button class="primary" id="chat-admin-open">💬 User messages <span id="chat-abadge"></span></button></div>
   <div id="ad-list"></div>
   <div id="ad-msg" class="hint"></div>
+  <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
+    <b>Settings for all users</b>
+    <div class="hint">Whatever you save here is set on every user's phone automatically, and they cannot change it. Leave a field empty to let users use their own.</div>
+    <input class="key" id="g-host" placeholder="Host code (for all users)" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <input class="key" id="g-sheet" placeholder="Google Sheet link (for all users)" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:8px">
+    <input class="key" id="g-tab" placeholder="Tab name (optional, default = first tab)" spellcheck="false" autocomplete="off" style="margin-top:8px">
+    <div class="actions"><button class="primary" id="g-save">Save for all users</button><button class="ghost" id="g-paste">Paste link</button></div>
+    <div id="g-msg" class="hint"></div>
+  </div>
   <div style="border-top:1px solid var(--line);margin-top:12px;padding-top:12px">
     <b>Publish app update</b>
     <div class="hint">Build the new APK with a higher versionCode, pick it here: every user gets a notification and updates with one tap.</div>
@@ -1674,5 +1654,42 @@ document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.ta
   document.querySelectorAll('.tile[data-sec="xfer"]').forEach(b=>b.onclick=()=>window.openSec('xfer'));
   const _gb=window.goBack;
   window.goBack=()=>{ if(!modal.hidden){ if(!$('xv-confirm').hidden) show('xv-list'); else closeModal(); return true; } return _gb(); };
+})();
+
+/* ---------------- Host code + sheet link set by the admin (v2.100) ---------------- */
+(function(){
+  const gi=()=>{ try{ return JSON.parse(N.globalInfo?N.globalInfo():'{}'); }catch(e){ return {}; } };
+  const note=(after,id)=>{ let e=$(id); if(!e){ e=document.createElement('div'); e.id=id; e.className='hint'; e.style.color='var(--ok)'; after.insertAdjacentElement('afterend',e); } return e; };
+  window.syncGlobal=()=>{
+    const g=gi(), h=$('c-host'), s=$('t-sheet'), tb=$('t-tab');
+    const hm=note(h,'c-hlock'), sm=note(tb,'t-slock');
+    if(g.host){ if(document.activeElement!==h) h.value=g.hostVal||''; h.disabled=true; hm.textContent='🔒 Set by the admin'; } else { h.disabled=false; hm.textContent=''; }
+    s.disabled=tb.disabled=$('t-paste').disabled=!!g.sheet;
+    sm.textContent=g.sheet?'🔒 The Google Sheet is set by the admin':'';
+  };
+  const gm=(t,c)=>{ const m=$('g-msg'); m.style.color=c||'var(--mut)'; m.textContent=t||''; };
+  $('g-paste').onclick=()=>{ const c=((N.clipboard&&N.clipboard())||'').trim(); if(c) $('g-sheet').value=c; };
+  $('g-save').onclick=()=>{
+    if(!N.saveGlobal){ gm('Only works inside the app','#f87171'); return; }
+    gm('Saving…'); $('g-save').disabled=true;
+    N.saveGlobal($('g-host').value.trim(),$('g-sheet').value.trim(),$('g-tab').value.trim());
+  };
+  window.onGlobalSaved=r=>{
+    $('g-save').disabled=false;
+    if(r.ok) gm('Saved. Every user phone gets it within about 30 seconds.','var(--ok)'); else gm(r.msg||'Could not save','#f87171');
+    syncGlobal(); try{ renderTally(); }catch(e){}
+  };
+  window.onGlobal=r=>{
+    if(!r.ok){ gm(r.msg||'Could not load the settings','#f87171'); return; }
+    const g=r.g||{}, ae=document.activeElement;
+    if(ae!==$('g-host')) $('g-host').value=g.host||'';
+    if(ae!==$('g-sheet')) $('g-sheet').value=g.sheet||'';
+    if(ae!==$('g-tab')) $('g-tab').value=g.tab||'';
+  };
+  const _open=window.openSec;
+  window.openSec=id=>{ _open(id); syncGlobal(); if(id==='admin' && N.loadGlobal) N.loadGlobal(); };
+  const _on=window.onNative;
+  window.onNative=()=>{ _on(); syncGlobal(); };
+  syncGlobal();
 })();
 </script></body></html>

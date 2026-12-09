@@ -62,6 +62,7 @@ final class Remote {
                 q.put("n", LicenseManager.deviceName());
                 q.put("q", String.valueOf(QueueStore.get(app).count()));
                 q.put("v", VER);
+                q.put("gv", globalVersion(app));                // v2.100: version of the admin settings this phone already applied
                 JSONObject r = LicenseServer.get(q);
                 if (!r.optBoolean("ok")) return -1;
                 JSONArray lic = r.optJSONArray("lic");          // access given by the admin (no key typed)
@@ -69,6 +70,8 @@ final class Remote {
                     LicenseManager.applyServerKeys(app, lic, r.optLong("now"));
                     QueueBus.changed();
                 }
+                JSONObject gcfg = r.optJSONObject("g");
+                if (gcfg != null && round == 0) applyGlobal(app, gcfg);   // host code + sheet link from the admin
                 JSONArray items = r.optJSONArray("items");
                 if (items == null || items.length() == 0) break;
 
@@ -504,5 +507,54 @@ final class Remote {
             try { res.put("ok", false).put("sent", sent).put("msg", "Transfer failed - try again"); } catch (Exception ignored) { }
             return res;
         }
+    }
+
+    // ------------------------------------------------------------------ host code + sheet link set by the admin (v2.100)
+
+    static String globalVersion(Context c) { return sp(c).getString("gv", ""); }
+    static boolean hostLocked(Context c) { return sp(c).getBoolean("glock_host", false); }
+    static boolean sheetLocked(Context c) { return sp(c).getBoolean("glock_sheet", false); }
+
+    /** Applies what the admin saved. An empty field is not managed by the admin: the user's own value stays and is unlocked. */
+    static void applyGlobal(Context ctx, JSONObject g) {
+        final Context c = ctx.getApplicationContext();
+        String host = g.optString("host", "").trim();
+        String sheet = g.optString("sheet", "").trim();
+        String tab = g.optString("tab", "").trim();
+        boolean sheetChanged = false;
+        if (!host.isEmpty()) Codes.save(c, host, Codes.mother(c));
+        if (!sheet.isEmpty()) {
+            String sid = Tally.parseSheetId(sheet);
+            if (sid != null) { Tally.saveSheet(c, sheet, sid, tab); sheetChanged = true; } else sheet = "";
+        }
+        sp(c).edit().putString("gv", String.valueOf(g.optLong("v")))
+                .putBoolean("glock_host", !host.isEmpty()).putBoolean("glock_sheet", !sheet.isEmpty()).apply();
+        QueueBus.changed();
+        if (sheetChanged && Tally.unsentCount(c) > 0) new Thread(() -> { Tally.flush(c); QueueBus.changed(); }).start();
+        toast(c, "Settings updated by the admin");
+    }
+
+    /** Admin: what is saved now {ok, g:{v,host,sheet,tab}}. */
+    static JSONObject globalGet(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_gget");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: save host code / sheet link / tab for every user. Empty = not managed by the admin. */
+    static JSONObject globalSet(Context c, String host, String sheet, String tab) throws Exception {
+        String sh = sheet == null ? "" : sheet.trim();
+        if (!sh.isEmpty() && Tally.parseSheetId(sh) == null)
+            return new JSONObject().put("ok", false).put("msg", "That is not a Google Sheets link");
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_gset");
+        q.put("ak", adminKey(c));
+        q.put("host", host == null ? "" : host.trim());
+        q.put("sheet", sh);
+        q.put("tab", tab == null ? "" : tab.trim());
+        JSONObject r = LicenseServer.get(q);
+        if (r.optBoolean("ok") && r.optJSONObject("g") != null) applyGlobal(c, r.optJSONObject("g"));   // this phone too
+        return r;
     }
 }

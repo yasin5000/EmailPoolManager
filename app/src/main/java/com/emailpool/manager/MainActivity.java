@@ -413,6 +413,7 @@ public class MainActivity extends Activity {
 
         /** Returns {"ok":true} or {"ok":false,"msg":...}. Empty link clears the sheet. */
         @JavascriptInterface public String setSheet(String link, String tab) {
+            if (Remote.sheetLocked(MainActivity.this)) return "{\"ok\":false,\"msg\":\"The sheet link is set by the admin\"}";
             String l = link == null ? "" : link.trim();
             try {
                 if (l.isEmpty()) {
@@ -456,7 +457,42 @@ public class MainActivity extends Activity {
             } catch (Exception e) { return "{}"; }
         }
 
-        @JavascriptInterface public void saveCodes(String host, String mother) { Codes.save(MainActivity.this, host, mother); }
+        @JavascriptInterface public void saveCodes(String host, String mother) {
+            if (Remote.hostLocked(MainActivity.this)) host = Codes.host(MainActivity.this);      // the host code is set by the admin
+            Codes.save(MainActivity.this, host, mother);
+        }
+
+        // ---- Host code + sheet link set by the admin for everyone (v2.100) ----
+
+        /** Which fields the admin controls on this phone: {host:bool, sheet:bool, hostVal}. */
+        @JavascriptInterface public String globalInfo() {
+            try {
+                return new org.json.JSONObject().put("host", Remote.hostLocked(MainActivity.this))
+                        .put("sheet", Remote.sheetLocked(MainActivity.this)).put("hostVal", Codes.host(MainActivity.this)).toString();
+            } catch (Exception e) { return "{}"; }
+        }
+
+        /** Admin. Answer in window.onGlobal(json). */
+        @JavascriptInterface public void loadGlobal() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.globalGet(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onGlobal", json);
+            }).start();
+        }
+
+        /** Admin. Answer in window.onGlobalSaved(json). */
+        @JavascriptInterface public void saveGlobal(final String host, final String sheet, final String tab) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.globalSet(app, host, sheet, tab).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onGlobalSaved", json);
+            }).start();
+        }
 
         @JavascriptInterface public String clipboard() {
             try {
