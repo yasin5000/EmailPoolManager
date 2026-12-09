@@ -38,6 +38,8 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 2;
     private static final int REQ_PUSH = 3;
     private static final int REQ_APK = 4;
+    private static final int REQ_EXPORT = 5;
+    private String exportPending;   // text waiting to be written once the user picks where to save it
     private String apkNotes = "";
     private boolean apkForce;
     private String pushTarget;     // device id the admin is sending a file to
@@ -151,6 +153,23 @@ public class MainActivity extends Activity {
             pushTarget = null;
             if (u != null && target != null) pushFile(u, target);
             else sendToWeb("onPushed", "{\"ok\":false,\"msg\":\"Cancelled\"}");
+            return;
+        }
+        if (requestCode == REQ_EXPORT) {
+            Uri u = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
+            String text = exportPending;
+            exportPending = null;
+            if (u == null || text == null) { sendToWeb("onExportSaved", "{\"ok\":false,\"msg\":\"Cancelled\"}"); return; }
+            new Thread(() -> {
+                String json;
+                try (java.io.OutputStream out = getContentResolver().openOutputStream(u)) {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    json = "{\"ok\":true}";
+                } catch (Exception e) {
+                    json = "{\"ok\":false,\"msg\":\"Could not save the file\"}";
+                }
+                sendToWeb("onExportSaved", json);
+            }).start();
             return;
         }
         if (requestCode != REQ_FILE) return;
@@ -711,6 +730,46 @@ public class MainActivity extends Activity {
             new Thread(() -> sendToWeb("onMyCancel", Remote.cancelMine(app, email).toString())).start();
         }
 
+        /** User: withdraw request. method = bkash | nagad. Answer in window.onWdReq(json). */
+        @JavascriptInterface public void requestWithdraw(final String method, final String number, final String amount) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> sendToWeb("onWdReq", Remote.withdrawRequest(app, method, number, amount).toString())).start();
+        }
+
+        /** User: own withdraw requests + available balance. Answer in window.onMyWd(json). */
+        @JavascriptInterface public void loadMyWithdraws() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> sendToWeb("onMyWd", Remote.myWithdraws(app).toString())).start();
+        }
+
+        /** User: cancel an own pending withdraw. Answer in window.onWdCancel(json). */
+        @JavascriptInterface public void cancelWithdraw(final String id) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> sendToWeb("onWdCancel", Remote.withdrawCancel(app, id).toString())).start();
+        }
+
+        /** Admin: all withdraw requests. Answer in window.onWdList(json). */
+        @JavascriptInterface public void loadWithdraws() {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.withdrawList(app).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onWdList", json);
+            }).start();
+        }
+
+        /** Admin: mark a request paid / rejected. Answer in window.onWdSet(json). */
+        @JavascriptInterface public void setWithdraw(final String id, final String status, final String reason) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.withdrawSet(app, id, status, reason).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onWdSet", json);
+            }).start();
+        }
+
         /** Admin: remove a Paid / Rejected account from the list. Answer in window.onSRemove(json). */
         @JavascriptInterface public void removeMotherAccount(final String email) {
             final android.content.Context app = getApplicationContext();
@@ -719,6 +778,59 @@ public class MainActivity extends Activity {
                 try { json = Remote.removeMother(app, email).toString(); }
                 catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
                 sendToWeb("onSRemove", json);
+            }).start();
+        }
+
+        /** Admin: queue a transfer order - the "from" phone moves n pairs of its own pool to "to" on its next check-in.
+         *  Answer in window.onXOrder(json). */
+        @JavascriptInterface public void queueTransfer(final String from, final String to, final String n) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.order(app, from, to, "xfer", Integer.parseInt(n.trim())).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"Bad request\"}"; }
+                sendToWeb("onXOrder", json);
+            }).start();
+        }
+
+        /** Admin: queue an export order - the given phone sends a COPY of n pairs (its pool is untouched) to THIS
+         *  (the admin's) phone, where it lands in the normal pool like any other received mail. Answer in window.onXOrder(json). */
+        @JavascriptInterface public void queueExport(final String from, final String n) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.order(app, from, LicenseManager.deviceId(app), "export", Integer.parseInt(n.trim())).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"Bad request\"}"; }
+                sendToWeb("onXOrder", json);
+            }).start();
+        }
+
+        /** Saves the CURRENT pool on this phone (email|password, one per line) as a .txt file the user picks a place for. */
+        @JavascriptInterface public void exportPoolTxt(final String filename) {
+            final List<QueueStore.Pair> l = QueueStore.get(MainActivity.this).list(200000);
+            final StringBuilder sb = new StringBuilder();
+            for (QueueStore.Pair p : l) sb.append(p.email).append('|').append(p.password == null ? "" : p.password).append('\n');
+            exportPending = sb.toString();
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("text/plain").putExtra(Intent.EXTRA_TITLE, (filename == null || filename.trim().isEmpty() ? "pool" : filename.trim()) + ".txt");
+                    startActivityForResult(i, REQ_EXPORT);
+                } catch (Exception e) {
+                    exportPending = null;
+                    sendToWeb("onExportSaved", "{\"ok\":false,\"msg\":\"No app to save files\"}");
+                }
+            });
+        }
+
+        /** Admin: clear all Paid / Rejected accounts from the list (which = paid | rejected | both). Answer in window.onSClear(json). */
+        @JavascriptInterface public void clearMotherHistory(final String which) {
+            final android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String json;
+                try { json = Remote.clearHistory(app, which).toString(); }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                sendToWeb("onSClear", json);
             }).start();
         }
 

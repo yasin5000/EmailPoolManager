@@ -542,3 +542,13 @@ Admin tools > **Settings for all users**: host code, sheet link, tab. Saved once
 `r_gset` / `r_gget`); every phone with access applies it from its normal 30 s pull and the fields are locked on the user's phone.
 An empty field = not managed by the admin (the user's own value stays, unlocked). Mother code stays personal.
 Deploy the new `server/Code.gs` (New version) and install the new APK.
+
+
+## Withdraw (bKash / Nagad)
+
+* **User**: Home → Balance → *Open my balance* → **Withdraw** card. Pick bKash or Nagad, type the 11-digit number and the amount, tap *Request withdraw*. The amount is reserved while the request is *Pending*; the user can cancel a pending request.
+* **Admin**: Admin panel → **Withdraws** tab. Send the money yourself from bKash / Nagad (Copy number / Copy amount buttons), then tap **Paid** (tap twice to confirm). That writes a normal `pay` line into the ledger, so *Balance* and *Paid out* stay correct. **Reject** needs a reason and frees the amount.
+* **Server** (`Code.gs`, redeploy the Apps Script as a new version): new sheet `withdraws` (auto-created), actions `r_wreq`, `r_wmine`, `r_wcancel`, `r_wlist`, `r_wset`. `W_MIN` at the top of the withdraw section sets a minimum amount (0 = none).
+
+## Language
+Settings (gear) → Language: English / Bangla. Saved on the phone.

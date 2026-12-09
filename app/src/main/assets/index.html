@@ -222,6 +222,9 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
 .xtick circle{fill:none;stroke:#34d399;stroke-width:3;stroke-dasharray:152;stroke-dashoffset:152;animation:xd .6s .05s ease forwards}
 .xtick path{fill:none;stroke:#34d399;stroke-width:4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:40;stroke-dashoffset:40;animation:xd .4s .55s ease forwards}
 @keyframes xd{to{stroke-dashoffset:0}}
+.xu.off{opacity:.5}
+.xwarn{margin-top:8px;padding:10px 12px;border-radius:14px;background:rgba(244,63,94,.14);border:1px solid rgba(244,63,94,.5);color:#fda4af;font-size:13px;line-height:1.35;animation:xshake .4s ease}
+@keyframes xshake{20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
 .xerr{color:#f87171;text-align:center;padding:16px 0}
 </style>
 </head><body>
@@ -307,7 +310,7 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
   <input class="key" id="t-sheet" placeholder="Google Sheet link" spellcheck="false" autocapitalize="off" autocomplete="off" style="margin-top:12px">
   <input class="key" id="t-tab" placeholder="Tab name (optional, default = first tab)" spellcheck="false" autocomplete="off" style="margin-top:8px">
   <div class="actions"><button class="primary" id="t-save">Save sheet</button><button class="ghost" id="t-paste">Paste</button></div>
-  <div class="hint">After COPY PASS the email becomes <b>pending</b>. Tap <b>YES</b> in the floating tool to save <b>name + email + password</b> to the sheet; <b>NO</b> is only counted. Share the sheet with the Google account that owns your Apps Script (Editor).</div>
+  <div class="hint" data-i="tally">After COPY PASS the email becomes <b>pending</b>. Tap <b>YES</b> in the floating tool to save <b>name + email + password</b> to the sheet; <b>NO</b> is only counted. Share the sheet with the Google account that owns your Apps Script (Editor).</div>
   <div id="t-msg" class="hint"></div>
 </div>
 
@@ -317,14 +320,14 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
   <div class="hint" id="b-detail"></div>
   <div id="b-hist"></div>
   <div class="actions"><button class="primary" id="my-open">Open my balance &amp; account status</button></div>
-  <div class="hint">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. The admin sets its status: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (amount added to your balance) or <b>Rejected</b> (with a reason). If you pressed YES by mistake you can <b>Cancel</b> the account on the <i>balance &amp; account status</i> page until it is Paid or Rejected.</div>
+  <div class="hint" data-i="bal">Every <b>YES</b> on a pending email makes it a <b>mother account</b> and sends name + email + password to the admin. The admin sets its status: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (amount added to your balance) or <b>Rejected</b> (with a reason). If you pressed YES by mistake you can <b>Cancel</b> the account on the <i>balance &amp; account status</i> page until it is Paid or Rejected.</div>
 </div>
 
 <div class="card sec" id="addc" data-t="Add emails">
   <h2>Add email : password pairs</h2>
   <button class="primary" id="upload">Upload .txt file</button>
   <input type="file" id="file" accept=".txt,text/plain" style="display:none">
-  <div class="hint">One pair per line, formatted exactly as <b>email|password</b></div>
+  <div class="hint" data-i="fmt">One pair per line, formatted exactly as <b>email|password</b></div>
   <div class="divider">or paste text</div>
   <textarea id="bulk" placeholder="email1@example.com|Password123&#10;email2@example.com|Password456" spellcheck="false" autocapitalize="off"></textarea>
   <div class="actions"><button class="primary" id="add">Add to queue</button><button class="ghost" id="paste-in">Clear box</button></div>
@@ -371,7 +374,7 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
 </div>
 
 <div class="card sec" id="queuec" data-t="Queue">
-  <div class="hd"><h2>Queue (next 100)</h2><button class="ghost small" id="clear">Clear all</button></div>
+  <div class="hd"><h2>Queue (next 100)</h2><button class="ghost small" id="pool-export">⬇ Export .txt</button><button class="ghost small" id="clear">Clear all</button></div>
   <div class="hint" id="cur" style="margin:6px 0 8px"></div>
   <button class="ghost" id="skip" style="width:100%;margin-bottom:8px" hidden>⏭ Skip this mail (remove it and use the next one)</button>
   <ul id="list"></ul>
@@ -403,6 +406,7 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
     <div id="xv-list">
       <div class="xhead"><b>Select user</b><button class="ghost small" id="xm-close" aria-label="Close">✕</button></div>
       <div class="xsub" id="xm-sub"></div>
+      <div class="xwarn" id="xm-warn" hidden></div>
       <input class="key" id="xm-search" placeholder="Search user…" autocomplete="off" spellcheck="false" style="margin:8px 0">
       <div id="xm-users"></div>
     </div>
@@ -442,6 +446,17 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
     <div class="hint" id="my-detail"></div>
     <div class="hint" id="my-msg"></div>
   </div>
+  <div class="card" id="wd-card">
+    <h2>Withdraw</h2>
+    <div class="hint" id="wd-avail"></div>
+    <div class="actions" id="wd-m" style="flex-wrap:wrap"></div>
+    <input class="key" id="wd-num" type="tel" inputmode="numeric" maxlength="16" placeholder="bKash / Nagad number (01XXXXXXXXX)" spellcheck="false" autocomplete="off">
+    <input class="key" id="wd-amt" type="number" inputmode="decimal" step="any" min="0" placeholder="Amount to withdraw">
+    <div class="actions"><button class="primary" id="wd-go">Request withdraw</button><button class="ghost" id="wd-all">All</button></div>
+    <div id="wd-msg" class="hint"></div>
+    <div class="hint" data-i="wdinfo">The amount is reserved while the request is pending. The admin sends it to your bKash / Nagad number and marks it Paid. You can cancel a pending request.</div>
+  </div>
+  <div class="card"><h2>My withdrawals</h2><div id="wd-list"><div class="hint">Nothing yet</div></div></div>
   <div class="card"><div class="tcount t4"><div><b id="my-n-pending">0</b><small>Pending</small></div><div><b id="my-n-working" style="color:var(--warn)">0</b><small>Working</small></div><div><b id="my-n-paid" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="my-n-rejected" style="color:#f87171">0</b><small>Rejected</small></div></div></div>
   <div class="fl" id="my-fl"></div>
   <div id="my-list"></div>
@@ -456,19 +471,28 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
     <div class="actions"><button class="primary" id="m-rate-set">Set amount per claim (<span id="m-rate">0</span>)</button></div>
     <div id="m-msg" class="hint"></div>
   </div>
-  <div class="actions" style="margin:0 0 10px"><button class="primary" id="mt-users">Users</button><button class="ghost" id="mt-acc">Mother accounts <span id="m-cnt"></span></button></div>
+  <div class="actions" style="margin:0 0 10px"><button class="primary" id="mt-users">Users</button><button class="ghost" id="mt-acc">Mother accounts <span id="m-cnt"></span></button><button class="ghost" id="mt-wd">Withdraws <span id="wd-cnt"></span></button></div>
   <div id="u-panel">
     <input class="key" id="u-search" placeholder="Search name / device code" spellcheck="false" autocomplete="off" style="margin:0 0 10px">
     <div id="u-list"></div>
   </div>
+  <div id="wd-apanel" hidden>
+    <div class="card"><div class="tcount t4"><div><b id="wd-n-pending">0</b><small>Pending</small></div><div><b id="wd-n-paid" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="wd-n-rejected" style="color:#f87171">0</b><small>Rejected</small></div><div><b id="wd-sum">0</b><small>To send now</small></div></div>
+      <div class="hint" data-i="wdadm">Send the money yourself from bKash / Nagad to the number shown, then tap <b>Paid</b>: the amount is taken from the user's balance. <b>Reject</b> needs a reason and frees the amount.</div>
+      <div id="wd-amsg" class="hint"></div>
+    </div>
+    <div class="fl" id="wd-fl"></div>
+    <div id="wd-alist"></div>
+  </div>
   <div id="m-apanel" hidden>
     <div class="card"><div class="tcount t4"><div><b id="m-total">0</b><small>Pending</small></div><div><b id="m-working" style="color:var(--warn)">0</b><small>Working</small></div><div><b id="m-done" style="color:var(--ok)">0</b><small>Paid</small></div><div><b id="m-rej" style="color:#f87171">0</b><small>Rejected</small></div></div>
       <div class="actions"><button class="ghost" id="m-copyall" style="width:100%">Copy shown (sheet)</button></div>
-      <div class="hint">Set the status of each account: <b>Working</b> (you are working on it), <b>Paid</b> (amount is added to the owner's balance; <b>Per claim</b> <span id="m-rate2">0</span> unless you type another amount) or <b>Reject</b> (the reason is shown to the owner). Pending / Working can still be changed. <b>Paid</b> and <b>Rejected</b> are final: they only get a <b>Remove</b> button (Rejected accounts stay on the Rejected tab until removed).</div>
+      <div class="actions" style="flex-wrap:wrap"><button class="btn-red small" id="m-clr-paid" style="flex:1">🧹 Clear Paid</button><button class="btn-red small" id="m-clr-rej" style="flex:1">🧹 Clear Rejected</button><button class="btn-red small" id="m-clr-both" style="flex:1">🧹 Clear both</button></div>
+      <div class="hint" data-i="adm">Set the status of each account: <b>Working</b> (you are working on it), <b>Paid</b> (amount is added to the owner's balance; <b>Per claim</b> <span id="m-rate2">0</span> unless you type another amount) or <b>Reject</b> (the reason is shown to the owner). Pending / Working can still be changed. <b>Paid</b> and <b>Rejected</b> are final: they only get a <b>Remove</b> button (Rejected accounts stay on the Rejected tab until removed).</div>
     </div>
     <div class="card" id="bk-card">
       <b>Bulk update (many accounts at once)</b>
-      <div class="hint">Paste the mother accounts one after another, one per line (a full <i>email|password</i> line is fine). Each box is matched to the accounts in the list.</div>
+      <div class="hint" data-i="bulk">Paste the mother accounts one after another, one per line (a full <i>email|password</i> line is fine). Each box is matched to the accounts in the list.</div>
       <div class="hint" style="color:var(--ok);margin-top:8px"><b>✅ Accepted → Paid</b> (each gets the per-claim amount: <b id="bk-rate">0</b>)</div>
       <textarea id="bk-paid" rows="4" spellcheck="false" autocapitalize="off" placeholder="accepted1@gmail.com&#10;accepted2@gmail.com"></textarea>
       <div class="hint" style="color:var(--warn);margin-top:8px"><b>🛠 Working</b></div>
@@ -486,9 +510,219 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
 
 <div id="settings" hidden>
   <div class="sbar"><button class="ghost small" id="set-back">← Back</button><b>Settings</b><button class="ghost small" id="set-reset">Reset all</button></div>
-  <div class="card"><div class="hint">Changes are saved at once and used by the very next click. Press <b>STOP</b> then <b>PLAY</b> in the floating tool if you want a running job to start fresh with them.</div></div>
+  <div class="card"><div class="hint" data-i="setinfo">Changes are saved at once and used by the very next click. Press <b>STOP</b> then <b>PLAY</b> in the floating tool if you want a running job to start fresh with them.</div></div>
   <div id="set-body"></div>
 </div>
+
+<script>
+/* ================= Language (English / বাংলা) =================
+   Saved in localStorage('lang'). English = original UI, untouched.
+   Bangla = text nodes / placeholders / labels translated from the dictionaries below,
+   and a MutationObserver keeps newly written text translated too. */
+(function(){
+const BN={
+'Email Pool':'ইমেইল পুল','Queue • copy • paste':'কিউ • কপি • পেস্ট',
+'Tool off':'টুল বন্ধ','Tool on':'টুল চালু','Update available':'আপডেট পাওয়া গেছে','Update now':'এখনই আপডেট করুন',
+'Activation':'অ্যাক্টিভেশন','Not activated':'অ্যাক্টিভ নয়','No active key':'কোনো সক্রিয় কী নেই',
+'Enter an activation key, or ask the admin to give this phone access (tell him the Device code above).':'অ্যাক্টিভেশন কী দিন, অথবা অ্যাডমিনকে এই ফোনে অ্যাক্সেস দিতে বলুন (তাকে উপরের ডিভাইস কোড জানান)।',
+'Activate':'অ্যাক্টিভ করুন','Paste':'পেস্ট','pairs remaining':'জোড়া বাকি','← Back':'← পিছনে',
+'Key & time left':'কী ও বাকি সময়','Floating tool':'ফ্লোটিং টুল','Start & permissions':'শুরু ও পারমিশন',
+'Add emails':'ইমেইল যোগ করুন','Upload or paste':'আপলোড বা পেস্ট','Queue':'কিউ','Next pairs':'পরের জোড়াগুলো',
+'Transfer pool':'পুল ট্রান্সফার','Send to a user':'ইউজারকে পাঠান','YES / NO':'YES / NO','Counter & Sheet':'কাউন্টার ও শিট','⬇ Export .txt':'⬇ .txt এক্সপোর্ট','Queue transfer':'ট্রান্সফার সেট করুন','Queue export':'এক্সপোর্ট সেট করুন','Queued - runs when that phone is next online':'সারিবদ্ধ হয়েছে - ফোনটি পরে অনলাইনে এলে কার্যকর হবে','Pick a user to send to':'কাকে পাঠাবেন বাছুন','Pairs':'জোড়া',
+'Balance':'ব্যালেন্স','Mother accounts':'মাদার অ্যাকাউন্ট','Codes':'কোড','Host & Mother':'হোস্ট ও মাদার',
+'Message admin':'অ্যাডমিনকে মেসেজ','Write to the admin':'অ্যাডমিনকে লিখুন','Background':'ব্যাকগ্রাউন্ড','Live wallpaper':'লাইভ ওয়ালপেপার',
+'Admin':'অ্যাডমিন','Admin panel':'অ্যাডমিন প্যানেল','Users & balance':'ইউজার ও ব্যালেন্স','User messages':'ইউজারদের মেসেজ',
+'Read & reply':'পড়ুন ও উত্তর দিন','Admin tools':'অ্যাডমিন টুলস','Send .txt, update':'.txt পাঠান, আপডেট',
+'Display over other apps':'অন্য অ্যাপের উপরে দেখানো','Shows the tool above every app':'প্রতিটি অ্যাপের উপরে টুলটি দেখায়',
+'Allow':'অনুমতি দিন','Accessibility (for PASTE)':'অ্যাক্সেসিবিলিটি (PASTE এর জন্য)','Lets PASTE fill the focused field':'PASTE-কে সিলেক্ট করা ঘরে লিখতে দেয়',
+'Enable':'চালু করুন','Notifications':'নোটিফিকেশন','Keeps the service visible & alive':'সার্ভিস দৃশ্যমান ও সচল রাখে',
+'Start floating tool':'ফ্লোটিং টুল চালু করুন','Stop floating tool':'ফ্লোটিং টুল বন্ধ করুন','Save codes':'কোড সেভ করুন','Paste to Mother':'মাদারে পেস্ট',
+'YES / NO counter & Google Sheet':'YES / NO কাউন্টার ও গুগল শিট','YES / NO counter':'YES / NO কাউন্টার','Pending':'পেন্ডিং',
+'Set / replace name':'নাম দিন / বদলান','Reset counter':'কাউন্টার রিসেট','Save sheet':'শিট সেভ করুন',
+'Mother accounts & Balance':'মাদার অ্যাকাউন্ট ও ব্যালেন্স','Paid':'পেইড','Open my balance & account status':'আমার ব্যালেন্স ও অ্যাকাউন্টের অবস্থা দেখুন',
+'Working':'কাজ চলছে','Rejected':'বাতিল','Cancel':'বাতিল করুন',
+'Add email : password pairs':'ইমেইল : পাসওয়ার্ড জোড়া যোগ করুন','Upload .txt file':'.txt ফাইল আপলোড','or paste text':'অথবা টেক্সট পেস্ট করুন',
+'Add to queue':'কিউতে যোগ করুন','Clear box':'ঘর পরিষ্কার','or ask the admin for emails':'অথবা অ্যাডমিনের কাছে ইমেইল চান','Request':'অনুরোধ পাঠান',
+'Admin login':'অ্যাডমিন লগইন','Login':'লগইন','Admin: send .txt to users':'অ্যাডমিন: ইউজারদের .txt পাঠান','Load users':'ইউজার লোড করুন','Lock admin':'অ্যাডমিন লক করুন',
+'Open Admin panel (users, balance, mother accounts)':'অ্যাডমিন প্যানেল খুলুন (ইউজার, ব্যালেন্স, মাদার অ্যাকাউন্ট)',
+'💬 User messages':'💬 ইউজারদের মেসেজ','Settings for all users':'সব ইউজারের জন্য সেটিংস',
+"Whatever you save here is set on every user's phone automatically, and they cannot change it. Leave a field empty to let users use their own.":'এখানে যা সেভ করবেন তা সব ইউজারের ফোনে নিজে থেকেই সেট হয়ে যাবে, তারা বদলাতে পারবে না। ঘর খালি রাখলে ইউজাররা নিজেরটা ব্যবহার করবে।',
+'Save for all users':'সবার জন্য সেভ করুন','Paste link':'লিংক পেস্ট','Publish app update':'অ্যাপ আপডেট প্রকাশ করুন',
+'Build the new APK with a higher versionCode, pick it here: every user gets a notification and updates with one tap.':'বড় versionCode দিয়ে নতুন APK বানান, এখানে সিলেক্ট করুন: প্রতিটি ইউজার নোটিফিকেশন পাবে এবং এক ট্যাপে আপডেট করতে পারবে।',
+'Important update (users cannot dismiss it)':'গুরুত্বপূর্ণ আপডেট (ইউজার বাদ দিতে পারবে না)','Choose APK & publish':'APK বাছুন ও প্রকাশ করুন',
+'Queue (next 100)':'কিউ (পরের ১০০টি)','Clear all':'সব মুছুন','⏭ Skip this mail (remove it and use the next one)':'⏭ এই মেইল বাদ দিন (মুছে পরেরটা ব্যবহার করুন)',
+'Your pool':'আপনার পুল','pairs':'জোড়া','All':'সব','👤 Select user':'👤 ইউজার বাছুন',
+'The pairs you send leave your pool and are added to the pool of the user you select. They arrive on his phone within about 30 seconds while his app is open.':'আপনি যা পাঠাবেন তা আপনার পুল থেকে কমে বাছাই করা ইউজারের পুলে যোগ হবে। তার অ্যাপ খোলা থাকলে প্রায় ৩০ সেকেন্ডের মধ্যে তার ফোনে পৌঁছাবে।',
+'Live background':'লাইভ ব্যাকগ্রাউন্ড','👁 Preview full screen':'👁 ফুল স্ক্রিনে দেখুন','Tap anywhere to come back. The 🎨 button on top jumps to the next background.':'ফিরে আসতে যেকোনো জায়গায় ট্যাপ করুন। উপরের 🎨 বাটন পরের ব্যাকগ্রাউন্ডে নেয়।',
+'Select user':'ইউজার বাছুন','Send':'পাঠান','pairs to':'জোড়া পাঠানো হবে','They leave your pool and go to his pool.':'এগুলো আপনার পুল থেকে কমে তার পুলে যাবে।',
+'Send now':'এখনই পাঠান','Sending…':'পাঠানো হচ্ছে…','Refresh':'রিফ্রেশ','My balance':'আমার ব্যালেন্স','Balance history':'ব্যালেন্সের ইতিহাস',
+'Phones':'ফোন','Owed (all)':'পাওনা (সব)','Paid out':'পরিশোধিত','Users':'ইউজার','Copy shown (sheet)':'দেখানোগুলো কপি (শিট)',
+'Set the status of each account:':'প্রতিটি অ্যাকাউন্টের স্ট্যাটাস ঠিক করুন:','Per claim':'প্রতি ক্লেইম','Reject':'বাতিল করুন','Remove':'মুছুন',
+'Bulk update (many accounts at once)':'বাল্ক আপডেট (একসাথে অনেক অ্যাকাউন্ট)','✅ Accepted → Paid':'✅ গৃহীত → পেইড','🛠 Working':'🛠 কাজ চলছে','❌ Rejected':'❌ বাতিল',
+'Apply all':'সব প্রয়োগ করুন','Clear boxes':'ঘরগুলো পরিষ্কার','Settings':'সেটিংস','Reset all':'সব রিসেট',
+'(each gets the per-claim amount:':'(প্রত্যেকে প্রতি ক্লেইমের পরিমাণ পাবে:',
+/* ---- messages / dynamic ---- */
+'Invalid key':'কী সঠিক নয়','That is not a Google Sheets link':'এটি গুগল শিটের লিংক নয়','Never expires.':'মেয়াদ শেষ হবে না।','Enter a new key to continue.':'চালিয়ে যেতে নতুন কী দিন।',
+'Clock error':'ঘড়ির ত্রুটি','Check time':'সময় পরীক্ষা করুন','Phone date/time was moved back. Set it to automatic and reopen the app.':'ফোনের তারিখ/সময় পিছনে নেওয়া হয়েছিল। এটি অটোমেটিক করে অ্যাপ আবার খুলুন।',
+'Activate a key to start':'শুরু করতে একটি কী অ্যাক্টিভ করুন','No mail in use yet: PLAY takes the first one in the queue.':'এখনো কোনো মেইল ব্যবহার হয়নি: PLAY কিউয়ের প্রথমটি নেবে।','Queue is empty':'কিউ খালি',
+'Opening installer…':'ইনস্টলার খুলছে…','Try again':'আবার চেষ্টা করুন','Sheet connected':'শিট যুক্ত আছে','No sheet connected yet — YES is counted but not saved.':'এখনো কোনো শিট যুক্ত নেই — YES গোনা হয় কিন্তু সেভ হয় না।',
+'Reset YES and NO counters to 0?':'YES ও NO কাউন্টার ০ করবেন?','Type the admin password':'অ্যাডমিন পাসওয়ার্ড লিখুন','Wrong admin password':'অ্যাডমিন পাসওয়ার্ড ভুল','Could not reach the server':'সার্ভারে পৌঁছানো যায়নি',
+'Upload .txt':'.txt আপলোড','Choose a file…':'ফাইল বাছুন…','Give time':'সময় দিন','Giving access…':'অ্যাক্সেস দেওয়া হচ্ছে…','Remove all access from this phone?':'এই ফোন থেকে সব অ্যাক্সেস সরাবেন?','Removing…':'সরানো হচ্ছে…',
+'Choose the APK…':'APK বাছুন…','Paste some pairs first.':'আগে কিছু জোড়া পেস্ট করুন।','Type how many emails you need (1 - 100000)':'কয়টি ইমেইল লাগবে লিখুন (১ - ১০০০০০)',
+'Sending the request to the admin…':'অ্যাডমিনের কাছে অনুরোধ পাঠানো হচ্ছে…','Request sent. The emails are added to your queue when the admin uploads them.':'অনুরোধ পাঠানো হয়েছে। অ্যাডমিন আপলোড করলে ইমেইলগুলো আপনার কিউয়ে যোগ হবে।',
+'Could not send':'পাঠানো যায়নি','Paste your key first.':'আগে আপনার কী পেস্ট করুন।','Contacting server…':'সার্ভারে যোগাযোগ হচ্ছে…','Clipboard is empty.':'ক্লিপবোর্ড খালি।',
+'Tap again to skip it':'বাদ দিতে আবার ট্যাপ করুন','Tap again to confirm':'নিশ্চিত করতে আবার ট্যাপ করুন','Saved. The floating MOTHER CODE button pastes the Mother code.':'সেভ হয়েছে। ফ্লোটিং MOTHER CODE বাটন মাদার কোড পেস্ট করবে।',
+'Enter an amount (0 or more)':'পরিমাণ দিন (০ বা বেশি)','No phones':'কোনো ফোন নেই','never seen':'কখনো দেখা যায়নি','Name for this phone':'এই ফোনের নাম','Save name':'নাম সেভ করুন','✎ Rename':'✎ নাম বদলান',
+'Type an amount above 0':'০ এর বেশি পরিমাণ লিখুন','－ Subtract':'－ বিয়োগ','Pay out':'পরিশোধ করুন','Remove access':'অ্যাক্সেস সরান','Nothing to copy':'কপি করার কিছু নেই','🧹 Clear Paid':'🧹 Paid মুছুন','🧹 Clear Rejected':'🧹 Rejected মুছুন','🧹 Clear both':'🧹 দুটোই মুছুন','Nothing to clear':'মোছার মতো কিছু নেই','Clearing…':'মুছে ফেলা হচ্ছে…','No mother accounts here':'এখানে কোনো মাদার অ্যাকাউন্ট নেই',
+'Tap again to remove':'মুছতে আবার ট্যাপ করুন','Bad amount':'ভুল পরিমাণ','Reject reason (required)':'বাতিলের কারণ (আবশ্যক)','Confirm reject':'বাতিল নিশ্চিত করুন','Type the reject reason':'বাতিলের কারণ লিখুন',
+'Paste some emails first':'আগে কিছু ইমেইল পেস্ট করুন','Tap again to apply':'প্রয়োগ করতে আবার ট্যাপ করুন','Waiting for the admin':'অ্যাডমিনের অপেক্ষায়','The admin is working on it':'অ্যাডমিন কাজ করছে','Paid: added to your balance':'পেইড: আপনার ব্যালেন্সে যোগ হয়েছে',
+'No accounts here':'এখানে কোনো অ্যাকাউন্ট নেই','Sending to the admin…':'অ্যাডমিনকে পাঠানো হচ্ছে…','Tap again to cancel this account':'এই অ্যাকাউন্ট বাতিল করতে আবার ট্যাপ করুন','Could not cancel':'বাতিল করা যায়নি','Offline: last saved data':'অফলাইন: সর্বশেষ সেভ করা তথ্য','Nothing yet':'এখনো কিছু নেই',
+'Clone app':'ক্লোন অ্যাপ','Multiple App':'Multiple App','Clone Master':'Clone Master','Target app':'টার্গেট অ্যাপ','Close method':'বন্ধ করার পদ্ধতি','Recents':'Recents','Force stop':'Force stop','Both':'দুটোই','Save':'সেভ',
+'Settings are available inside the app.':'সেটিংস শুধু অ্যাপের ভেতরে পাওয়া যায়।','Tap again to reset':'রিসেট করতে আবার ট্যাপ করুন','Speed':'গতি','Speed (everything)':'গতি (সবকিছু)',
+'Waits, taps, swipes, drag and screen checks. Higher = faster. If clicks start to miss, lower it.':'অপেক্ষা, ট্যাপ, সোয়াইপ, ড্র্যাগ ও স্ক্রিন চেক। বেশি = দ্রুত। ক্লিক মিস হতে থাকলে কমান।',
+'Mail / password paste speed':'মেইল / পাসওয়ার্ড পেস্টের গতি','Only the COPY, PASTE and NEXT steps of the mail and password screens. Higher = faster.':'শুধু মেইল ও পাসওয়ার্ড স্ক্রিনের COPY, PASTE ও NEXT ধাপ। বেশি = দ্রুত।',
+'Upload again':'আবার আপলোড','⬆ Upload .txt':'⬆ .txt আপলোড','Choose the .txt file…':'.txt ফাইল বাছুন…','✅ Sent':'✅ পাঠানো হয়েছে','Loading…':'লোড হচ্ছে…','No messages yet':'এখনো কোনো মেসেজ নেই',
+'No messages yet. Open a phone in the Admin panel and tap Message to write first.':'এখনো কোনো মেসেজ নেই। অ্যাডমিন প্যানেলে একটি ফোন খুলে Message ট্যাপ করে প্রথমে লিখুন।',
+'💬 Message':'💬 মেসেজ','online now':'এখন অনলাইনে','No user found':'কোনো ইউজার পাওয়া যায়নি','No other user yet':'এখনো অন্য কোনো ইউজার নেই','not seen yet':'এখনো দেখা যায়নি','This user':'এই ইউজার',
+'Only works inside the app':'শুধু অ্যাপের ভেতরে কাজ করে','Could not load users':'ইউজার লোড করা যায়নি','Type how many pairs you want to send.':'কয়টি জোড়া পাঠাতে চান লিখুন।','Transfer failed':'ট্রান্সফার ব্যর্থ','the user':'ইউজার',
+'🔒 Set by the admin':'🔒 অ্যাডমিন সেট করেছে','🔒 The Google Sheet is set by the admin':'🔒 গুগল শিট অ্যাডমিন সেট করেছে','Could not save':'সেভ করা যায়নি','Could not load the settings':'সেটিংস লোড করা যায়নি',
+'Saved. Every user phone gets it within about 30 seconds.':'সেভ হয়েছে। সব ইউজারের ফোনে প্রায় ৩০ সেকেন্ডে পৌঁছাবে।',
+'Close':'বন্ধ','Next background':'পরের ব্যাকগ্রাউন্ড','Server Room':'সার্ভার রুম','Control Room':'কন্ট্রোল রুম','Neon Grid':'নিয়ন গ্রিড','Binary Rain':'বাইনারি রেইন',
+/* attributes (placeholders) */
+'Paste activation key':'অ্যাক্টিভেশন কী পেস্ট করুন','Host code':'হোস্ট কোড','Mother code (pasted by the floating MOTHER CODE button)':'মাদার কোড (ফ্লোটিং MOTHER CODE বাটন পেস্ট করবে)',
+'Name (whose account this is — saved to the sheet with every YES)':'নাম (এটি কার অ্যাকাউন্ট — প্রতিটি YES এর সাথে শিটে সেভ হয়)','Google Sheet link':'গুগল শিটের লিংক','Tab name (optional, default = first tab)':'ট্যাবের নাম (ঐচ্ছিক, ডিফল্ট = প্রথম ট্যাব)',
+'How many emails do you need?':'কয়টি ইমেইল লাগবে?','Admin password':'অ্যাডমিন পাসওয়ার্ড','Host code (for all users)':'হোস্ট কোড (সব ইউজারের জন্য)','Google Sheet link (for all users)':'গুগল শিটের লিংক (সব ইউজারের জন্য)',
+'What is new (optional, short)':'নতুন কী আছে (ঐচ্ছিক, সংক্ষেপে)','How many do you want to send?':'কয়টি পাঠাতে চান?','Search user…':'ইউজার খুঁজুন…','Write a message…':'মেসেজ লিখুন…',
+"Amount added to the owner's balance per claim":'প্রতি ক্লেইমে মালিকের ব্যালেন্সে যোগ হওয়া পরিমাণ','Search name / device code':'নাম / ডিভাইস কোড খুঁজুন','Amount':'পরিমাণ','Note (optional)':'নোট (ঐচ্ছিক)',
+'Reject reason for these (optional, shown to the owners)':'এগুলোর বাতিলের কারণ (ঐচ্ছিক, মালিকদের দেখানো হবে)',
+'Withdraw':'উইথড্র','Request withdraw':'উইথড্রর অনুরোধ করুন','My withdrawals':'আমার উইথড্র','Withdraws':'উইথড্র','To send now':'এখন পাঠাতে হবে','No withdraw requests':'কোনো উইথড্র অনুরোধ নেই',
+'Copy number':'নম্বর কপি','Copy amount':'পরিমাণ কপি','bKash / Nagad number (01XXXXXXXXX)':'বিকাশ / নগদ নম্বর (01XXXXXXXXX)','Amount to withdraw':'উইথড্রর পরিমাণ',
+'Choose bKash or Nagad':'বিকাশ নাকি নগদ বাছুন','Type a valid 11-digit mobile number (01XXXXXXXXX)':'সঠিক ১১ সংখ্যার মোবাইল নম্বর লিখুন (01XXXXXXXXX)','Sending the request…':'অনুরোধ পাঠানো হচ্ছে…',
+'Request sent. The admin will send the money to your number.':'অনুরোধ পাঠানো হয়েছে। অ্যাডমিন আপনার নম্বরে টাকা পাঠাবে।','Request cancelled':'অনুরোধ বাতিল হয়েছে','Tap again to cancel':'বাতিল করতে আবার ট্যাপ করুন',
+'Sent to your number':'আপনার নম্বরে পাঠানো হয়েছে','Marked Paid. The amount was taken from the balance.':'পেইড করা হয়েছে। পরিমাণ ব্যালেন্স থেকে কাটা হয়েছে।','Rejected. The amount is free again for the user.':'বাতিল করা হয়েছে। পরিমাণ আবার ইউজারের ব্যালেন্সে ফ্রি।',
+'Saving…':'সেভ হচ্ছে…','Cancelling…':'বাতিল হচ্ছে…','Could not load':'লোড করা যায়নি','Failed':'ব্যর্থ','No device':'ডিভাইস নেই','Already paid':'আগেই পেইড হয়েছে','Already rejected':'আগেই বাতিল হয়েছে','Not found':'পাওয়া যায়নি','Bad status':'ভুল স্ট্যাটাস',
+/* language card */
+'Language':'ভাষা','Choose the language of the app. It is saved at once.':'অ্যাপের ভাষা বাছুন। সাথে সাথেই সেভ হয়।'
+};
+/* partial fragments for dynamic text (substring replace, longest first) */
+const PARTS={
+' min ago':' মিনিট আগে','Mail in use (saved on the phone): ':'ব্যবহৃত মেইল (ফোনে সংরক্ষিত): ','Update check: ':'আপডেট পরীক্ষা: ','You have v':'আপনার ভার্সন v',
+' waiting to upload':' আপলোডের অপেক্ষায়',' YES waiting to upload':' YES আপলোডের অপেক্ষায়','Published v':'প্রকাশিত v',' line(s). The phone gets it within ~30 s.':' লাইন। ফোন প্রায় ৩০ সেকেন্ডে পাবে।',
+'Balance ':'ব্যালেন্স ','Phone name: ':'ফোনের নাম: ','Access: ':'অ্যাক্সেস: ',' • Queue ':' • কিউ ',' file part(s) waiting':' ফাইল অংশ অপেক্ষায়',' part(s) waiting':' অংশ অপেক্ষায়',
+'Mother accounts claimed ':'মাদার অ্যাকাউন্ট ক্লেইম ',' • Earned ':' • আয় ',' • Adjust ':' • সমন্বয় ',' • Paid ':' • পরিশোধ ',' • Adjustments ':' • সমন্বয় ',' • Paid out ':' • পরিশোধ ',
+'Paid out -':'পরিশোধ -','Account paid +':'অ্যাকাউন্ট পেইড +','Payment taken back -':'পেমেন্ট ফেরত -','Added +':'যোগ +','Paid out. ':'পরিশোধ হয়েছে। ','New balance: ':'নতুন ব্যালেন্স: ',
+'No claims, adjustments or payouts yet':'এখনো কোনো ক্লেইম, সমন্বয় বা পরিশোধ নেই','Amount per claim set to ':'প্রতি ক্লেইমের পরিমাণ সেট হয়েছে ','Tap again: add ':'আবার ট্যাপ করুন: যোগ ','Amount (':'পরিমাণ (',
+' removed from the list':' তালিকা থেকে সরানো হয়েছে',' paid (+':' পেইড (+',' already in that status':' আগে থেকেই ওই স্ট্যাটাসে','Not found (':'পাওয়া যায়নি (','Already final (':'আগেই চূড়ান্ত (','In more than one box, skipped (':'একাধিক ঘরে আছে, বাদ (',
+'Reason: ':'কারণ: ','From: ':'প্রেরক: ',' • status changed ':' • স্ট্যাটাস বদলেছে ',' • sent ':' • পাঠানো ',' • updated ':' • আপডেট ',
+'Saved: PLAY will open ':'সেভ হয়েছে: PLAY খুলবে ','. Press STOP then PLAY if a job is running.':'। কাজ চললে STOP চেপে আবার PLAY চাপুন।','Saved: close method = ':'সেভ হয়েছে: বন্ধ করার পদ্ধতি = ','. It is used from the next close on.':'। পরের বন্ধ করা থেকে এটি ব্যবহার হবে।',
+'default ':'ডিফল্ট ','Wants ':'চান ','You asked for ':'আপনি চেয়েছেন ',' line(s) to this user':' লাইন এই ইউজারকে',' emails. They appear in your queue within about 30 seconds.':' ইমেইল। প্রায় ৩০ সেকেন্ডে আপনার কিউয়ে আসবে।','Sent ':'পাঠানো ',
+'No active access • ':'সক্রিয় অ্যাক্সেস নেই • ',' has no active access, so the pool cannot be sent to this phone. Ask the admin to renew the access.':' এর সক্রিয় অ্যাক্সেস নেই, তাই এই ফোনে পুল পাঠানো যাবে না। অ্যাডমিনকে অ্যাক্সেস নবায়ন করতে বলুন।',
+'You only have ':'আপনার আছে মাত্র ',' in your pool.':' টি আপনার পুলে।',' - tap a user':' - একজন ইউজারে ট্যাপ করুন',' sent to ':' পাঠানো হয়েছে ','Your pool now: ':'আপনার পুল এখন: ',' already sent)':' আগেই পাঠানো)',
+' • key is locked to this phone':' • কী এই ফোনে লক করা','Available to withdraw: ':'উইথড্র করা যাবে: ','  •  Waiting in requests: ':'  •  অনুরোধে অপেক্ষায়: ','  •  Minimum: ':'  •  সর্বনিম্ন: ',
+'More than your available balance (':'আপনার উপলব্ধ ব্যালেন্সের বেশি (','Minimum withdraw is ':'সর্বনিম্ন উইথড্র ','Tap again: I sent ':'আবার ট্যাপ করুন: আমি পাঠিয়েছি ','Balance now: ':'এখনকার ব্যালেন্স: ',' • done ':' • সম্পন্ন ','Copied ':'কপি হয়েছে ',
+'The balance is now only ':'ব্যালেন্স এখন মাত্র ',' - reject it or add balance first':' - বাতিল করুন বা আগে ব্যালেন্স যোগ করুন',' - cannot be cancelled':' - বাতিল করা যাবে না','Already ':'আগেই ','Admin panel v':'অ্যাডমিন প্যানেল v','Set amount per claim (':'প্রতি ক্লেইমের পরিমাণ ঠিক করুন (','● Both':'● দুটোই','○ Both':'○ দুটোই'
+};
+/* whole paragraphs that contain markup, keyed by data-i */
+const BNH={
+tally:'<b>COPY PASS</b> এর পর ইমেইলটি <b>pending</b> হয়। ফ্লোটিং টুলে <b>YES</b> ট্যাপ করলে <b>নাম + ইমেইল + পাসওয়ার্ড</b> শিটে সেভ হয়; <b>NO</b> শুধু গোনা হয়। আপনার Apps Script যে গুগল অ্যাকাউন্টের, শিটটি তার সাথে শেয়ার করুন (Editor)।',
+bal:'পেন্ডিং ইমেইলে প্রতিটি <b>YES</b> সেটিকে একটি <b>মাদার অ্যাকাউন্ট</b> বানায় এবং নাম + ইমেইল + পাসওয়ার্ড অ্যাডমিনের কাছে পাঠায়। অ্যাডমিন স্ট্যাটাস ঠিক করে: <b>Pending</b>, <b>Working</b>, <b>Paid</b> (পরিমাণ আপনার ব্যালেন্সে যোগ হয়) অথবা <b>Rejected</b> (কারণসহ)। ভুলে YES চাপলে Paid বা Rejected না হওয়া পর্যন্ত <i>ব্যালেন্স ও অ্যাকাউন্টের অবস্থা</i> পেজে অ্যাকাউন্টটি <b>Cancel</b> করতে পারবেন।',
+fmt:'প্রতি লাইনে একটি জোড়া, ঠিক এই ফরম্যাটে: <b>email|password</b>',
+adm:'প্রতিটি অ্যাকাউন্টের স্ট্যাটাস ঠিক করুন: <b>Working</b> (আপনি কাজ করছেন), <b>Paid</b> (পরিমাণ মালিকের ব্যালেন্সে যোগ হয়; অন্য পরিমাণ না লিখলে <b>Per claim</b> <span id="m-rate2">0</span>) অথবা <b>Reject</b> (কারণ মালিককে দেখানো হয়)। Pending / Working পরেও বদলানো যায়। <b>Paid</b> ও <b>Rejected</b> চূড়ান্ত: এগুলোতে শুধু <b>Remove</b> বাটন থাকে (Rejected অ্যাকাউন্ট মুছে না ফেলা পর্যন্ত Rejected ট্যাবে থাকে)।',
+bulk:'মাদার অ্যাকাউন্টগুলো একটার পর একটা, প্রতি লাইনে একটি করে পেস্ট করুন (পূর্ণ <i>email|password</i> লাইনও চলবে)। প্রতিটি ঘর তালিকার অ্যাকাউন্টের সাথে মেলানো হয়।',
+setinfo:'পরিবর্তন সাথে সাথে সেভ হয় এবং পরের ক্লিক থেকেই কাজ করে। চলমান কাজ নতুন সেটিংসে নতুন করে শুরু করতে চাইলে ফ্লোটিং টুলে <b>STOP</b> চেপে আবার <b>PLAY</b> চাপুন।',
+wdinfo:'অনুরোধ পেন্ডিং থাকা অবস্থায় পরিমাণটি আটকে (reserve) থাকে। অ্যাডমিন আপনার বিকাশ / নগদ নম্বরে টাকা পাঠিয়ে Paid করবে। পেন্ডিং অনুরোধ আপনি বাতিল করতে পারবেন।',
+wdadm:'বিকাশ / নগদ থেকে নিজে টাকা পাঠান, তারপর <b>Paid</b> ট্যাপ করুন: পরিমাণ ইউজারের ব্যালেন্স থেকে কাটা হবে। <b>Reject</b>-এ কারণ লাগে এবং পরিমাণ আবার ফ্রি হয়ে যায়।',
+cloneh:'<b>PLAY</b> কোন অ্যাপ খুলবে। <b>Multiple App</b>: প্রতিবার নতুন Mako ক্লোন করে। <b>Clone Master</b>: Clone Master-এ থাকা Mako ক্লোনটি খোলে (কিছু ক্লোন হয় না), তারপর একই Mako লগইন / বাইন্ড ধাপ চলে।',
+targeth:'<b>PLAY</b> ক্লোন অ্যাপের ভেতরে যে অ্যাপ ক্লোন / ওপেন করে: <b>Mako</b>, <b>Tigo</b> বা <b>Niko</b>। যেটি বাছবেন সেটিই খোঁজা, ক্লোন ও খোলা হবে।',
+closeh:'পরের অ্যাকাউন্টের আগে / ত্রুটির পর অ্যাপ কীভাবে বন্ধ হবে। <b>Recents</b>: Multiple App / Clone Master কার্ড খুঁজে সোয়াইপ করে সরায় (না পারলে আর কিছু চেষ্টা করে না)। <b>Force stop</b>: App info খুলে বাটন ধূসর না হওয়া পর্যন্ত Force stop চাপে (সত্যিকার বন্ধ)। <b>Both</b>: আগে Recents; ব্যর্থ হলে Force stop, তারপর বাকি ধাপ চলে।'
+};
+const norm=s=>s.replace(/\s+/g,' ').trim();
+const PL=Object.keys(PARTS).sort((a,b)=>b.length-a.length);
+const ATTRS=['placeholder','aria-label','title'];
+let lang='en'; try{ lang=localStorage.getItem('lang')==='bn'?'bn':'en'; }catch(e){}
+const tOrig=new WeakMap(), tLast=new WeakMap(), hOrig=new WeakMap();
+let obs=null, busy=false;
+function tr(s){
+  const k=norm(s); if(!k) return s;
+  if(Object.prototype.hasOwnProperty.call(BN,k)){ const m=s.match(/^(\s*)[\s\S]*?(\s*)$/); return m[1]+BN[k]+m[2]; }
+  let o=s, hit=false;
+  for(const p of PL){ if(o.indexOf(p)>=0){ o=o.split(p).join(PARTS[p]); hit=true; } }
+  return hit?o:s;
+}
+function doText(n){
+  const cur=n.data;
+  if(tLast.has(n) && tLast.get(n)===cur) return;     // already our translation
+  const out=tr(cur);
+  if(out!==cur){ tOrig.set(n,cur); tLast.set(n,out); n.data=out; }
+}
+function doAttrs(el){
+  for(const a of ATTRS){
+    if(!el.hasAttribute(a)) continue;
+    const v=el.getAttribute(a), o=el.__oa||(el.__oa={}), l=el.__la||(el.__la={});
+    if(l[a]===v) continue;
+    const out=tr(v); if(out!==v){ o[a]=v; l[a]=out; el.setAttribute(a,out); }
+  }
+}
+function doHtml(el){
+  const key=el.getAttribute('data-i'); if(!key||!BNH[key]) return;
+  if(hOrig.has(el)) return;
+  const ids={}; el.querySelectorAll('[id]').forEach(x=>ids[x.id]=x.textContent);
+  hOrig.set(el,el.innerHTML); el.innerHTML=BNH[key];
+  for(const id in ids){ const x=el.querySelector('#'+id); if(x) x.textContent=ids[id]; }
+}
+function walk(root){
+  if(root.nodeType===3){ doText(root); return; }
+  if(root.nodeType!==1) return;
+  if(root.matches&&root.matches('script,style,textarea')) return;
+  if(root.hasAttribute&&root.hasAttribute('data-i')){ doAttrs(root); doHtml(root); return; }
+  doAttrs(root);
+  for(let c=root.firstChild;c;c=c.nextSibling) walk(c);
+}
+function onMut(list){
+  if(busy) return; busy=true;
+  try{
+    for(const m of list){
+      if(m.type==='characterData') doText(m.target);
+      else if(m.type==='attributes') doAttrs(m.target);
+      else m.addedNodes.forEach(n=>walk(n));
+    }
+  }finally{ if(obs) obs.takeRecords(); busy=false; }
+}
+function restore(root){
+  if(root.nodeType===3){ if(tOrig.has(root)){ root.data=tOrig.get(root); tOrig.delete(root); tLast.delete(root); } return; }
+  if(root.nodeType!==1) return;
+  if(hOrig.has(root)){
+    const ids={}; root.querySelectorAll('[id]').forEach(x=>ids[x.id]=x.textContent);
+    root.innerHTML=hOrig.get(root); hOrig.delete(root);
+    for(const id in ids){ const x=root.querySelector('#'+id); if(x) x.textContent=ids[id]; }
+    return;
+  }
+  if(root.__oa){ for(const a in root.__oa){ if(root.getAttribute(a)===root.__la[a]) root.setAttribute(a,root.__oa[a]); } root.__oa=null; root.__la=null; }
+  for(let c=root.firstChild;c;c=c.nextSibling) restore(c);
+}
+function start(){
+  if(obs) return;
+  obs=new MutationObserver(onMut);
+  busy=true; walk(document.body); busy=false;
+  obs.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:ATTRS});
+}
+function stop(){
+  if(obs){ obs.disconnect(); obs=null; }
+  busy=true; restore(document.body); busy=false;
+}
+window.getLang=()=>lang;
+window.T=s=>lang==='bn'?tr(s):s;           // for strings built in JS
+window.TH=k=>(lang==='bn'&&BNH[k])||null;   // html paragraph in current language, or null
+window.setLang=function(l){
+  l=(l==='bn')?'bn':'en'; if(l===lang) return;
+  lang=l; try{ localStorage.setItem('lang',l); }catch(e){}
+  document.documentElement.lang=l;
+  if(l==='bn') start(); else stop();
+};
+document.documentElement.lang=lang;
+if(lang==='bn'){ start(); document.addEventListener('DOMContentLoaded',()=>{ if(obs){ busy=true; walk(document.body); busy=false; } }); }
+})();
+</script>
 
 <script>
 const N = window.Native || {  // browser preview mock
@@ -626,7 +860,7 @@ function renderTally(){
   else { m.style.color='var(--mut)'; m.textContent='No sheet connected yet — YES is counted but not saved.'; }
 }
 $('t-setname').onclick=()=>{ N.setName($('t-name').value); renderTally(); };
-$('t-reset').onclick=()=>{ if(confirm('Reset YES and NO counters to 0?')){ N.resetTally(); renderTally(); } };
+$('t-reset').onclick=()=>{ if(confirm(T('Reset YES and NO counters to 0?'))){ N.resetTally(); renderTally(); } };
 $('t-save').onclick=()=>{
   N.setName($('t-name').value);
   const r=JSON.parse(N.setSheet($('t-sheet').value,$('t-tab').value));
@@ -688,7 +922,7 @@ $('t-paste').onclick=()=>{ const c=N.clipboard(); if(c) $('t-sheet').value=c.tri
       const give=document.createElement('button'); give.className='primary small'; give.textContent='Give time';
       give.onclick=()=>{ msg('Giving access…'); N.grant(u.id, parseInt(sel.value,10)); };
       const rm=document.createElement('button'); rm.className='ghost small'; rm.textContent='Remove';
-      rm.onclick=()=>{ if(confirm('Remove all access from this phone?')){ msg('Removing…'); N.revokeAccess(u.id); } };
+      rm.onclick=()=>{ if(confirm(T('Remove all access from this phone?'))){ msg('Removing…'); N.revokeAccess(u.id); } };
       ctl.append(sel,give,rm);
       wrap.append(row,ctl); box.appendChild(wrap);
     });
@@ -757,6 +991,8 @@ $('clear').onclick=function(){
   if(!armed){armed=true;this.textContent='Tap again to confirm';setTimeout(()=>{armed=false;this.textContent='Clear all'},3000);return}
   armed=false;this.textContent='Clear all';N.clear();render();
 };
+$('pool-export').onclick=function(){ msg('Pick where to save…'); N.exportPoolTxt('pool_'+Date.now()); };
+window.onExportSaved=r=>{ if(r&&r.ok) msg('Saved','var(--ok)'); else if(r) msg(r.msg||'Cancelled','#f87171'); };
 render(); renderTally(); renderUpd();
 /* ================= live backgrounds ================= */
 const fxc=$('fx'), fctx=fxc.getContext('2d'), wrap=$('bgwrap');
@@ -1082,7 +1318,8 @@ function setBg(id){
         +'<div class="hint">Mother accounts claimed '+u.claimed+' • Earned '+fm(u.earned)+' • Adjust '+(u.adj>0?'+':'')+fm(u.adj)+' • Paid '+fm(u.paid)+'</div>'
         +'<div class="actions rn" style="margin-top:6px"></div>'
         +'<div class="actions" style="margin-top:6px"><input class="key" type="number" step="any" inputmode="decimal" placeholder="Amount" style="width:100px;margin:0;padding:6px 8px;font-size:13px"><input class="key" placeholder="Note (optional)" maxlength="80" style="flex:1;margin:0;padding:6px 8px;font-size:13px"></div>'
-        +'<div class="actions bt"></div><div class="actions gv" style="align-items:center"></div><div class="bhist"></div>';
+        +'<div class="actions bt"></div><div class="actions gv" style="align-items:center"></div><div class="bhist"></div>'
+        +'<div class="actions xf" style="margin-top:6px;flex-wrap:wrap;align-items:center"></div>';
       // rename row
       const rn=c.querySelector('.rn');
       if(openRen.has(u.id)){
@@ -1110,12 +1347,25 @@ function setBg(id){
       const give=document.createElement('button'); give.className='ghost small'; give.textContent='Give time';
       give.onclick=()=>{ msg('Giving access…'); N.grant(u.id, parseInt(sel.value,10)); };
       const rm=document.createElement('button'); rm.className='ghost small'; rm.textContent='Remove access';
-      rm.onclick=()=>{ if(confirm('Remove all access from this phone?')){ msg('Removing…'); N.revokeAccess(u.id); } };
+      rm.onclick=()=>{ if(confirm(T('Remove all access from this phone?'))){ msg('Removing…'); N.revokeAccess(u.id); } };
       gv.append(sel,give,rm);
+      // pool transfer / export (v2.101: queued, runs on that phone's own next check-in)
+      const xf=c.querySelector('.xf');
+      const xn=document.createElement('input'); xn.className='key'; xn.type='number'; xn.min='1'; xn.inputMode='numeric'; xn.placeholder=T('Pairs'); xn.style.cssText='width:90px;margin:0;padding:6px 8px;font-size:13px';
+      const xsel=document.createElement('select'); xsel.style.cssText='flex:1;min-width:120px;background:#0b1020;color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:8px';
+      const op0=document.createElement('option'); op0.value=''; op0.textContent=T('Pick a user to send to'); xsel.appendChild(op0);
+      users.filter(o=>o.id!==u.id).forEach(o=>{ const op=document.createElement('option'); op.value=o.id; op.textContent=o.name||o.id.slice(-6); xsel.appendChild(op); });
+      const xb=document.createElement('button'); xb.className='ghost small'; xb.textContent=T('Queue transfer');
+      xb.onclick=()=>{ const n=xn.value.trim(), to=xsel.value; if(!n||+n<1){ msg('Type how many','#f87171'); return; } if(!to){ msg(T('Pick a user to send to'),'#f87171'); return; }
+        msg('Queuing…'); N.queueTransfer(u.id,to,n); };
+      const eb=document.createElement('button'); eb.className='ghost small'; eb.textContent=T('Queue export');
+      eb.onclick=()=>{ const n=xn.value.trim()||'100000'; msg('Queuing…'); N.queueExport(u.id,n); };
+      xf.append(xn,xsel,xb,eb);
       box.appendChild(c);
       if(openHist.has(u.id)) N.loadBalanceHistory(u.id);
     });
   }
+  window.onXOrder=r=>{ if(r&&r.ok) msg(T('Queued - runs when that phone is next online'),'var(--ok)'); else msg((r&&r.msg)||'Error','#f87171'); };
   window.onAdminAll=r=>{
     if(!r.ok){ msg(r.msg||'Error','#f87171'); return; }
     users=r.items||[]; now0=r.now||Date.now(); curRate=r.rate||0;
@@ -1218,6 +1468,20 @@ function setBg(id){
     if(!(ae && $('m-list').contains(ae) && ae.tagName==='INPUT')) drawMothers();   // do not wipe what the admin is typing
     else drawFilters();
   };
+  // ---- Clear history: remove all Paid / Rejected from the admin list at once (balances + owners' history stay) ----
+  [['m-clr-paid','paid','Paid'],['m-clr-rej','rejected','Rejected'],['m-clr-both','both','Paid + Rejected']].forEach(x=>{
+    const b=$(x[0]); const label=b.textContent;
+    b.onclick=()=>{
+      const n=x[1]==='both'?mrows.filter(m=>m.s==='paid'||m.s==='rejected').length:mrows.filter(m=>m.s===x[1]).length;
+      if(!n){ msg('Nothing to clear','#f87171'); return; }
+      if(!b.dataset.armed){ b.dataset.armed=1; b.textContent='Tap again: clear '+n; setTimeout(()=>{ delete b.dataset.armed; b.textContent=label; },3500); return; }
+      delete b.dataset.armed; b.textContent=label; msg('Clearing…'); N.clearMotherHistory(x[1]);
+    };
+  });
+  window.onSClear=r=>{
+    if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadStatusList(); return; }
+    msg('History cleared: '+r.n+' removed (Paid '+r.paid+', Rejected '+r.rejected+')','var(--ok)'); N.loadStatusList();
+  };
   window.onSRemove=r=>{
     if(!r.ok){ msg(r.msg||'Error','#f87171'); N.loadStatusList(); return; }
     msg(r.e+' removed from the list','var(--ok)'); N.loadStatusList();
@@ -1317,13 +1581,145 @@ function setBg(id){
   };
 })();
 
+/* ---------------- Withdraw (bKash / Nagad): user side ---------------- */
+(function(){
+  if(!N.requestWithdraw) return;
+  const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fm=x=>(Math.round((+x||0)*100)/100).toString();
+  const ML={bkash:'bKash',nagad:'Nagad'}, SL={pending:'Pending',paid:'Paid',rejected:'Rejected'};
+  let method='bkash', avail=0, minAmt=0, busy=false;
+  try{ method=localStorage.getItem('wd_m')==='nagad'?'nagad':'bkash'; $('wd-num').value=localStorage.getItem('wd_num')||''; }catch(e){}
+  const msg=(t,c)=>{ const m=$('wd-msg'); m.style.color=c||'var(--mut)'; m.textContent=t||''; };
+  const paintM=()=>{ const row=$('wd-m'); row.textContent='';
+    Object.keys(ML).forEach(k=>{ const b=document.createElement('button'); b.className=(k===method?'primary':'ghost')+' small'; b.textContent=(k===method?'● ':'○ ')+ML[k]; b.style.flex='1';
+      b.onclick=()=>{ method=k; try{localStorage.setItem('wd_m',k)}catch(e){} paintM(); }; row.appendChild(b); }); };
+  paintM();
+  const load=()=>{ if(N.loadMyWithdraws) N.loadMyWithdraws(); };
+  ['my-open','my-refresh'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',load); });
+  $('wd-all').onclick=()=>{ $('wd-amt').value=avail>0?fm(avail):''; };
+  $('wd-go').onclick=()=>{
+    if(busy) return;
+    const num=$('wd-num').value.replace(/[\s-]/g,'').replace(/^\+?88/,'');
+    const v=parseFloat($('wd-amt').value);
+    if(!/^01[3-9][0-9]{8}$/.test(num)){ msg('Type a valid 11-digit mobile number (01XXXXXXXXX)','#f87171'); return; }
+    if(isNaN(v)||v<=0){ msg('Type an amount above 0','#f87171'); return; }
+    if(v>avail+0.0001){ msg('More than your available balance ('+fm(avail)+')','#f87171'); return; }
+    if(minAmt>0&&v<minAmt){ msg('Minimum withdraw is '+fm(minAmt),'#f87171'); return; }
+    busy=true; $('wd-go').disabled=true; msg('Sending the request…');
+    try{ localStorage.setItem('wd_num',num); }catch(e){}
+    N.requestWithdraw(method,num,String(v));
+  };
+  window.onWdReq=r=>{
+    busy=false; $('wd-go').disabled=false;
+    if(!r.ok){ msg(r.msg||'Could not send','#f87171'); load(); return; }
+    $('wd-amt').value=''; msg('Request sent. The admin will send the money to your number.','var(--ok)'); load();
+  };
+  window.onWdCancel=r=>{
+    if(!r.ok){ msg(r.msg||'Could not cancel','#f87171'); load(); return; }
+    msg('Request cancelled','var(--ok)'); load();
+  };
+  window.onMyWd=r=>{
+    if(!r.ok){ if(r.msg) msg(r.msg,'#f87171'); return; }
+    avail=+r.avail||0; minAmt=+r.min||0;
+    $('wd-avail').textContent='Available to withdraw: '+fm(r.avail)+(r.reserved>0?'  •  Waiting in requests: '+fm(r.reserved):'')+(minAmt>0?'  •  Minimum: '+fm(minAmt):'');
+    const box=$('wd-list'); box.textContent='';
+    const items=r.items||[];
+    if(!items.length){ box.innerHTML='<div class="hint">Nothing yet</div>'; return; }
+    items.forEach(w=>{
+      const c=document.createElement('div'); c.style.cssText='border-top:1px solid var(--line);padding:10px 0';
+      c.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>'+fm(w.v)+' • '+esc(ML[w.m]||w.m)+'</b><span class="stp '+esc(w.s)+'">'+esc(SL[w.s]||w.s)+'</span></div>'
+        +'<div class="hint" style="word-break:break-all">'+esc(w.n)+' • '+new Date(w.ts).toLocaleString()+'</div>'
+        +(w.s==='paid'?'<div class="hint" style="color:var(--ok)">Sent to your number</div>':'')
+        +(w.s==='rejected'?'<div class="rsn">Reason: '+esc(w.r||'—')+'</div>':'');
+      if(w.s==='pending'){
+        const row=document.createElement('div'); row.className='actions';
+        const cb=document.createElement('button'); cb.className='btn-red small'; cb.textContent='Cancel';
+        cb.onclick=()=>{ if(!cb.dataset.armed){ cb.dataset.armed=1; cb.textContent='Tap again to cancel'; setTimeout(()=>{ delete cb.dataset.armed; cb.textContent='Cancel'; },3000); return; }
+          cb.disabled=true; msg('Cancelling…'); N.cancelWithdraw(w.i); };
+        row.appendChild(cb); c.appendChild(row);
+      }
+      box.appendChild(c);
+    });
+  };
+})();
+
+/* ---------------- Withdraw: admin side (tab in the Admin panel) ---------------- */
+(function(){
+  if(!N.loadWithdraws||!N.setWithdraw) return;
+  const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const fm=x=>(Math.round((+x||0)*100)/100).toString();
+  const ML={bkash:'bKash',nagad:'Nagad'}, SL={pending:'Pending',paid:'Paid',rejected:'Rejected'};
+  let rows=[], filt='pending';
+  const msg=(t,c)=>{ const m=$('wd-amsg'); m.style.color=c||'var(--mut)'; m.textContent=t||''; };
+  const load=()=>{ N.loadWithdraws(); };
+  const setTab=on=>{
+    $('wd-apanel').hidden=!on;
+    if(on){ $('u-panel').hidden=true; $('m-apanel').hidden=true; $('mt-users').className='ghost'; $('mt-acc').className='ghost'; $('mt-wd').className='primary'; load(); }
+    else $('mt-wd').className='ghost';
+  };
+  $('mt-wd').onclick=()=>setTab(true);
+  $('mt-users').addEventListener('click',()=>setTab(false));
+  $('mt-acc').addEventListener('click',()=>setTab(false));
+  ['m-open','m-refresh'].forEach(id=>{ const el=$(id); if(el) el.addEventListener('click',()=>{ if(id==='m-open'||!$('wd-apanel').hidden) load(); }); });
+  function draw(){
+    const fl=$('wd-fl'); fl.textContent='';
+    [['pending','Pending'],['paid','Paid'],['rejected','Rejected'],['all','All']].forEach(x=>{
+      const n=x[0]==='all'?rows.length:rows.filter(w=>w.s===x[0]).length;
+      const b=document.createElement('button'); b.className=filt===x[0]?'on':''; b.textContent=x[1]+' ('+n+')';
+      b.onclick=()=>{ filt=x[0]; draw(); }; fl.appendChild(b);
+    });
+    const box=$('wd-alist'); box.textContent='';
+    const list=rows.filter(w=>filt==='all'||w.s===filt);
+    if(!list.length){ box.innerHTML='<div class="card"><div class="empty">No withdraw requests</div></div>'; return; }
+    list.forEach(w=>{
+      const c=document.createElement('div'); c.className='card';
+      c.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b style="word-break:break-all">'+esc(w.l)+'</b><span class="stp '+esc(w.s)+'">'+esc(SL[w.s]||w.s)+'</span></div>'
+        +'<div style="margin-top:6px"><b>'+fm(w.v)+'</b> • '+esc(ML[w.m]||w.m)+' • <b style="word-break:break-all">'+esc(w.n)+'</b></div>'
+        +'<div class="hint">Balance now: '+fm(w.b)+' • '+new Date(w.ts).toLocaleString()+(w.dt&&w.s!=='pending'?' • done '+new Date(w.dt).toLocaleString():'')+'</div>'
+        +(w.s==='rejected'?'<div class="rsn">Reason: '+esc(w.r||'—')+'</div>':'');
+      const cp=document.createElement('div'); cp.className='actions';
+      const cn=document.createElement('button'); cn.className='ghost small'; cn.textContent='Copy number';
+      cn.onclick=()=>{ N.copyText(w.n); msg('Copied '+w.n,'var(--ok)'); };
+      const ca=document.createElement('button'); ca.className='ghost small'; ca.textContent='Copy amount';
+      ca.onclick=()=>{ N.copyText(fm(w.v)); msg('Copied '+fm(w.v),'var(--ok)'); };
+      cp.append(cn,ca); c.appendChild(cp);
+      if(w.s==='pending'){
+        const row=document.createElement('div'); row.className='actions'; row.style.flexWrap='wrap';
+        const pb=document.createElement('button'); pb.className='primary small'; pb.textContent='Paid';
+        pb.onclick=()=>{ if(!pb.dataset.armed){ pb.dataset.armed=1; pb.textContent='Tap again: I sent '+fm(w.v); setTimeout(()=>{ delete pb.dataset.armed; pb.textContent='Paid'; },4000); return; }
+          pb.disabled=true; msg('Saving…'); N.setWithdraw(w.i,'paid',''); };
+        const rb=document.createElement('button'); rb.className='btn-red small'; rb.textContent='Reject';
+        const rr=document.createElement('div'); rr.className='actions'; rr.style.display='none'; rr.style.alignItems='center';
+        const ri=document.createElement('input'); ri.className='key'; ri.maxLength=200; ri.placeholder='Reject reason (required)'; ri.style.cssText='flex:1;margin:0;padding:6px 8px;font-size:13px';
+        const rc=document.createElement('button'); rc.className='btn-red small'; rc.textContent='Confirm reject';
+        rc.onclick=()=>{ const t=ri.value.trim(); if(!t){ msg('Type the reject reason','#f87171'); return; } rc.disabled=true; msg('Saving…'); N.setWithdraw(w.i,'rejected',t); };
+        rb.onclick=()=>{ rr.style.display=rr.style.display==='none'?'flex':'none'; };
+        rr.append(ri,rc); row.append(pb,rb); c.append(row,rr);
+      }
+      box.appendChild(c);
+    });
+  }
+  window.onWdList=r=>{
+    if(!r.ok){ msg(r.msg||'Could not load','#f87171'); return; }
+    rows=r.items||[];
+    const n=r.cnt||{};
+    $('wd-n-pending').textContent=n.pending||0; $('wd-n-paid').textContent=n.paid||0; $('wd-n-rejected').textContent=n.rejected||0;
+    $('wd-sum').textContent=fm(r.pendingSum); $('wd-cnt').textContent=n.pending?'('+n.pending+')':'';
+    draw();
+  };
+  window.onWdSet=r=>{
+    if(!r.ok){ msg(r.msg||'Failed','#f87171'); load(); return; }
+    msg(r.s==='paid'?'Marked Paid. The amount was taken from the balance.':'Rejected. The amount is free again for the user.','var(--ok)'); load();
+  };
+})();
+
 /* ---------------- Settings page ---------------- */
 function fmtNum(v,step){ return step<1 ? (+v).toFixed(1) : String(Math.round(v)); }
 function cloneAppCard(){
   const card=document.createElement('div'); card.className='card';
   const h=document.createElement('h2'); h.textContent='Clone app'; card.appendChild(h);
   const hint=document.createElement('div'); hint.className='hint';
-  hint.innerHTML='Which app <b>PLAY</b> opens. <b>Multiple App</b>: clones a new Mako each time. <b>Clone Master</b>: opens the Mako clone that is already in Clone Master (nothing is cloned), then the same Mako login / bind steps run.';
+  hint.setAttribute('data-i','cloneh'); hint.innerHTML='Which app <b>PLAY</b> opens. <b>Multiple App</b>: clones a new Mako each time. <b>Clone Master</b>: opens the Mako clone that is already in Clone Master (nothing is cloned), then the same Mako login / bind steps run.';
   card.appendChild(hint);
   let saved='Multiple App', sel;
   try{ saved=N.getCloneApp()||saved; }catch(e){}
@@ -1342,7 +1738,7 @@ function targetAppCard(){
   const card=document.createElement('div'); card.className='card';
   const h=document.createElement('h2'); h.textContent='Target app'; card.appendChild(h);
   const hint=document.createElement('div'); hint.className='hint';
-  hint.innerHTML='The app <b>PLAY</b> clones / opens inside the clone app: <b>Mako</b>, <b>Tigo</b> or <b>Niko</b>. The one you select is searched, cloned and opened.';
+  hint.setAttribute('data-i','targeth'); hint.innerHTML='The app <b>PLAY</b> clones / opens inside the clone app: <b>Mako</b>, <b>Tigo</b> or <b>Niko</b>. The one you select is searched, cloned and opened.';
   card.appendChild(hint);
   let saved='Mako', sel;
   try{ saved=N.getTargetApp()||saved; }catch(e){}
@@ -1361,7 +1757,7 @@ function closeModeCard(){
   const card=document.createElement('div'); card.className='card';
   const h=document.createElement('h2'); h.textContent='Close method'; card.appendChild(h);
   const hint=document.createElement('div'); hint.className='hint';
-  hint.innerHTML='How the app is closed before the next account / after an error. <b>Recents</b>: finds the Multiple App / Clone Master card and swipes it away (if it cannot, nothing else is tried). <b>Force stop</b>: opens App info and presses Force stop until the button is greyed out (really stopped). <b>Both</b>: Recents first; if Recents fails, Force stop, then the rest of the steps go on.';
+  hint.setAttribute('data-i','closeh'); hint.innerHTML='How the app is closed before the next account / after an error. <b>Recents</b>: finds the Multiple App / Clone Master card and swipes it away (if it cannot, nothing else is tried). <b>Force stop</b>: opens App info and presses Force stop until the button is greyed out (really stopped). <b>Both</b>: Recents first; if Recents fails, Force stop, then the rest of the steps go on.';
   card.appendChild(hint);
   let saved='both', sel;
   try{ saved=N.getCloseMode()||saved; }catch(e){}
@@ -1377,10 +1773,22 @@ function closeModeCard(){
   row.appendChild(sv); card.appendChild(row); card.appendChild(st); paint();
   return card;
 }
+function languageCard(){
+  const card=document.createElement('div'); card.className='card';
+  const h=document.createElement('h2'); h.textContent='Language'; card.appendChild(h);
+  const hint=document.createElement('div'); hint.className='hint'; hint.textContent='Choose the language of the app. It is saved at once.'; card.appendChild(hint);
+  const row=document.createElement('div'); row.className='actions'; row.style.flexWrap='wrap';
+  const L=[['en','English'],['bn','\u09ac\u09be\u0982\u09b2\u09be']], btns={};
+  const paint=()=>{ const cur=window.getLang?getLang():'en'; L.forEach(([k,n])=>{ btns[k].className=(k===cur?'primary':'ghost')+' small'; btns[k].textContent=(k===cur?'\u25cf ':'\u25cb ')+n; }); };
+  L.forEach(([k,n])=>{ const b=document.createElement('button'); b.onclick=()=>{ if(window.setLang) setLang(k); buildSettings(); }; btns[k]=b; row.appendChild(b); });
+  card.appendChild(row); paint();
+  return card;
+}
 function buildSettings(){
   const body=$('set-body'); body.textContent='';
+  body.appendChild(languageCard());
   let groups=[]; try{ groups=JSON.parse(N.cfg()); }catch(e){}
-  if(!groups.length){ body.innerHTML='<div class="card"><div class="empty">Settings are available inside the app.</div></div>'; return; }
+  if(!groups.length){ const c=document.createElement('div'); c.className='card'; c.innerHTML='<div class="empty">Settings are available inside the app.</div>'; body.appendChild(c); return; }
   body.appendChild(cloneAppCard());
   body.appendChild(targetAppCard());
   body.appendChild(closeModeCard());
@@ -1601,11 +2009,11 @@ document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.ta
       const av=document.createElement('div'); av.className='xav'; av.textContent=initial(u.name);
       const t=document.createElement('div'); t.className='xn';
       const nm=document.createElement('b'); nm.textContent=u.name||'(no name)';
-      const sn=document.createElement('span'); const age=nowSrv-u.seen; sn.textContent=u.seen?ago(age):'not seen yet';
+      const sn=document.createElement('span'); const age=nowSrv-u.seen; sn.textContent=(u.a?'':'No active access • ')+(u.seen?ago(age):'not seen yet');
       t.append(nm,sn);
-      const dot=document.createElement('i'); if(u.seen && age<120000) dot.className='on';
+      const dot=document.createElement('i'); if(u.a && u.seen && age<120000) dot.className='on';
       b.append(av,t,dot);
-      b.onclick=()=>{ chosen=u; $('xc-av').textContent=initial(u.name); $('xc-n').textContent=amount.toLocaleString(); $('xc-name').textContent=u.name||'(no name)'; show('xv-confirm'); };
+      if(!u.a){ b.classList.add('off'); b.onclick=()=>{ const w=$('xm-warn'); w.hidden=true; void w.offsetWidth; w.textContent='⛔ '+(u.name||'This user')+' has no active access, so the pool cannot be sent to this phone. Ask the admin to renew the access.'; w.hidden=false; }; } else b.onclick=()=>{ $('xm-warn').hidden=true; chosen=u; $('xc-av').textContent=initial(u.name); $('xc-n').textContent=amount.toLocaleString(); $('xc-name').textContent=u.name||'(no name)'; show('xv-confirm'); };
       box.appendChild(b);
     });
   }
@@ -1625,7 +2033,7 @@ document.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.ta
     if(!(n>=1)){ msg('Type how many pairs you want to send.','#f87171'); $('x-n').focus(); return; }
     if(n>have){ msg('You only have '+have.toLocaleString()+' in your pool.','#f87171'); return; }
     msg(''); amount=n; chosen=null; busy=false;
-    $('xm-sub').textContent='Sending '+n.toLocaleString()+' pair'+(n===1?'':'s')+' - tap a user'; $('xm-search').value='';
+    $('xm-sub').textContent='Sending '+n.toLocaleString()+' pair'+(n===1?'':'s')+' - tap a user'; $('xm-search').value=''; $('xm-warn').hidden=true;
     show('xv-list'); modal.hidden=false; loadUsers();
   };
   $('xm-search').oninput=renderUsers;

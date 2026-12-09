@@ -313,6 +313,8 @@ function remote_(p) {
       const out = { ok: true, now: now, items: items, lic: mine };
       const gc = mine.length ? gGet_() : null;                         // v2.100: host code + sheet link set by the admin
       if (gc && gc.v && String(gc.v) !== String(p.gv || '')) out.g = gc;
+      const xo = xOrderTake_(dev);                                     // v2.101: a pending admin transfer/export order, if any
+      if (xo) out.xo = xo;
       return out;
     }
 
@@ -429,6 +431,7 @@ function remote_(p) {
     if (a === 'r_gget')   return rIsAdmin_(p) ? { ok: true, g: gGet_() } : { ok: false, msg: 'Wrong admin key' };
     if (a === 'r_xusers') return xUsers_(p, now);       // phone: list of the other users it can send to
     if (a === 'r_xfer')   return xfer_(p, now);         // phone: send a chunk of its pool to another user
+    if (a === 'r_xorder') return xOrder_(p);           // admin: queue a transfer/export order for a phone to carry out on its next check-in
 
     // ---------- NEW v2.69: mother accounts + claim + balance (code at the bottom of this file)
     switch (a) {
@@ -449,6 +452,12 @@ function remote_(p) {
       case 'r_smine':    return sMine_(p);       // phone: own accounts with status + balance
       case 'r_scancel':  return sCancel_(p);     // phone: owner cancels his own pending / working account (v2.87)
       case 'r_sremove':  return sRemove_(p);     // admin: remove a paid / rejected account from the admin list (v2.87)
+      case 'r_sclear':   return sClear_(p);      // admin: CLEAR HISTORY - remove ALL paid / rejected accounts from the admin list at once
+      case 'r_wreq':     return wReq_(p);        // phone: withdraw request (bKash / Nagad)
+      case 'r_wmine':    return wMine_(p);       // phone: own withdraw requests + available balance
+      case 'r_wcancel':  return wCancel_(p);     // phone: cancel an own pending request
+      case 'r_wlist':    return wList_(p);       // admin: all withdraw requests
+      case 'r_wset':     return wSet_(p);        // admin: mark paid / rejected
     }
 
     return { ok: false, msg: 'Unknown action' };
@@ -457,7 +466,7 @@ function remote_(p) {
   return result;
 }
 
-const LOCKLESS_ = { r_gget: 1, r_xusers: 1, r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1 };
+const LOCKLESS_ = { r_gget: 1, r_xusers: 1, r_pull: 1, r_users: 1, r_mine: 1, r_mlist: 1, r_blist: 1, r_bhist: 1, r_aall: 1, r_slist: 1, r_smine: 1, r_wmine: 1, r_wlist: 1 };
 
 function cClear_() { try { CacheService.getScriptCache().removeAll(['tot', 'led']); } catch (e) {} }
 
@@ -1072,6 +1081,33 @@ function sRemove_(p) {
 }
 
 
+/**
+ * Admin: CLEAR HISTORY. Hides every PAID and/or REJECTED account from the admin list in one pass.
+ * p.w = 'paid' | 'rejected' | 'both' (default both).
+ * Only hides (column L = 'removed'): balances, the ledger and the owners' own history stay untouched.
+ */
+function sClear_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var w = String(p.w || 'both').toLowerCase();
+  if (w !== 'paid' && w !== 'rejected' && w !== 'both') return {ok: false, msg: 'Bad option'};
+  var sh = sSheet_();
+  var rows = sRows_(sh);
+  if (!rows.length) return {ok: true, n: 0, paid: 0, rejected: 0};
+  var col = [], np = 0, nr = 0;
+  rows.forEach(function (r) {
+    var cur = String(r[11]);
+    if (cur !== 'removed') {
+      var st = String(r[8]) ? sNorm_(r[8]) : sNorm_(r[5]);
+      if (st === 'paid' && (w === 'paid' || w === 'both')) { cur = 'removed'; np++; }
+      else if (st === 'rejected' && (w === 'rejected' || w === 'both')) { cur = 'removed'; nr++; }
+    }
+    col.push([cur]);
+  });
+  if (np + nr) sh.getRange(2, 12, col.length, 1).setValues(col);
+  return {ok: true, n: np + nr, paid: np, rejected: nr};
+}
+
+
 /* ================================================================== v2.96 CHAT: user <-> admin messages (fast)
  * Sheet "chat" (auto-created):  A id | B device | C from ('u' = user, 'a' = admin) | D text | E ts | F read ('1' = admin has read a user message)
  * v2.96: no global lock, CacheService makes the 6-second polling nearly free, only the last CHAT_TAIL rows are read,
@@ -1362,9 +1398,9 @@ function xUsers_(p, now) {
   const dev = xDevices_();
   const users = [];
   Object.keys(dev).forEach(function (id) {
-    if (id !== me && acc[id]) users.push({ id: id, name: dev[id].name, seen: dev[id].seen });
+    if (id !== me) users.push({ id: id, name: dev[id].name, seen: dev[id].seen, a: acc[id] ? 1 : 0 });   // a = has active access (can receive)
   });
-  users.sort(function (x, y) { return String(x.name).toLowerCase() < String(y.name).toLowerCase() ? -1 : 1; });
+  users.sort(function (x, y) { return (y.a - x.a) || (String(x.name).toLowerCase() < String(y.name).toLowerCase() ? -1 : 1); });   // active first
   return { ok: true, now: now, users: users.slice(0, 300) };
 }
 
@@ -1393,6 +1429,51 @@ function xfer_(p, now) {
 }
 
 
+/* ------------------------------------------------------------------ v2.101 admin-ordered transfer / export
+ * The admin cannot reach into another phone's local pool directly, so instead the admin leaves ONE order for a
+ * phone (sheet "xorders"): type 'xfer' (move n pairs out of its pool to another user, same as a self-transfer) or
+ * 'export' (send a COPY of n pairs to another device - usually the admin's own phone - leaving its own pool untouched).
+ * The order sits until that phone's own next r_pull, which carries it out and removes it. One pending order per phone.
+ */
+function xoSheet_() { return rSheet_('xorders', ['device', 'type', 'to', 'n', 'ts']); }
+
+/** Admin: p.d = phone the order is FOR, p.to = target device, p.ty = 'xfer' | 'export', p.n = how many pairs. */
+function xOrder_(p) {
+  if (!rIsAdmin_(p)) return { ok: false, msg: 'Wrong admin key' };
+  const dev = String(p.d || ''), to = String(p.to || ''), ty = String(p.ty || '');
+  const idRe = /^[0-9A-Za-z_-]{6,64}$/;
+  if (!idRe.test(dev) || !idRe.test(to)) return { ok: false, msg: 'Bad device' };
+  if (dev === to) return { ok: false, msg: 'Pick two different phones' };
+  if (ty !== 'xfer' && ty !== 'export') return { ok: false, msg: 'Bad type' };
+  let n = Math.floor(Number(p.n));
+  if (!(n >= 1)) return { ok: false, msg: 'Type how many' };
+  n = Math.min(n, ty === 'export' ? 100000 : 5000);
+  const sh = xoSheet_();
+  const last = sh.getLastRow();
+  if (last > 1) {
+    const rows = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (let i = rows.length - 1; i >= 0; i--) if (String(rows[i][0]) === dev) sh.deleteRow(i + 2);   // one pending order per phone
+  }
+  sh.appendRow([dev, ty, to, n, Date.now()]);
+  return { ok: true };
+}
+
+/** Takes (and clears) the one pending order for this device, if any - called once inside that device's own r_pull. */
+function xOrderTake_(dev) {
+  const sh = xoSheet_();
+  const last = sh.getLastRow();
+  if (last < 2) return null;
+  const rows = sh.getRange(2, 1, last - 1, 5).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]) === dev) {
+      sh.deleteRow(i + 2);
+      return { ty: String(rows[i][1]), to: String(rows[i][2]), n: Number(rows[i][3]) || 0 };
+    }
+  }
+  return null;
+}
+
+
 /* ------------------------------------------------------------------ v2.100 admin-set host code + Google Sheet link
  * The admin saves host code / sheet link / tab once (r_gset). Every phone with access receives them inside its normal
  * r_pull answer (only when its version "gv" differs) and applies them. Stored as one script property "GCFG".
@@ -1407,4 +1488,144 @@ function gSet_(p, now) {
   const g = { v: now, host: String(p.host || '').trim().slice(0, 200), sheet: String(p.sheet || '').trim().slice(0, 500), tab: String(p.tab || '').trim().slice(0, 80) };
   PropertiesService.getScriptProperties().setProperty('GCFG', JSON.stringify(g));
   return { ok: true, g: g };
+}
+
+
+/* ================================================================== WITHDRAW (bKash / Nagad)
+ * Sheet "withdraws" (auto-created):
+ *   A id | B device | C method ('bkash' | 'nagad') | D number | E amount | F status (pending | paid | rejected)
+ *   G reason | H ts | I doneTs
+ * The user asks to withdraw part (or all) of his balance. While a request is PENDING its amount is reserved, so he cannot
+ * ask for more than he has. The admin sends the money by hand from bKash / Nagad, then taps PAID: that writes a normal
+ * "pay" line into the ledger (so Balance / Paid out stay right). REJECTED writes nothing: the amount is free again.
+ */
+const W_SHEET = 'withdraws';
+const W_HDR = ['id', 'device', 'method', 'number', 'amount', 'status', 'reason', 'ts', 'doneTs'];
+const W_MIN = 0;            // smallest amount a user may ask for (0 = no minimum). Change it here if you want one.
+const W_MAX = 1000000;
+
+function wSheet_() {
+  var ss = rSS_(), sh = ss.getSheetByName(W_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(W_SHEET);
+    sh.appendRow(W_HDR);
+    sh.setFrozenRows(1);
+    sh.getRange('A:D').setNumberFormat('@');     // ids / numbers stay text (leading 0 kept)
+  }
+  return sh;
+}
+
+function wRows_(sh) {
+  var last = sh.getLastRow();
+  return last > 1 ? sh.getRange(2, 1, last - 1, 9).getValues() : [];
+}
+
+function wItem_(r) {
+  return {i: String(r[0]), d: String(r[1]), m: String(r[2]), n: String(r[3]), v: Number(r[4]) || 0, s: String(r[5]),
+          r: String(r[6] || ''), ts: Number(r[7]) || 0, dt: Number(r[8]) || 0};
+}
+
+/** Number as the user typed it -> 01XXXXXXXXX, or '' when it is not a Bangladesh mobile number. */
+function wNum_(v) {
+  var n = String(v || '').replace(/[\s\-]/g, '');
+  n = n.replace(/^\+?88/, '');
+  return /^01[3-9][0-9]{8}$/.test(n) ? n : '';
+}
+
+function wBal_(d) {
+  var t = rTotals_()[d] || rZero_();
+  return t.earned + t.adj - t.paid;
+}
+
+function wReserved_(rows, d) {
+  var sum = 0;
+  rows.forEach(function (r) { if (String(r[1]) === d && String(r[5]) === 'pending') sum += Number(r[4]) || 0; });
+  return sum;
+}
+
+/** Phone: new request. p.d device, p.m bkash|nagad, p.num number, p.v amount. */
+function wReq_(p) {
+  var d = String(p.d || '');
+  if (!d) return {ok: false, msg: 'No device'};
+  var m = String(p.m || '').toLowerCase();
+  if (m !== 'bkash' && m !== 'nagad') return {ok: false, msg: 'Choose bKash or Nagad'};
+  var num = wNum_(p.num);
+  if (!num) return {ok: false, code: 'badnum', msg: 'Type a valid 11-digit mobile number (01XXXXXXXXX)'};
+  var v = Math.round(Number(p.v) * 100) / 100;
+  if (isNaN(v) || v <= 0 || v > W_MAX) return {ok: false, msg: 'Bad amount'};
+  if (v < W_MIN) return {ok: false, msg: 'Minimum withdraw is ' + W_MIN};
+  var sh = wSheet_(), rows = wRows_(sh);
+  var avail = wBal_(d) - wReserved_(rows, d);
+  if (v > avail + 0.0001) return {ok: false, code: 'low', msg: 'More than your available balance (' + (Math.round(avail * 100) / 100) + ')', avail: avail};
+  var id = 'W' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+  sh.appendRow([id, d, m, num, v, 'pending', '', Date.now(), '']);
+  return {ok: true, id: id, avail: avail - v};
+}
+
+/** Phone: own requests (newest first, max 50) + balance numbers. */
+function wMine_(p) {
+  var d = String(p.d || '');
+  if (!d) return {ok: false, msg: 'No device'};
+  var rows = wRows_(wSheet_()), items = [];
+  rows.forEach(function (r) { if (String(r[1]) === d) items.push(wItem_(r)); });
+  items.sort(function (a, b) { return b.ts - a.ts; });
+  var bal = wBal_(d), res = wReserved_(rows, d);
+  return {ok: true, items: items.slice(0, 50), balance: bal, reserved: res, avail: Math.max(0, bal - res), min: W_MIN};
+}
+
+/** Phone: cancel an own request, only while it is pending. */
+function wCancel_(p) {
+  var d = String(p.d || ''), id = String(p.i || '');
+  if (!d || !id) return {ok: false, msg: 'Bad request'};
+  var sh = wSheet_(), rows = wRows_(sh);
+  for (var i = 0; i < rows.length; i++) {
+    if (String(rows[i][0]) !== id || String(rows[i][1]) !== d) continue;
+    if (String(rows[i][5]) !== 'pending') return {ok: false, code: 'final', msg: 'Already ' + rows[i][5] + ' - cannot be cancelled'};
+    sh.deleteRow(i + 2);
+    return {ok: true, i: id};
+  }
+  return {ok: true, i: id, gone: true};
+}
+
+/** Admin: every request (newest first, max 300) with the owner's name and current balance. */
+function wList_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var rows = wRows_(wSheet_()), names = cNames_(), tot = rTotals_();
+  var items = rows.map(function (r) {
+    var it = wItem_(r), t = tot[it.d] || rZero_();
+    it.l = cLabel_(names, it.d);
+    it.b = t.earned + t.adj - t.paid;
+    return it;
+  });
+  items.sort(function (a, b) { return b.ts - a.ts; });
+  var cnt = {pending: 0, paid: 0, rejected: 0}, sum = 0;
+  items.forEach(function (i) { if (cnt[i.s] !== undefined) cnt[i.s]++; if (i.s === 'pending') sum += i.v; });
+  return {ok: true, items: items.slice(0, 300), cnt: cnt, pendingSum: sum};
+}
+
+/** Admin: p.i id, p.s paid | rejected, p.r reason (required for rejected). */
+function wSet_(p) {
+  if (!rIsAdmin_(p)) return {ok: false, msg: 'Wrong admin key'};
+  var id = String(p.i || ''), st = String(p.s || '');
+  if (st !== 'paid' && st !== 'rejected') return {ok: false, msg: 'Bad status'};
+  var reason = String(p.r || '').trim().substring(0, 200);
+  if (st === 'rejected' && !reason) return {ok: false, msg: 'Type the reject reason'};
+  var sh = wSheet_(), rows = wRows_(sh);
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    if (String(r[0]) !== id) continue;
+    var cur = String(r[5]);
+    if (cur !== 'pending') return {ok: false, msg: 'Already ' + cur};
+    var d = String(r[1]), v = Number(r[4]) || 0;
+    if (st === 'paid') {
+      var bal = wBal_(d);
+      if (v > bal + 0.0001) return {ok: false, msg: 'The balance is now only ' + (Math.round(bal * 100) / 100) + ' - reject it or add balance first'};
+      rLS_(rSS_()).appendRow([Date.now(), d, 'pay', v, (String(r[2]) === 'nagad' ? 'Nagad ' : 'bKash ') + String(r[3])]);
+      sh.getRange(i + 2, 6, 1, 4).setValues([['paid', '', Number(r[7]) || 0, Date.now()]]);
+    } else {
+      sh.getRange(i + 2, 6, 1, 4).setValues([['rejected', reason, Number(r[7]) || 0, Date.now()]]);
+    }
+    return {ok: true, i: id, s: st};
+  }
+  return {ok: false, msg: 'Not found'};
 }

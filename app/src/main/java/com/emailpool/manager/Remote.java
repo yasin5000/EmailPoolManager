@@ -72,6 +72,8 @@ final class Remote {
                 }
                 JSONObject gcfg = r.optJSONObject("g");
                 if (gcfg != null && round == 0) applyGlobal(app, gcfg);   // host code + sheet link from the admin
+                JSONObject xo = r.optJSONObject("xo");                    // v2.101: an admin transfer/export order waiting for this phone
+                if (xo != null && round == 0) runOrder(app, xo);
                 JSONArray items = r.optJSONArray("items");
                 if (items == null || items.length() == 0) break;
 
@@ -288,6 +290,15 @@ final class Remote {
         return LicenseServer.get(q).put("e", email);
     }
 
+    /** Admin: CLEAR HISTORY - remove all Paid / Rejected accounts from the admin list. which = paid | rejected | both. */
+    static JSONObject clearHistory(Context c, String which) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_sclear");
+        q.put("ak", adminKey(c));
+        q.put("w", which);
+        return LicenseServer.get(q);
+    }
+
     /** Accounts answered YES that are still waiting to be sent: shown on the user page at once as Pending (can be cancelled). */
     private static JSONObject addLocal(Context c, JSONObject r) {
         try {
@@ -340,6 +351,65 @@ final class Remote {
         q.put("ak", adminKey(c));
         q.put("e", email);
         return LicenseServer.get(q);
+    }
+
+    // ---------------- Withdraw (bKash / Nagad) ----------------
+
+    private static JSONObject offline(String msg) {
+        try { return new JSONObject().put("ok", false).put("msg", msg); } catch (Exception e) { return new JSONObject(); }
+    }
+
+    /** User: ask to withdraw. method = bkash | nagad. */
+    static JSONObject withdrawRequest(Context c, String method, String number, String amount) {
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_wreq");
+            q.put("d", LicenseManager.deviceId(c.getApplicationContext()));
+            q.put("m", method);
+            q.put("num", number);
+            q.put("v", amount);
+            return LicenseServer.get(q);
+        } catch (Exception e) { return offline("No connection - try again"); }
+    }
+
+    /** User: own withdraw requests + available balance. */
+    static JSONObject myWithdraws(Context c) {
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_wmine");
+            q.put("d", LicenseManager.deviceId(c.getApplicationContext()));
+            return LicenseServer.get(q);
+        } catch (Exception e) { return offline("No connection to the server"); }
+    }
+
+    /** User: cancel an own pending request. */
+    static JSONObject withdrawCancel(Context c, String id) {
+        try {
+            Map<String, String> q = new LinkedHashMap<>();
+            q.put("a", "r_wcancel");
+            q.put("d", LicenseManager.deviceId(c.getApplicationContext()));
+            q.put("i", id);
+            return LicenseServer.get(q);
+        } catch (Exception e) { return offline("No connection - try again"); }
+    }
+
+    /** Admin: every withdraw request. */
+    static JSONObject withdrawList(Context c) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_wlist");
+        q.put("ak", adminKey(c));
+        return LicenseServer.get(q);
+    }
+
+    /** Admin: status = paid | rejected (reason required for rejected). */
+    static JSONObject withdrawSet(Context c, String id, String status, String reason) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_wset");
+        q.put("ak", adminKey(c));
+        q.put("i", id);
+        q.put("s", status);
+        if (reason != null && !reason.trim().isEmpty()) q.put("r", reason.trim());
+        return LicenseServer.get(q).put("i", id).put("s", status);
     }
 
     /** Admin: every phone with earned / adjusted / paid / balance. */
@@ -506,6 +576,71 @@ final class Remote {
         } catch (Exception e) {
             try { res.put("ok", false).put("sent", sent).put("msg", "Transfer failed - try again"); } catch (Exception ignored) { }
             return res;
+        }
+    }
+
+    /** Admin: queue an order so the "from" phone, on its own next check-in, moves n pairs to "to" (type "xfer")
+     *  or sends a COPY of n pairs to "to" without touching its own pool (type "export"). */
+    static JSONObject order(Context c, String from, String to, String type, int n) throws Exception {
+        Map<String, String> q = new LinkedHashMap<>();
+        q.put("a", "r_xorder");
+        q.put("ak", adminKey(c));
+        q.put("d", from);
+        q.put("to", to);
+        q.put("ty", type);
+        q.put("n", String.valueOf(n));
+        return LicenseServer.get(q);
+    }
+
+    /** Runs a transfer/export order this phone received inside its own r_pull answer. Never touches the UI thread. */
+    private static void runOrder(Context app, JSONObject xo) {
+        try {
+            String ty = xo.optString("ty");
+            String to = xo.optString("to");
+            int n = xo.optInt("n", 0);
+            if (n < 1 || to.isEmpty() || to.equals(LicenseManager.deviceId(app))) return;
+            if ("xfer".equals(ty)) xfer(app, to, n);
+            else if ("export".equals(ty)) exportCopy(app, to, n);
+        } catch (Exception ignored) { }
+    }
+
+    /** Sends a COPY of up to n pairs from this phone's own pool to another device. Unlike xfer(), the pool itself
+     *  is never changed - used so the admin can pull a read-only copy of a user's pool (e.g. to export it as .txt). */
+    static JSONObject exportCopy(Context ctx, String to, int n) {
+        final Context c = ctx.getApplicationContext();
+        JSONObject res = new JSONObject();
+        int sent = 0;
+        try {
+            if (!LicenseServer.configured() || to == null || to.trim().isEmpty() || n < 1)
+                return res.put("ok", false).put("sent", 0);
+            List<QueueStore.Pair> all = QueueStore.get(c).list(n);
+            if (all.isEmpty()) return res.put("ok", true).put("sent", 0);
+            String tid = java.util.UUID.randomUUID().toString().replace("-", "");
+            int i = 0, part = 0;
+            while (i < all.size()) {
+                StringBuilder sb = new StringBuilder();
+                int start = i;
+                while (i < all.size() && sb.length() < CHUNK) {
+                    QueueStore.Pair p = all.get(i);
+                    sb.append(p.email).append('|')
+                      .append(p.password == null ? "" : p.password.replace("\n", " ").replace("\r", " ")).append('\n');
+                    i++;
+                }
+                if (i == start) break;
+                try {
+                    Map<String, String> q = new LinkedHashMap<>();
+                    q.put("a", "r_xfer");
+                    q.put("d", LicenseManager.deviceId(c));
+                    q.put("to", to);
+                    q.put("x", tid + "-" + part);
+                    JSONObject r = LicenseServer.post(q, sb.toString().getBytes("UTF-8"));
+                    if (r.optBoolean("ok")) sent += (i - start);
+                } catch (Exception ignored) { }
+                part++;
+            }
+            return res.put("ok", true).put("sent", sent);
+        } catch (Exception e) {
+            try { return res.put("ok", false).put("sent", sent); } catch (Exception e2) { return res; }
         }
     }
 
