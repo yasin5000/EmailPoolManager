@@ -552,3 +552,44 @@ Deploy the new `server/Code.gs` (New version) and install the new APK.
 
 ## Language
 Settings (gear) → Language: English / Bangla. Saved on the phone.
+
+## v2.101 (READY + RESUME (READY))
+New floating buttons under RESUME: **READY** (with its own STOP) and **RESUME (READY)**.
+* **READY**: same as PLAY (opens Multiple App / Clone Master, clones the app chosen in Settings > Target app, e.g. Tigo, opens the clone, taps Google) but the email pool is NOT used:
+  nothing is copied, pasted or removed from the pool. On Google's "Choose an account" screen the account that Google shows is tapped and the normal screens
+  (I agree, Google services, Gender, reward, profile, bind) carry on from there.
+* **RESUME (READY)**: like RESUME (carries on from whatever screen is in front) but in READY mode, so it also needs no pool mail.
+* PLAY, RESUME and STOP switch READY mode off again, so the normal pool flow is unchanged.
+
+## v2.101b (APP button)
+Floating tool: **APP: Mako / Tigo / Niko** button (below RESUME (READY)). Tap to cycle the app that PLAY and READY clone and open (same value as Settings > Target app). Not while running (STOP first).
+
+## v2.101c (Gender: any button name)
+Gender screen: after tapping **Male** the service presses the button under it whatever it is called (Continue, Confirm, Next, Done, Submit, OK ...). If no known label is readable, it presses the topmost wide button below the Male row. Works for Mako (Continue), Tigo and Niko (Confirm).
+
+## v2.101d (Birthday screen, Tigo / Niko)
+When the **Birthday** screen (Year / Month / Day wheels + Confirm) appears, the service reads the wheels, drags them (slowly, checking the result and turning round if a drag went the wrong way)
+until **2000 - 01 - 01** is selected, then presses **Confirm**. If the numbers are not readable it drags the Year wheel blind once (16 rows) and presses Confirm.
+
+## v2.101e (Home screen of Tigo / Niko)
+The home screen is now recognised on Mako ("Start Random Call") and on Tigo / Niko (**Start** + **Free** with the bottom tab bar). On it the service closes the reward popup (if any) and taps the **profile**
+icon (rightmost tab, found in the tab bar, or by the Settings position 87.5 % / 90.2 %), then the normal profile scroll / Bind steps follow.
+
+## v2.101f (Tigo profile page)
+Tigo / Niko profile page ("Get Tokens", "Bind invitation code" visible without scrolling): if the Bind row is already fully on screen above the tab bar, the scroll step is skipped and the row is tapped at once.
+
+## v2.101g (Niko login screen)
+Niko's login screen (Google / More options / Terms checkbox) uses the same labels as Mako, so "Google" is tapped by label. If the label cannot be read, for Niko the tap goes ~9.7 % of the screen height above "More options" (where Niko's Google button is) instead of the fixed Mako position.
+
+## v2.101h (Niko Gender screen)
+Niko's Gender screen has Female / Male and an icon-only arrow button. After Male is tapped, the button under it is found even if it has no text and is not flagged clickable (any wide node below the Male row);
+if none can be read at all, for Niko the bottom-centre spot (85 % of the screen height) is tapped.
+
+## v2.101i (Niko Birthday / profile / home)
+* **Birthday** (Niko, icon-only arrow button): the Month / Day wheels are read at the same row as the Year wheel's selected row (their lower rows can be blank), then the lowest wide clickable button under the wheels is pressed (fallback: 86 % of the screen height for Niko).
+* **Profile page** (Niko: Tokens / Credits / Daily Bonus / Package / "Bind the invitation code" / App Settings): recognised, and the Bind row is found by either wording.
+* **Home** (Niko: heart tab + "Start" with a camera icon, no "Free"): recognised when Niko is the target app, then the profile tab (rightmost) is tapped.
+
+## v2.101j (Bind dialog of Tigo / Niko)
+Bind dialog ("Bind invitation code", box "Please enter the invitation code", button **Bind**): after the Mother code is pasted and verified, the button is pressed whether it is called Confirm (Mako) or Bind (Tigo / Niko).
+If the button is not readable, for Tigo / Niko the tap goes ~9 % of the screen height below the code box (so it also works with the keyboard open). RESUME recognises this dialog too.

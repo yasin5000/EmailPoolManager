@@ -44,6 +44,9 @@ public class OverlayService extends Service {
     /** Automation (I agree / Gender / Sign in / ...) works ONLY between PLAY and STOP, not merely while the floating tool is shown. */
     static volatile boolean autoOn;
     static volatile OverlayService instance;
+    /** READY mode: the clone flow runs WITHOUT the email pool. Whatever mail Google shows on the account chooser after "Google" is tapped is used;
+     *  nothing is copied / pasted from the pool and nothing is removed from it. Set by READY / READY RESUME, cleared by PLAY / RESUME / STOP. */
+    static volatile boolean readyMode;
 
     private static final String CHANNEL = "overlay";
     private static final int NOTIF_ID = 1;
@@ -61,7 +64,7 @@ public class OverlayService extends Service {
     private LinearLayout counterBox, gridBox;
     private GradientDrawable rootBg;
     private boolean collapsed;
-    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn, resumeBtn;
+    private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn, resumeBtn, appBtn, readyBtn, readyStopBtn, readyResumeBtn;
     private boolean playing;
     private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
     private Button repeatBtn, countYesBtn, countClearBtn;
@@ -74,7 +77,7 @@ public class OverlayService extends Service {
 
     /** Remembers that a job is running, so that after the phone killed this service and restarted it the job goes on by itself. */
     private void persistRun() {
-        try { prefs.edit().putBoolean("auto_run", playing || nextPending).apply(); } catch (Exception ignored) { }
+        try { prefs.edit().putBoolean("auto_run", (playing || nextPending) && !readyMode).apply(); } catch (Exception ignored) { }
     }
     /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
     private static final long WATCHDOG_MS = 10 * 60_000L;
@@ -286,13 +289,13 @@ public class OverlayService extends Service {
      *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
     static void autoCopyMail() {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.runAuto(false));
+        if (s != null && !readyMode) s.main.post(() -> s.runAuto(false));
     }
 
     /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
     static void autoCopyPass() {
         final OverlayService s = instance;
-        if (s != null) s.main.post(() -> s.runAuto(true));
+        if (s != null && !readyMode) s.main.post(() -> s.runAuto(true));
     }
 
     /** The tool's personal stock: the pair being worked on. It is taken from the pool WITHOUT removing it and is kept
@@ -330,6 +333,7 @@ public class OverlayService extends Service {
     }
 
     private boolean dropBlocked() {
+        if (readyMode) return true;                              // READY: no pool mail is involved, nothing to drop
         QueueStore.Pair blocked = stockPair();
         if (blocked != null) QueueStore.get(this).remove(blocked.email);
         prefs.edit().remove("stock_e").remove("stock_p").apply();
@@ -348,7 +352,7 @@ public class OverlayService extends Service {
         if (!licensed()) { a.errorResetFinished(); return; }
         if (a.progressScreenVisible()) { a.errorResetFinished(); return; }          // moved on to a normal screen: do not close the app
         // the blocked mail was already dropped by dropBlockedMail() (before TRY AGAIN was pressed)
-        if (QueueStore.get(this).peek() == null) {
+        if (!readyMode && QueueStore.get(this).peek() == null) {
             a.errorResetFinished();
             playing = false; autoOn = false; updatePlayState();
             return;
@@ -462,7 +466,7 @@ public class OverlayService extends Service {
     /** Called when the whole sign-in succeeded: now the pair leaves the pool and becomes "Pending" (YES / NO). */
     static void finishStock() {
         final OverlayService s = instance;
-        if (s != null) s.main.post(s::finishPairNow);
+        if (s != null && !readyMode) s.main.post(s::finishPairNow);
     }
 
     private void finishPairNow() {
@@ -624,6 +628,7 @@ public class OverlayService extends Service {
     private void doPlay() {
         if (!licensed() || debounced()) return;
         autoOn = true;                                          // from now on every screen handler is active
+        readyMode = false;
         reopenSame = false;
         cloneRetries = 0;
         nextPending = false; main.removeCallbacks(nextCycle);
@@ -634,17 +639,38 @@ public class OverlayService extends Service {
     }
 
     /** RESUME: carry on from whatever screen is in front now (nothing is closed or restarted). Works after a STOP, after an error stop and while running. */
-    private void doResume() {
+    private void doResume() { resumeCommon(false); }
+
+    /** READY RESUME: exactly like RESUME (carry on from whatever screen is in front) but in READY mode: no pool mail, the mail shown by Google is used. */
+    private void doReadyResume() { resumeCommon(true); }
+
+    /** READY: same as PLAY (open Multiple App / Clone Master, clone the target app from Settings, open the clone, tap Google) but the pool is NOT used. */
+    private void doReady() {
+        if (!licensed() || debounced()) return;
+        autoOn = true;
+        readyMode = true;
+        reopenSame = false;
+        cloneRetries = 0;
+        nextPending = false; main.removeCallbacks(nextCycle);
+        playing = true;
+        findTries = 0;
+        updatePlayState();
+        Toast.makeText(this, "READY: " + cloneApp() + " - the mail shown by Google will be used (pool not touched)", Toast.LENGTH_LONG).show();
+        findAndOpen();
+    }
+
+    private void resumeCommon(final boolean ready) {
         if (!licensed() || debounced()) return;
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) {
             Toast.makeText(this, "Turn on Email Pool in Accessibility first", Toast.LENGTH_LONG).show();
             return;
         }
-        if (stockPair() == null) return;                         // pool empty and nothing in stock (toast shown)
+        if (!ready && stockPair() == null) return;               // pool empty and nothing in stock (toast shown); READY does not need the pool
         main.removeCallbacks(findRetry); main.removeCallbacks(nextCycle); main.removeCallbacks(watchdog);
         hideForClose(false);
         nextPending = false;
+        readyMode = ready;
         autoOn = true;
         reopenSame = false;
         cloneRetries = 0;
@@ -668,9 +694,22 @@ public class OverlayService extends Service {
         }
     }
 
+    /** Cycles the target app (Mako, Tigo, Niko). Not while a job is running. */
+    private void doChangeApp() {
+        if (debounced()) return;
+        if (playing) { Toast.makeText(this, "Press STOP first", Toast.LENGTH_SHORT).show(); return; }
+        String[] t = Cfg.TARGETS;
+        int i = 0;
+        for (int k = 0; k < t.length; k++) if (t[k].equalsIgnoreCase(cloneApp())) i = k;
+        Cfg.setTargetApp(t[(i + 1) % t.length]);
+        appBtn.setText("APP: " + cloneApp());
+        Toast.makeText(this, "App: " + cloneApp(), Toast.LENGTH_SHORT).show();
+    }
+
     private void doStop() {
         if (debounced()) return;
         autoOn = false;                                         // every screen handler stops at once
+        readyMode = false;
         hideForClose(false);
         nextPending = false; main.removeCallbacks(nextCycle);   // also cancels a REPEAT that is waiting
         main.removeCallbacks(watchdog);
@@ -704,7 +743,7 @@ public class OverlayService extends Service {
         if (!nextPending || !repeatOn) return;                  // STOP / PLAY / repeat switched off while waiting
         nextPending = false;
         if (!licensed()) { autoOn = false; updatePlayState(); return; }
-        if (QueueStore.get(this).peek() == null) {
+        if (!readyMode && QueueStore.get(this).peek() == null) {
             autoOn = false; playing = false; updatePlayState();
             Toast.makeText(this, "Repeat stopped: the email pool is empty", Toast.LENGTH_LONG).show();
             return;
@@ -724,9 +763,15 @@ public class OverlayService extends Service {
     private void updatePlayState() {
         persistRun();
         if (playBtn == null) return;
-        playBtn.setText(playing ? "RUNNING" : "PLAY");
-        playBtn.setAlpha(playing ? 0.6f : 1f);
+        playBtn.setText(playing && !readyMode ? "RUNNING" : "PLAY");
+        playBtn.setAlpha(playing && !readyMode ? 0.6f : 1f);
         stopBtn.setAlpha(playing ? 1f : 0.45f);
+        if (appBtn != null) { appBtn.setText("APP: " + cloneApp()); appBtn.setAlpha(playing ? 0.45f : 1f); }
+        if (readyBtn != null) {
+            readyBtn.setText(playing && readyMode ? "RUNNING" : "READY");
+            readyBtn.setAlpha(playing && readyMode ? 0.6f : 1f);
+            readyStopBtn.setAlpha(playing ? 1f : 0.45f);
+        }
     }
 
     /** Finds the launcher app labelled "Multiple App" and opens it. */
@@ -770,7 +815,7 @@ public class OverlayService extends Service {
             }
             if (!ok) {
                 final EmailAccessibilityService a2 = EmailAccessibilityService.instance;
-                if (a2 != null && playing && autoOn && cloneRetries < MAX_CLONE_RETRIES && QueueStore.get(this).peek() != null) {
+                if (a2 != null && playing && autoOn && cloneRetries < MAX_CLONE_RETRIES && (readyMode || QueueStore.get(this).peek() != null)) {
                     cloneRetries++;                                // do not just stop: close the app (chosen Close method) and try the same account again
                     Toast.makeText(this, "Attempt failed - closing the app and trying again (" + cloneRetries + "/" + MAX_CLONE_RETRIES + ")", Toast.LENGTH_LONG).show();
                     reopenSame = a2.lastCloneNo > 0;
@@ -958,6 +1003,31 @@ public class OverlayService extends Service {
         resumeBtn.setLayoutParams(rp);
         rowResume.addView(resumeBtn);
 
+        // READY (no pool: uses the mail Google shows) + its own STOP, and RESUME for READY below it
+        LinearLayout rowReady = new LinearLayout(this);
+        rowReady.setOrientation(LinearLayout.HORIZONTAL);
+        readyBtn = makeButton("READY", 0xFF10B981, 0xFF059669, v -> doReady());
+        readyStopBtn = makeButton("STOP", 0xFFF59E0B, 0xFFD97706, v -> doStop());
+        rowReady.addView(readyBtn);
+        rowReady.addView(readyStopBtn);
+
+        LinearLayout rowReadyResume = new LinearLayout(this);
+        rowReadyResume.setOrientation(LinearLayout.HORIZONTAL);
+        readyResumeBtn = makeButton("RESUME\n(READY)", 0xFF14B8A6, 0xFF0F766E, v -> doReadyResume());
+        LinearLayout.LayoutParams rrp = (LinearLayout.LayoutParams) readyResumeBtn.getLayoutParams();
+        rrp.width = dp(134);                                  // same width as two buttons
+        readyResumeBtn.setLayoutParams(rrp);
+        rowReadyResume.addView(readyResumeBtn);
+
+        // APP: choose the app that PLAY / READY clone and open (same as Settings > Target app): Mako -> Tigo -> Niko
+        LinearLayout rowApp = new LinearLayout(this);
+        rowApp.setOrientation(LinearLayout.HORIZONTAL);
+        appBtn = makeButton("APP: " + cloneApp(), 0xFF6366F1, 0xFF4338CA, v -> doChangeApp());
+        LinearLayout.LayoutParams ap = (LinearLayout.LayoutParams) appBtn.getLayoutParams();
+        ap.width = dp(134);
+        appBtn.setLayoutParams(ap);
+        rowApp.addView(appBtn);
+
         statsView = new TextView(this);
         statsView.setTextColor(0xFFFFFFFF);
         statsView.setTextSize(10f);
@@ -1024,6 +1094,9 @@ public class OverlayService extends Service {
         grid.addView(row3);
         grid.addView(row4);
         grid.addView(rowResume);
+        grid.addView(rowReady);
+        grid.addView(rowReadyResume);
+        grid.addView(rowApp);
         grid.addView(row5);
         grid.addView(row6);
         grid.addView(row7);

@@ -605,7 +605,15 @@ public class EmailAccessibilityService extends AccessibilityService {
                 boolean byPos = loginScreen ? nowT - step5Since >= 3000 : (nowT - step5Since >= 12000 && byLabel(all, "Multiple", false).isEmpty());
                 if (byPos) {
                     android.util.DisplayMetrics dm = realDm();
-                    tapAt(dm.widthPixels * Cfg.pct("google_x"), dm.heightPixels * Cfg.pct("google_y"));
+                    float gy = dm.heightPixels * Cfg.pct("google_y");
+                    if ("Niko".equalsIgnoreCase(Cfg.targetApp())) {                  // Niko: the Google button sits ~9.7 % of the screen above "More options"
+                        for (AccessibilityNodeInfo mo : byLabel(all, "More options", false)) {
+                            android.graphics.Rect mr = new android.graphics.Rect();
+                            mo.getBoundsInScreen(mr);
+                            if (mr.width() > 0) { gy = mr.centerY() - dm.heightPixels * 0.097f; break; }
+                        }
+                    }
+                    tapAt(dm.widthPixels * Cfg.pct("google_x"), gy);
                     googleTaps++; step5Since = 0;
                     toast("Tapped Google (by position)");
                     startSigninWait();
@@ -656,7 +664,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
         if (!pastLogin) {                                                           // Mako home / profile on screen = signed in: from now on the app is NEVER closed before the code is bound
             boolean homeNow = false;
-            for (AccessibilityNodeInfo hn : byLabel(wn, "Start Random Call", false)) if (hn.isVisibleToUser()) { homeNow = true; break; }
+            homeNow = homeVisible(wn);
             if (homeNow || isProfileScreen(wn)) pastLogin = true;
         }
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
@@ -670,6 +678,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (Cfg.on("t_agree") && handleChooseAccount(now)) return;                                     // "Choose an account" (happens sometimes): tap the pending email's row
         if (Cfg.on("t_props") && handleStraySheet(now)) return;                   // "My Props" (or another unwanted) sheet in front: Back once
         if (handleReward(now)) return;                                            // Newbie Reward popup
+        if (Cfg.on("t_gender") && handleBirthday(now)) return;                                              // Birthday (Tigo / Niko): 2000-01-01 -> Confirm
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
     }
 
@@ -690,8 +699,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (a.size() < 3) return false;
             return !byLabel(a, "Google services", false).isEmpty() || !byLabel(a, "I agree", true).isEmpty()
                     || loadingVisible(a) || !byLabel(a, "Newbie Reward", false).isEmpty()
-                    || !byLabel(a, "Start Random Call", false).isEmpty() || isProfileScreen(a)
-                    || (!byLabel(a, "Male", true).isEmpty() && !byLabel(a, "Female", true).isEmpty());
+                    || homeVisible(a) || isProfileScreen(a)
+                    || (!byLabel(a, "Male", true).isEmpty() && !byLabel(a, "Female", true).isEmpty())
+                    || birthdayVisible(a);
         } catch (Exception e) { return false; }
     }
 
@@ -710,7 +720,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     void resetAuto() {
         OverlayService.restoreAfterDrag();
         sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
-        genderBusy = false;
+        genderBusy = false; genderStage = 0;
         lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
     }
 
@@ -727,8 +737,9 @@ public class EmailAccessibilityService extends AccessibilityService {
                 || googleErrorVisible(all);                                       // error screen is NOT a finished sign-in
         if (busy) { clearSince = 0; return; }
         boolean next = !byLabel(all, "I agree", true).isEmpty() || !byLabel(all, "Google services", false).isEmpty()
-                || !byLabel(all, "Newbie Reward", false).isEmpty() || !byLabel(all, "Start Random Call", false).isEmpty()
-                || (!byLabel(all, "Male", true).isEmpty() && !byLabel(all, "Female", true).isEmpty());
+                || !byLabel(all, "Newbie Reward", false).isEmpty() || homeVisible(all)
+                || (!byLabel(all, "Male", true).isEmpty() && !byLabel(all, "Female", true).isEmpty())
+                || birthdayVisible(all);
         if (clearSince == 0) clearSince = now;
         if (next || now - clearSince > FINISH_GRACE_MS) {
             sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;     // a sign-in worked: the error-retry budget is full again
@@ -877,7 +888,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         adminSince = 0; adminTries = 0; adminDropped = false;
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;
-        genderBusy = false; profileBusy = false; profileScrolled = false; alreadyBoundAt = 0; confirmMiss = 0;
+        genderBusy = false; genderStage = 0; profileBusy = false; profileScrolled = false; alreadyBoundAt = 0; confirmMiss = 0;
         rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0; lastProfileTap = 0; strayBacks = 0;
         bindRetryToken++;
         pastLogin = false;                                     // the screen checks work it out again from what is on screen
@@ -888,7 +899,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
         // 1) the Bind dialog is open: put the Mother code in (if it is not there yet) and press Confirm
         boolean bindDialog = !byLabel(all, "Cannot be bound", false).isEmpty()
-                || (bindFieldVisible(all) && !byLabel(all, "Confirm", true).isEmpty());
+                || (bindFieldVisible(all) && (!byLabel(all, "Confirm", true).isEmpty() || !byLabel(all, "Bind", true).isEmpty()));
         if (bindDialog) {
             pastLogin = true; profileScrolled = true; profileBusy = true;
             toast("Resume: Bind dialog is open - continuing");
@@ -1419,12 +1430,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         boolean onPass = !byLabel(all, "Show password", false).isEmpty()
                 && !byLabel(all, "Forgot password", false).isEmpty();
         if (!onPass) passShown = false;
-        else if (!passShown && Cfg.on("t_password")) {                                                    // password screen: COPY PASS, paste, NEXT once
+        else if (!passShown && !OverlayService.readyMode && Cfg.on("t_password")) {                                                    // password screen: COPY PASS, paste, NEXT once
             passShown = true;
             OverlayService.autoCopyPass();
             toast("Password screen: COPY PASS, then PASTE");
             return;
         }
+        if (OverlayService.readyMode) return;                                     // READY: the mail / password are never taken from the pool
         boolean on = isSigninScreen(all);
         if (!on) { signinShown = false; return; }                                 // screen left -> ready for the next one
         if (signinShown || !Cfg.on("t_signin")) return;                                                  // already clicked for this screen
@@ -1472,7 +1484,18 @@ public class EmailAccessibilityService extends AccessibilityService {
     private int rewardTry, profileTries;
     private long popupGoneAt, lastProfileTap, lastFilterBack;
 
-    /** Home screen ("Start Random Call"):
+    /** The home screen of the app: Mako ("Start Random Call"), Tigo / Niko ("Start" + "Free", with the bottom tab bar). */
+    private boolean homeVisible(java.util.List<AccessibilityNodeInfo> all) {
+        for (AccessibilityNodeInfo n : byLabel(all, "Start Random Call", false)) if (n.isVisibleToUser()) return true;
+        boolean start = false, free = false;
+        for (String l : new String[]{"Start", "Start Free"}) for (AccessibilityNodeInfo n : byLabel(all, l, true)) if (n.isVisibleToUser()) { start = true; break; }
+        if (!start) return false;
+        for (AccessibilityNodeInfo n : byLabel(all, "Free", true)) if (n.isVisibleToUser()) { free = true; break; }
+        return free || findProfileTab(all) != null || !byLabel(all, "Start Free", true).isEmpty()
+                || "Niko".equalsIgnoreCase(Cfg.targetApp());                       // Niko: "Start" (camera icon) alone
+    }
+
+    /** Home screen ("Start Random Call" on Mako, "Start / Free" on Tigo / Niko):
      *  - "7 Days Newbie Reward" popup shown  -> tap an EMPTY spot outside the popup until it is gone, then tap the profile icon.
      *  - no popup -> no waiting, tap NOTHING else, just the profile icon at once.
      *  The profile icon is tapped once per visit of the home screen (retried only if the home screen is still there). */
@@ -1484,7 +1507,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (popup && !Cfg.on("t_reward")) return true;         // reward-popup closing switched OFF in Settings: touch nothing
         if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
         boolean home = false;                                  // only a VISIBLE home label counts: a stale node while the profile page opens must not cause another tap
-        for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
+        home = homeVisible(all);
         if (profileBusy) {                                     // scrolling / binding on the profile page: nothing else touches the screen
             if (alreadyBoundSeen(all)) finishAlreadyBound();
             return true;
@@ -1616,7 +1639,9 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Mako profile page: "Sign in & Tasks", "My Settings", "Get Tokens" ... (no home-screen label, no popup). */
     private boolean isProfileScreen(java.util.List<AccessibilityNodeInfo> all) {
         return !byLabel(all, "My Settings", false).isEmpty() || !byLabel(all, "Sign in & Tasks", false).isEmpty()
-                || !byLabel(all, "Get Tokens", false).isEmpty();
+                || !byLabel(all, "Get Tokens", false).isEmpty()
+                || (!byLabel(all, "App Settings", false).isEmpty() && (!byLabel(all, "Daily Bonus", false).isEmpty() || !byLabel(all, "Package", true).isEmpty()))   // Niko / Tigo
+                || !byLabel(all, "Bind the invitation code", false).isEmpty();
     }
 
     /** What is on screen now (every visible text + its vertical position). Unchanged after a swipe = bottom reached. */
@@ -1642,6 +1667,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void profileSwipeStep() {
         try {
             if (pSwipes++ >= 15) { finishProfileScroll(); return; }
+            if (bindRowInView()) { finishProfileScroll(); return; }                              // Tigo / Niko: the Bind row is already on screen - no need to scroll
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
             android.graphics.Path path = new android.graphics.Path();
             path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_from"));       // start on the vertical list (not the sideways Sign-in row)
@@ -1655,6 +1681,27 @@ public class EmailAccessibilityService extends AccessibilityService {
                     }, null);
             if (!ok) postS(check, 600);
         } catch (Exception e) { finishProfileScroll(); }
+    }
+
+    /** The Bind row of the profile page: "Bind Invitation Code" (Mako, Tigo) / "Bind the invitation code" (Niko). */
+    private java.util.List<AccessibilityNodeInfo> bindRows(java.util.List<AccessibilityNodeInfo> all) {
+        java.util.List<AccessibilityNodeInfo> r = byLabel(all, "Bind Invitation Code", false);
+        r.addAll(byLabel(all, "Bind the invitation code", false));
+        return r;
+    }
+
+    /** "Bind invitation code" row fully visible above the bottom tab bar. */
+    private boolean bindRowInView() {
+        try {
+            android.util.DisplayMetrics dm = realDm();
+            android.graphics.Rect r = new android.graphics.Rect();
+            for (AccessibilityNodeInfo n : bindRows(allWindowNodes())) {
+                if (!n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(r);
+                if (r.top > dm.heightPixels * 0.2f && r.bottom < dm.heightPixels * 0.84f) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
     }
 
     private void profileSwipeCheck() {
@@ -1712,7 +1759,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
             if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
             boolean home = false;
-            for (AccessibilityNodeInfo hn : byLabel(all, "Start Random Call", false)) if (hn.isVisibleToUser()) { home = true; break; }
+            home = homeVisible(all);
             if (home) {                                        // back on Home: the normal chain (profile tap -> scroll -> Bind row -> paste -> Confirm) runs again
                 profileScrolled = false; profileTries = 0; lastProfileTap = 0; rewardSeen = false; rewardTry = 0; popupGoneAt = 0;
                 profileBusy = false;
@@ -1775,11 +1822,20 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             if (press >= 3) { OverlayService.missionFailed("Confirm did not work"); return; }
             AccessibilityNodeInfo cn = null;
-            for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { cn = n; break; }
+            for (String bl : new String[]{"Confirm", "Bind"})                      // Mako: Confirm; Tigo / Niko: Bind
+                if (cn == null) for (AccessibilityNodeInfo n : byLabel(all, bl, true)) if (n.isVisibleToUser()) { cn = n; break; }
             if (cn == null) {                                                     // button not readable yet: look again, never click blindly at once
                 if (++confirmMiss < 5) { postS(() -> tapBindConfirm(press), 700); return; }
                 android.util.DisplayMetrics dm = realDm();                        // really not readable: ONE tap by position
-                tapAt(dm.widthPixels * 0.50f, dm.heightPixels * 0.575f);
+                float by = dm.heightPixels * 0.575f;
+                if (!"Mako".equalsIgnoreCase(Cfg.targetApp())) {                  // Tigo / Niko: the Bind button is ~9 % of the screen below the code box (moves up when the keyboard is open)
+                    for (AccessibilityNodeInfo f : all) if (isField(f) && f.isVisibleToUser()) {
+                        android.graphics.Rect fr = new android.graphics.Rect();
+                        f.getBoundsInScreen(fr);
+                        if (fr.height() > 0) { by = fr.centerY() + dm.heightPixels * 0.09f; break; }
+                    }
+                }
+                tapAt(dm.widthPixels * 0.50f, by);
             } else {
                 // ONE well-aimed click per press. 1st / 3rd press: real touch on the button centre (Mako often ignores node clicks);
                 // 2nd press (only if the first did nothing): node click.
@@ -1820,7 +1876,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return;
             }
             AccessibilityNodeInfo row = null;
-            for (AccessibilityNodeInfo n : byLabel(all, "Bind Invitation Code", false)) if (n.isVisibleToUser()) { row = n; break; }
+            for (AccessibilityNodeInfo n : bindRows(all)) if (n.isVisibleToUser()) { row = n; break; }
             if (row == null || attempt >= 3 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
                 if (row == null || attempt >= 3) { OverlayService.missionFailed("Bind row did not open"); return; }   // never leave the profile page idle
                 profileBusy = false; return;
@@ -1896,22 +1952,180 @@ public class EmailAccessibilityService extends AccessibilityService {
         toast("Tapped profile");
     }
 
-    /** Mako "Gender" screen: Male/Female are shown first (no Continue yet); after Male is picked Continue appears. */
+    // ------------------------------------------------------------------ Birthday screen (Tigo / Niko): Year / Month / Day wheels -> 2000-01-01 -> Confirm
+
+    private static final int BDAY_YEAR = 2000, BDAY_MONTH = 1, BDAY_DAY = 1;
+    private long birthdayBusyUntil, birthdayConfirmAt;
+    private int birthdayDir = 1;            // 1: a finger drag DOWN lowers the value, -1: it raises it (found out by looking at the result)
+    private int birthdayLast = Integer.MIN_VALUE, birthdayStuck, birthdayBlind, birthdayConfirmTry;
+    private String birthdayLastCol = "";
+
+    private boolean birthdayVisible(java.util.List<AccessibilityNodeInfo> all) {
+        return !byLabel(all, "Birthday", true).isEmpty() && !byLabel(all, "Year", true).isEmpty()
+                && !byLabel(all, "Month", true).isEmpty() && !byLabel(all, "Day", true).isEmpty();
+    }
+
+    /** Reads one wheel column: {selected value, its centre y, row pitch} or null when no number is readable. The selected row is the middle one. */
+    private float[] readWheel(java.util.List<AccessibilityNodeInfo> all, AccessibilityNodeInfo header, String regex, float refY) {
+        android.util.DisplayMetrics dm = realDm();
+        android.graphics.Rect hr = new android.graphics.Rect(), r = new android.graphics.Rect();
+        header.getBoundsInScreen(hr);
+        java.util.List<float[]> rows = new java.util.ArrayList<>();
+        for (AccessibilityNodeInfo n : all) {
+            if (isField(n)) continue;
+            String t = null;
+            for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+                String x = c == null ? "" : c.toString().trim();
+                if (x.matches(regex)) { t = x; break; }
+            }
+            if (t == null) continue;
+            n.getBoundsInScreen(r);
+            if (r.width() <= 0 || r.top < hr.bottom || Math.abs(r.centerX() - hr.centerX()) > dm.widthPixels * 0.17f) continue;
+            rows.add(new float[]{Integer.parseInt(t), r.centerY()});
+        }
+        if (rows.isEmpty()) return null;
+        java.util.Collections.sort(rows, (a, b) -> Float.compare(a[1], b[1]));
+        float[] mid = rows.get(rows.size() / 2);
+        if (refY >= 0) {                                                        // other wheels: the row level with the Year wheel's selected row (a wheel may have blank rows below / above)
+            float bd = Float.MAX_VALUE;
+            for (float[] rw : rows) { float d = Math.abs(rw[1] - refY); if (d < bd) { bd = d; mid = rw; } }
+        }
+        float pitch = rows.size() >= 2 ? (rows.get(rows.size() - 1)[1] - rows.get(0)[1]) / (rows.size() - 1) : dm.heightPixels * 0.073f;
+        return new float[]{mid[0], mid[1], Math.max(pitch, dm.heightPixels * 0.03f)};
+    }
+
+    /** Drags the wheel in column x by {@code rows} rows (rows > 0: finger down). Slow, so the wheel does not fling past the target. */
+    private void wheelDrag(float x, float y, float rows, float pitch) {
+        android.graphics.Path p = new android.graphics.Path();
+        p.moveTo(x, y);
+        p.lineTo(x, y + rows * pitch);
+        long dur = 450 + (long) (Math.abs(rows) * 60);
+        dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(), null, null);
+        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.ms(dur + 900);
+    }
+
+    /** True while the Birthday screen is on: sets Year 2000, Month 01, Day 01 (whatever the wheels show first), then presses Confirm. */
+    private boolean handleBirthday(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return false;
+        if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
+        if (now < birthdayBusyUntil) return true;
+        android.util.DisplayMetrics dm = realDm();
+        String[] names = {"Year", "Month", "Day"};
+        String[] regex = {"(19|20)\\d\\d", "\\d{1,2}", "\\d{1,2}"};
+        int[] want = {BDAY_YEAR, BDAY_MONTH, BDAY_DAY};
+        boolean allOk = true;
+        float refY = -1f;
+        for (int i = 0; i < 3; i++) {
+            AccessibilityNodeInfo head = byLabel(all, names[i], true).get(0);
+            float[] w = readWheel(all, head, regex[i], refY);
+            if (i == 0 && w != null) refY = w[1];
+            android.graphics.Rect hr = new android.graphics.Rect();
+            head.getBoundsInScreen(hr);
+            if (w == null) {                                                   // numbers not readable: one blind drag on the Year wheel (16 rows), then Confirm
+                if (i == 0 && birthdayBlind < 1) {
+                    birthdayBlind++;
+                    wheelDrag(hr.centerX(), dm.heightPixels * 0.34f, 16 * (birthdayDir), dm.heightPixels * 0.0735f);
+                    toast("Birthday: year wheel not readable - dragging blind");
+                    return true;
+                }
+                continue;
+            }
+            int cur = (int) w[0];
+            if (cur == want[i]) { if (birthdayLastCol.equals(names[i])) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; } continue; }
+            allOk = false;
+            if (birthdayLastCol.equals(names[i]) && birthdayLast != Integer.MIN_VALUE) {      // look at what the last drag did
+                int moved = cur - birthdayLast;
+                int needed = want[i] - birthdayLast;
+                if (moved == 0) { if (++birthdayStuck >= 2) { birthdayDir = -birthdayDir; birthdayStuck = 0; } }
+                else if (Integer.signum(moved) != Integer.signum(needed)) birthdayDir = -birthdayDir;   // wrong way: turn round
+                else birthdayStuck = 0;
+            }
+            birthdayLast = cur; birthdayLastCol = names[i];
+            int diff = cur - want[i];                                           // > 0: the value must go DOWN
+            float rows = Math.min(Math.abs(diff), 9);
+            float dir = (diff > 0 ? 1 : -1) * birthdayDir;                      // finger down (+) lowers the value while birthdayDir == 1
+            wheelDrag(hr.centerX(), w[1], dir * rows, w[2]);
+            toast("Birthday: " + names[i] + " " + cur + " -> " + want[i]);
+            return true;
+        }
+        if (!allOk) return true;
+        if (now - birthdayConfirmAt < Cfg.ms(1800L)) return true;
+        birthdayConfirmAt = now;
+        AccessibilityNodeInfo btn = null;
+        for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
+        if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser()) { btn = n; break; }
+        if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Next", true)) if (n.isVisibleToUser()) { btn = n; break; }
+        if (btn == null) {                                                     // Niko: icon-only arrow button -> the lowest wide clickable node under the wheels
+            android.graphics.Rect br = new android.graphics.Rect();
+            int bestTop = -1;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isVisibleToUser() || !n.isClickable()) continue;
+                if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+                n.getBoundsInScreen(br);
+                if (br.width() < dm.widthPixels * 0.4f || br.top < dm.heightPixels * 0.6f || br.height() > dm.heightPixels * 0.2f) continue;
+                if (br.top > bestTop) { bestTop = br.top; btn = n; }
+            }
+        }
+        if (btn != null) { press(btn, birthdayConfirmTry++, 0); toast("Birthday 2000-01-01: Confirm"); }
+        else { tapAt(dm.widthPixels * 0.5f, dm.heightPixels * ("Niko".equalsIgnoreCase(Cfg.targetApp()) ? 0.86f : 0.55f)); toast("Birthday: Confirm (by position)"); }
+        return true;
+    }
+
+    private int genderStage, genderBlind;      // 0 = Male not tapped yet on this visit of the Gender screen, 1 = Male tapped: now the confirm button
+
+    /** The button under Male / Female, whatever it is called (Continue, Confirm, Next, Done, Submit, OK ...). If no known label is readable,
+     *  the topmost wide visible button below the Male row is used (so Mako, Tigo, Niko and any other wording all work). */
+    private AccessibilityNodeInfo findGenderButton(java.util.List<AccessibilityNodeInfo> all, AccessibilityNodeInfo male) {
+        for (String l : new String[]{"Continue", "Confirm", "Next", "Done", "Submit", "OK", "Save", "Proceed"}) {
+            for (AccessibilityNodeInfo n : byLabel(all, l, true)) if (n.isVisibleToUser()) return n;
+        }
+        android.util.DisplayMetrics dm = realDm();
+        android.graphics.Rect mr = new android.graphics.Rect(), r = new android.graphics.Rect();
+        male.getBoundsInScreen(mr);
+        AccessibilityNodeInfo best = null;
+        for (int pass = 0; pass < 2 && best == null; pass++) {                  // pass 0: clickable nodes; pass 1: any wide node (an icon-only arrow button may not be flagged clickable)
+            int bestTop = Integer.MAX_VALUE;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isVisibleToUser() || (pass == 0 && !n.isClickable())) continue;
+                if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+                n.getBoundsInScreen(r);
+                if (r.width() < dm.widthPixels * 0.4f || r.top <= mr.bottom || r.height() > dm.heightPixels * 0.25f || r.height() < dm.heightPixels * 0.03f) continue;
+                if (r.top < bestTop) { bestTop = r.top; best = n; }
+            }
+        }
+        return best;
+    }
+
+    /** "Gender" screen (Mako: Male/Female then Continue appears; Tigo/Niko: Male/Female + Confirm): tap Male, then the button under it, whatever its name. */
     private boolean handleGender(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return false;
         java.util.List<AccessibilityNodeInfo> male = byLabel(all, "Male", true);     // exact: never matches "Female"
         java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
-        if (male.isEmpty() || female.isEmpty()) return false;
+        if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
         if (now - lastGenderTap < Cfg.ms(1500L)) return true;
         lastGenderTap = now;
-        java.util.List<AccessibilityNodeInfo> cont = byLabel(all, "Continue", true);
-        if (!cont.isEmpty()) {
-            press(cont.get(0), genderTry++, 0);
-            toast("Gender screen: Continue");
-        } else {
+        if (genderStage == 0) {
             press(male.get(0), genderTry++, 110);                      // 3rd try taps the avatar above the label
+            genderStage = 1;
+            toast("Gender screen: Male selected");
+            return true;
+        }
+        AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
+        if (btn != null) {
+            press(btn, genderTry++, 0);
+            toast("Gender screen: pressed the button");
+        } else {
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp()) && genderBlind++ >= 1) {                // Niko: arrow button without any readable node -> tap its usual spot (bottom centre)
+                android.util.DisplayMetrics dm = realDm();
+                tapAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.85f);
+                toast("Gender screen: arrow button (by position)");
+                return true;
+            }
+            press(male.get(0), genderTry++, 110);                      // no button yet (Mako shows it only after Male): tap Male again
             toast("Gender screen: Male selected");
         }
         return true;
@@ -2065,7 +2279,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** The account row (an email-looking label, never "Add another account"). Prefers the pool's pending email if its
      *  text is on screen, otherwise the first account row found - the chooser normally lists just the one account. */
     private AccessibilityNodeInfo findAccountRow(java.util.List<AccessibilityNodeInfo> all) {
-        String want = norm(QueueStore.lastEmail);
+        String want = OverlayService.readyMode ? "" : norm(QueueStore.lastEmail);   // READY: no pool mail, take the account Google shows
         AccessibilityNodeInfo fallback = null;
         for (AccessibilityNodeInfo n : all) {
             if (isField(n)) continue;
