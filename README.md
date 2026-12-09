@@ -612,3 +612,13 @@ Multiple App's clone list is no longer assumed to have the app at the bottom:
 * the highest existing clone number is taken from the whole list (scanned while scrolling down);
 * the NEW clone is the one with a higher number wherever it is on screen (top, middle, bottom); if it is not visible the list is scrolled down to the bottom and then back up to the top, and looked at again;
 * re-opening the SAME clone, and the app row in the search results, are searched the same way (down, then up).
+
+## v2.105 (Niko "Sensitive Content" popup)
+Niko home screen can show a "Sensitive Content" popup (Keep Safe Search On / Continue) that blocks the profile tab. It is now treated like the other unwanted sheets: **Back is pressed once** (again after 2 s if it is still there, 3 times at most; then its Continue button is pressed), then the profile tab is tapped and the usual chain runs (Bind row -> code -> Bind -> mission done -> with REPEAT ON the next account starts).
+The profile-tab retry also has one more spot a little further left (Niko's icon).
+
+## v2.106 (floating tool hidden while "I agree" is tapped)
+Google's "I agree" could not be tapped while the floating tool was drawn over the screen (the tool is tall now). For the tap the tool is made fully invisible and touch-through, and it comes back ~2 s later.
+
+## v2.107 (floating tool hidden during Bind)
+While the Bind row is tapped, the code is pasted and Bind / Confirm is pressed, the floating tool is invisible and touch-through. It is shown again when the mission is done, fails (retry), the code is missing, or STOP is pressed (and automatically after 2 minutes at the latest).

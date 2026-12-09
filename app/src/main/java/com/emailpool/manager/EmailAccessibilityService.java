@@ -1634,6 +1634,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             {"My Props", "Match Tickets"},
             {"My Props", "Video Ticket"},
             {"My Props", "Chat Ticket"},
+            {"Sensitive Content", "Keep Safe Search"},          // Niko home: "Sensitive Content" popup (Keep Safe Search On / Continue)
     };
 
     private boolean strayVisible(java.util.List<AccessibilityNodeInfo> all) {
@@ -1656,10 +1657,18 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3 || !strayVisible(all)) { strayBacks = 0; return false; }
         profileTries = 0; lastProfileTap = now;                // let it close before the profile tap
         if (now - lastStrayBack < Cfg.ms(2000L)) return true;
-        if (strayBacks >= 3) return false;                     // Back does not close it: do not loop, let the other steps try
+        if (strayBacks >= 3) {                                 // Back does not close it: "Sensitive Content" popup -> press its Continue button; else let the other steps try
+            for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser() && !byLabel(all, "Sensitive Content", false).isEmpty()) {
+                lastStrayBack = now;
+                clickNode(n);
+                toast("Sensitive Content popup: pressed Continue");
+                return true;
+            }
+            return false;
+        }
         lastStrayBack = now; strayBacks++;
         performGlobalAction(GLOBAL_ACTION_BACK);
-        toast("Props sheet in front: pressed Back");
+        toast("Popup / sheet in front: pressed Back");
         return true;
     }
 
@@ -1863,17 +1872,22 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     /** Bind dialog is open: tap its input box and put the saved MOTHER code in it (same as the floating MOTHER CODE button). Confirm is NOT pressed. */
+    /** While the Bind row / dialog / button are worked on, the floating tool is invisible and touch-through (the Bind dialog, like Google's "I agree",
+     *  does not react to touches while another app's window is drawn over the screen). Shown again when the mission is done / failed / stopped. */
+    private void bindHide() { if (!OverlayService.isHidden()) OverlayService.hideForClose(true); }
+
     private void fillBindCode(int attempt) {
+        bindHide();
         if (alreadyBoundSeen(null)) { finishAlreadyBound(); return; }
         final String code = Codes.mother(this);
-        if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; return; }
+        if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; OverlayService.hideForClose(false); return; }
         focusEmailField();                                     // taps the only text box (node click + real tap)
         postS(() -> {
             try { pasteIntoFocused(code); } catch (Exception ignored) { }
             postS(() -> {
                 boolean ok = fieldHasText(code);
                 if (!ok && attempt < 8) fillBindCode(attempt + 1);
-                else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else profileBusy = false; }
+                else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else { profileBusy = false; OverlayService.hideForClose(false); } }
                 else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
             }, 500);
         }, 600);
@@ -1883,6 +1897,7 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  "already bound" = bound. Confirm is pressed again only if the dialog is still there ~14 s after the press (max 3 presses). */
     private int confirmMiss;
     private void tapBindConfirm(int press) {
+        bindHide();
         final int token = bindRetryToken;
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
@@ -1942,6 +1957,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */
     private void tapBindInvitation(int attempt) {
+        bindHide();
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
             if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
@@ -2015,7 +2031,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             x = r.centerX(); y = r.centerY();
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
-            float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}};
+            float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
             float[] sp = spots[attempt % spots.length];
             x = W * sp[0]; y = H * sp[1];
         }
@@ -2281,6 +2297,16 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!ok) after.run();
     }
 
+    /** Google's "I agree" ignores / blocks touches while another app's window (our floating tool) is drawn over the screen. So the tool is made fully invisible and
+     *  touch-through for the tap and shown again ~2 s later (hideForClose also has its own safety restore). */
+    private void pressAgreeHidden(final int tryNo) {
+        OverlayService.hideForClose(true);
+        postS(() -> {
+            pressAgree(tryNo);
+            postS(() -> OverlayService.hideForClose(false), 1800);
+        }, 300);
+    }
+
     /** ONE tap on "I agree". Even tries: node click; odd tries: real touch on the button centre. No follow-up tap here:
      *  handleAgree() watches what happens (loading / screen gone) and only taps again if the screen clearly did not react. */
     private void pressAgree(int attempt) {
@@ -2390,10 +2416,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         postS(() -> {
             try {
                 final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
-                if (blocker == null) { pressAgree(tryNo); return; }
+                if (blocker == null) { pressAgreeHidden(tryNo); return; }
                 toast("Dragging the floating bubble away");
-                dragAway(blocker, () -> pressAgree(tryNo));
-            } catch (Exception e) { pressAgree(tryNo); }
+                dragAway(blocker, () -> pressAgreeHidden(tryNo));
+            } catch (Exception e) { pressAgreeHidden(tryNo); }
         }, wait);
         return true;
     }

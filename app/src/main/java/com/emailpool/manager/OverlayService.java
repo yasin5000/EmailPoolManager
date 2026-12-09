@@ -402,6 +402,7 @@ public class OverlayService extends Service {
         if (s == null) { autoOn = false; return; }
         s.main.post(() -> {
             EmailAccessibilityService a = EmailAccessibilityService.instance;
+            hideForClose(false);                                // the tool was hidden during Bind: show it again
             s.main.removeCallbacks(s.findRetry);
             s.main.removeCallbacks(s.watchdog);
             if (a != null) { a.cancelFind(); a.resetAuto(); }
@@ -436,6 +437,7 @@ public class OverlayService extends Service {
         final OverlayService s = instance;
         if (s != null) s.main.post(() -> {
             EmailAccessibilityService a = EmailAccessibilityService.instance;
+            hideForClose(false);
             if (a != null && a.pastLogin) { a.retryBind(why); return; }   // signed in: never close the app before the code is bound
             s.restartCycle(why);
         });
@@ -1154,6 +1156,7 @@ public class OverlayService extends Service {
 
     private int dragOrigY = -1;
     private boolean closeHidden;                 // true while hideForClose(true) is active
+    static boolean isHidden() { final OverlayService s = instance; return s != null && s.closeHidden; }
     private long passUntil, passSince;
     private final Runnable passRestore = new Runnable() {
         @Override public void run() {
