@@ -683,3 +683,10 @@ deadline passes at step 5+ and Google was already tapped (or a Google / Mako log
 ## v2.120 (fix of v2.119: no false "Screen is already further on" inside Multiple App)
 The v2.119 shortcut treated Multiple App's own list screen as a later screen and ended the clone step at once, so nothing was cloned or opened.
 Now the shortcut only fires when the front app is NOT the clone app (Multiple App / Clone Master) and a known later screen is seen 3 ticks in a row; the idle "Mako login -> Google" start also never runs inside the clone app's own screens. If the clone app's package is not known the shortcut stays off.
+
+## v2.121 (Gender: tap the Male avatar picture)
+On the Gender screen the app only reacts to a tap on the avatar picture / man icon, not on the word "Male". The service now taps the **Male avatar picture** (found above the label, else by position) with a real touch; retries alternate: avatar -> man icon -> avatar node click -> label.
+
+## v2.122 (Home -> profile icon on Niko / Tigo)
+* The profile tab is now also found by its name (Me / Profile / Mine / My / Account) and tab slots up to 36 % of the screen width are accepted (3-tab bars of Niko / Tigo).
+* Niko / Tigo tap spots now cover the 3-tab (~83 %) and 4-tab (~87.5 %) positions at several heights. Each tap round uses the next 6 spots, so after the rest the retries try different places instead of repeating the same ones.

@@ -979,7 +979,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;
         genderBusy = false; genderStage = 0; profileBusy = false; profileScrolled = false; alreadyBoundAt = 0; confirmMiss = 0;
-        rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0; lastProfileTap = 0; profileTapAt = 0; strayBacks = 0;
+        rewardSeen = false; rewardTry = 0; profileTries = 0; profileRound = 0; popupGoneAt = 0; lastProfileTap = 0; profileTapAt = 0; strayBacks = 0;
         bindRetryToken++;
         pastLogin = false;                                     // the screen checks work it out again from what is on screen
 
@@ -1577,7 +1577,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     // ---- Mako home screen: (optional) Newbie Reward popup -> tap EMPTY area -> then ALWAYS the profile icon (bottom-right)
     private boolean rewardSeen;            // popup was shown during this visit of the home screen
-    private int rewardTry, profileTries;
+    private int rewardTry, profileTries, profileRound;
     private long popupGoneAt, lastProfileTap, lastFilterBack, profileTapAt;
 
     /** Package of the clone app (Multiple App / Clone Master): its own screens are never the app's home screen. */
@@ -1685,7 +1685,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (now - popupGoneAt < Cfg.ms(120L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
         if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
-            if (now - lastProfileTap > 3000) profileTries = 0;
+            if (now - lastProfileTap > 3000) { profileTries = 0; profileRound++; }
             return true;
         }
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
@@ -2078,6 +2078,13 @@ public class EmailAccessibilityService extends AccessibilityService {
     private AccessibilityNodeInfo findProfileTab(java.util.List<AccessibilityNodeInfo> all) {
         android.util.DisplayMetrics dm = realDm();
         android.graphics.Rect r = new android.graphics.Rect();
+        for (String l : new String[]{"Me", "Profile", "Mine", "My", "Account", "Person"}) {          // tab named by text / description (Niko, Tigo ...)
+            for (AccessibilityNodeInfo n : byLabel(all, l, true)) {
+                if (!n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(r);
+                if (r.width() > 0 && r.centerY() > dm.heightPixels * 0.80f && r.centerX() > dm.widthPixels * 0.55f) return n;
+            }
+        }
         AccessibilityNodeInfo best = null;
         for (int pass = 0; pass < 2 && best == null; pass++) {
             int bestX = -1;
@@ -2087,7 +2094,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
                 n.getBoundsInScreen(r);
                 if (r.centerY() < dm.heightPixels * 0.84f || r.centerY() > dm.heightPixels * 0.975f) continue;   // tab bar band only
-                if (r.width() <= 0 || r.width() > dm.widthPixels * 0.30f) continue;
+                if (r.width() <= 0 || r.width() > dm.widthPixels * 0.36f) continue;                           // 3-tab bars (Niko / Tigo) have wider slots
                 if (r.height() <= 0 || r.height() > dm.heightPixels * 0.12f) continue;
                 if (r.centerX() > bestX) { bestX = r.centerX(); best = n; }
             }
@@ -2110,11 +2117,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
-            if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: its own spot first, then the neighbours
-                spots = new float[][]{{px - 0.035f, py + 0.008f}, {px, py}, {px - 0.015f, py - 0.012f}, {px - 0.05f, py + 0.015f}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}};
-            if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: the person icon sits far right (~93 % across, ~89.5 % down), further out than Mako's
-                spots = new float[][]{{0.93f, 0.895f}, {0.915f, 0.895f}, {0.945f, 0.905f}, {0.93f, 0.915f}, {0.90f, 0.89f}, {0.875f, 0.902f}};
-            float[] sp = spots[attempt % spots.length];
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: its own spot first; 3-tab bar (~83 %) and 4-tab bar (~87.5 %), a few heights, then the rest
+                spots = new float[][]{{0.84f, 0.898f}, {0.875f, 0.902f}, {0.833f, 0.895f}, {0.90f, 0.90f}, {0.86f, 0.885f}, {0.93f, 0.895f},
+                                      {0.875f, 0.915f}, {0.833f, 0.915f}, {0.93f, 0.915f}, {0.80f, 0.90f}, {0.875f, 0.88f}, {0.95f, 0.90f}};
+            if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: far-right spots first, then the 3-tab / 4-tab positions and other heights
+                spots = new float[][]{{0.93f, 0.895f}, {0.875f, 0.902f}, {0.833f, 0.895f}, {0.90f, 0.89f}, {0.945f, 0.905f}, {0.915f, 0.895f},
+                                      {0.875f, 0.915f}, {0.833f, 0.915f}, {0.93f, 0.915f}, {0.86f, 0.885f}, {0.875f, 0.88f}, {0.95f, 0.90f}};
+            float[] sp = spots[(attempt + profileRound * 6) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }
         android.graphics.Path path = new android.graphics.Path();
@@ -2288,6 +2297,35 @@ public class EmailAccessibilityService extends AccessibilityService {
         return best;
     }
 
+    /** Select Male by tapping the AVATAR picture above the label (the app only reacts to a tap on the picture / the man icon, not on the text).
+     *  Attempt 0: real tap on the avatar centre; 1: real tap on the man icon between avatar and label; 2: click the avatar node (if readable);
+     *  3: real tap on the label itself.  The avatar is found as the visible node right above the Male label (same column), else by position. */
+    private void pressMale(java.util.List<AccessibilityNodeInfo> all, AccessibilityNodeInfo male, int attempt) {
+        android.util.DisplayMetrics dm = realDm();
+        android.graphics.Rect mr = new android.graphics.Rect(), r = new android.graphics.Rect();
+        male.getBoundsInScreen(mr);
+        AccessibilityNodeInfo avatar = null; int bestBottom = Integer.MIN_VALUE;
+        for (AccessibilityNodeInfo n : all) {
+            if (n == male || !n.isVisibleToUser()) continue;
+            if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+            n.getBoundsInScreen(r);
+            if (r.width() < dm.widthPixels * 0.12f || r.width() > dm.widthPixels * 0.45f) continue;          // avatar-sized
+            if (Math.abs(r.width() - r.height()) > r.width() * 0.35f) continue;                              // roughly round / square
+            if (r.bottom > mr.top + 4 || r.bottom < mr.top - dm.heightPixels * 0.25f) continue;              // directly above the label
+            if (Math.abs(r.centerX() - mr.centerX()) > dm.widthPixels * 0.12f) continue;                     // same column
+            if (r.bottom > bestBottom) { bestBottom = r.bottom; avatar = n; }
+        }
+        float ax, ay;
+        if (avatar != null) { avatar.getBoundsInScreen(r); ax = r.centerX(); ay = r.centerY(); }
+        else { ax = mr.centerX(); ay = mr.centerY() - dm.widthPixels * 0.33f; }                              // avatar centre is ~1/3 of the screen width above the label
+        switch (attempt % 4) {
+            case 0: tapAt(ax, ay); break;
+            case 1: tapAt(mr.centerX(), mr.centerY() - dm.widthPixels * 0.08f); break;                       // the man icon just above the word "Male"
+            case 2: if (avatar != null) clickNode(avatar); else tapAt(ax, ay + dm.widthPixels * 0.03f); break;
+            default: tapAt(mr.centerX(), mr.centerY());
+        }
+    }
+
     /** "Gender" screen (Mako: Male/Female then Continue appears; Tigo/Niko: Male/Female + Confirm): tap Male, then the button under it, whatever its name. */
     private boolean handleGender(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
@@ -2304,7 +2342,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final int sel = genderSelection(all, male.get(0), female.get(0));
         if (genderStage == 1 && ((btn != null && !btn.isEnabled()) || sel < 0)) genderStage = 0;       // Male did not register (button still grey / Female is the selected one): select it again
         if (genderStage == 0 || genderStage == 2) {
-            press(male.get(0), genderTry++, 110);                      // 3rd try taps the avatar above the label
+            pressMale(all, male.get(0), genderTry++);                  // taps the avatar picture / man icon
             genderStage = 1; genderMaleTaps = 1;
             toast("Gender screen: Male tapped");
             return true;
@@ -2312,7 +2350,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         // Male was tapped. Be SURE before Confirm: the app shows it (selected node / enabled button) or Male is tapped once more.
         if (sel <= 0 && genderMaleTaps < 2 && !(btn != null && btn.isEnabled() && sel == 1)) {
             genderMaleTaps++;
-            press(male.get(0), genderTry++, 110);
+            pressMale(all, male.get(0), genderTry++);
             toast("Gender screen: Male tapped again (making sure)");
             return true;
         }
@@ -2330,7 +2368,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 toast("Gender screen: arrow button (by position)");
                 return true;
             }
-            press(male.get(0), genderTry++, 110);                      // no button yet (Mako shows it only after Male): tap Male again
+            pressMale(all, male.get(0), genderTry++);                  // no button yet (Mako shows it only after Male): tap Male again
             toast("Gender screen: Male selected");
         }
         return true;
