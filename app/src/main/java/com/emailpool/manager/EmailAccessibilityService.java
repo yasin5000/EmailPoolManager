@@ -1886,9 +1886,22 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private boolean alreadyBoundSeen(java.util.List<AccessibilityNodeInfo> all) {
         if (alreadyBoundAt != 0 && System.currentTimeMillis() - alreadyBoundAt < 8000) return true;
-        try { if (all != null) for (AccessibilityNodeInfo n : all) if (!isField(n) && labelIs(n, "already bound", false)) return true; }
-        catch (Exception ignored) { }
+        try {
+            if (all != null) for (AccessibilityNodeInfo n : all) {
+                if (isField(n)) continue;
+                if (isAlreadyBoundText(norm(n.getText())) || isAlreadyBoundText(norm(n.getContentDescription()))) return true;
+            }
+        } catch (Exception ignored) { }
         return false;
+    }
+
+    /** Any wording of "this account already bound the invitation code" (Mako: "The user has already bound the invitation code"; Niko / Tigo word it differently). */
+    private static boolean isAlreadyBoundText(String t) {
+        if (t == null || t.isEmpty() || t.length() > 200) return false;
+        return t.contains("already bound") || t.contains("already bind") || t.contains("already been bound") || t.contains("been bound")
+                || t.contains("has bound") || t.contains("have bound") || t.contains("already used") || t.contains("already filled")
+                || t.matches(".*already.*(invit|bound|bind).*") || t.matches(".*(invit|bound|bind).*already.*")
+                || t.matches(".*(repeat|duplicate).*(bind|bound).*");
     }
 
     /** Message seen: stop touching the screen, count the mission as finished (REPEAT then starts the next account). */
@@ -2155,9 +2168,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
-            if ("Niko".equalsIgnoreCase(Cfg.targetApp()) || "Tigo".equalsIgnoreCase(Cfg.targetApp()))   // Niko / Tigo: 4-tab bar (play / globe / chat / person); person icon measured at ~86.5 % across, ~89.9 % down
+            if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: 4-tab bar (play / globe / chat / person); person icon measured at ~86.5 % across, ~89.9 % down
                 spots = new float[][]{{0.866f, 0.899f}, {0.875f, 0.902f}, {0.866f, 0.888f}, {0.866f, 0.91f}, {0.853f, 0.899f}, {0.88f, 0.895f},
                                       {0.84f, 0.899f}, {0.90f, 0.899f}, {0.866f, 0.877f}, {0.866f, 0.92f}, {0.93f, 0.895f}, {0.833f, 0.89f}};
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: bar layout not measured -> sweep the rightmost slot of a 3 / 4 / 5-tab bar at several heights (also low bars with gesture navigation)
+                spots = new float[][]{{0.875f, 0.93f}, {0.90f, 0.93f}, {0.875f, 0.91f}, {0.90f, 0.945f}, {0.833f, 0.93f}, {0.93f, 0.93f},
+                                      {0.875f, 0.95f}, {0.90f, 0.91f}, {0.875f, 0.895f}, {0.833f, 0.91f}, {0.90f, 0.96f}, {0.93f, 0.945f},
+                                      {0.866f, 0.899f}, {0.833f, 0.95f}, {0.875f, 0.97f}, {0.95f, 0.92f}, {0.90f, 0.895f}, {0.80f, 0.93f}};
             float[] sp = spots[(attempt + profileRound * 6) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }
@@ -2173,7 +2190,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private static final int BDAY_YEAR = 2000, BDAY_MONTH = 1, BDAY_DAY = 1;
     private long birthdayBusyUntil, birthdayConfirmAt;
     private int birthdayDir = 1;            // 1: a finger drag DOWN lowers the value, -1: it raises it (found out by looking at the result)
-    private int birthdayLast = Integer.MIN_VALUE, birthdayStuck, birthdayBlind, birthdayConfirmTry;
+    private int birthdayLast = Integer.MIN_VALUE, birthdayStuck, birthdayBlind, birthdayConfirmTry, birthdayDrags;
     private String birthdayLastCol = "";
 
     private boolean birthdayVisible(java.util.List<AccessibilityNodeInfo> all) {
@@ -2225,7 +2242,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean handleBirthday(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return false;
-        if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
+        if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDrags = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
         if (now < birthdayBusyUntil) return true;
         android.util.DisplayMetrics dm = realDm();
         String[] names = {"Year", "Month", "Day"};
@@ -2262,30 +2279,47 @@ public class EmailAccessibilityService extends AccessibilityService {
             int diff = cur - want[i];                                           // > 0: the value must go DOWN
             float rows = Math.min(Math.abs(diff), 9);
             float dir = (diff > 0 ? 1 : -1) * birthdayDir;                      // finger down (+) lowers the value while birthdayDir == 1
+            birthdayDrags++;
             wheelDrag(hr.centerX(), w[1], dir * rows, w[2]);
             toast("Birthday: " + names[i] + " " + cur + " -> " + want[i]);
             return true;
         }
-        if (!allOk) return true;
+        if (!allOk && birthdayDrags < 12) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
         if (now - birthdayConfirmAt < Cfg.ms(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
         AccessibilityNodeInfo btn = null;
         for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
         if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser()) { btn = n; break; }
         if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Next", true)) if (n.isVisibleToUser()) { btn = n; break; }
-        if (btn == null) {                                                     // Niko: icon-only arrow button -> the lowest wide clickable node under the wheels
+        if (btn == null) {                                                     // Niko: icon-only arrow button -> the lowest wide node under the wheels (clickable ones first)
             android.graphics.Rect br = new android.graphics.Rect();
-            int bestTop = -1;
-            for (AccessibilityNodeInfo n : all) {
-                if (!n.isVisibleToUser() || !n.isClickable()) continue;
-                if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
-                n.getBoundsInScreen(br);
-                if (br.width() < dm.widthPixels * 0.4f || br.top < dm.heightPixels * 0.6f || br.height() > dm.heightPixels * 0.2f) continue;
-                if (br.top > bestTop) { bestTop = br.top; btn = n; }
+            for (int pass = 0; pass < 2 && btn == null; pass++) {
+                int bestTop = -1;
+                for (AccessibilityNodeInfo n : all) {
+                    if (!n.isVisibleToUser() || (pass == 0 && !n.isClickable())) continue;
+                    if ("com.android.systemui".contentEquals(String.valueOf(n.getPackageName()))) continue;
+                    n.getBoundsInScreen(br);
+                    if (br.width() < dm.widthPixels * 0.4f || br.width() > dm.widthPixels * 0.95f || br.top < dm.heightPixels * 0.6f || br.height() > dm.heightPixels * 0.2f) continue;
+                    if (br.top > bestTop) { bestTop = br.top; btn = n; }
+                }
             }
         }
-        if (btn != null) { press(btn, birthdayConfirmTry++, 0); toast("Birthday 2000-01-01: Confirm"); }
-        else { tapAt(dm.widthPixels * 0.5f, dm.heightPixels * ("Niko".equalsIgnoreCase(Cfg.targetApp()) ? 0.86f : 0.55f)); toast("Birthday: Confirm (by position)"); }
+        // Press, a different way every time until the screen is gone: node click, REAL tap on the node centre, then real taps by position
+        // (the arrow button of Niko: centre of the screen, ~84.8 % down, i.e. a bit above the phone's navigation bar).
+        final int t = birthdayConfirmTry++;
+        final boolean labelBtn = btn != null && (labelIs(btn, "Confirm", true) || labelIs(btn, "Continue", true) || labelIs(btn, "Next", true));
+        if (btn != null && t % 6 == 0) { clickNode(btn); toast("Birthday 2000-01-01: Confirm"); }
+        else if (btn != null && (t % 6 == 1 || labelBtn)) {
+            android.graphics.Rect r = new android.graphics.Rect();
+            btn.getBoundsInScreen(r);
+            tapAt(r.centerX(), r.centerY());
+            toast("Birthday: Confirm (touch)");
+        } else {
+            float[] ys = {0.848f, 0.835f, 0.862f, 0.82f, 0.875f};
+            float yy = ("Niko".equalsIgnoreCase(Cfg.targetApp()) || btn == null) ? ys[t % ys.length] : 0.55f;
+            tapAt(dm.widthPixels * 0.49f, dm.heightPixels * yy);
+            toast("Birthday: Confirm (by position)");
+        }
         return true;
     }
 
@@ -2632,7 +2666,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             try {
                 StringBuilder sb = new StringBuilder();
                 for (CharSequence c : e.getText()) if (c != null) sb.append(c).append(' ');
-                if (norm(sb.toString()).contains("already bound")) alreadyBoundAt = System.currentTimeMillis();
+                if (isAlreadyBoundText(norm(sb.toString()))) alreadyBoundAt = System.currentTimeMillis();
             } catch (Exception ignored) { }
             return;
         }

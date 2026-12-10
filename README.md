@@ -703,3 +703,14 @@ The Niko / Tigo bottom bar has 4 tabs (play / globe / chat / person). The person
 * **REPEAT stuck on Home**: Android can silently refuse to open Multiple App from the background, then the clone step waited for it forever. Now the tool checks (up to 3 s, launch repeated once) that the app is really in front; if not, it goes Home and taps the app icon through Accessibility, then starts cloning.
 * State of the finished account (profile / reward / gender counters) is now fully cleared when the mission ends, so the next account starts clean.
 * **Bind safety**: "dialog gone after Confirm" is no longer enough. The mission is finished only when for ~3 s the Bind dialog stays away, no error text shows and the app is still on its profile page (or "already bound" shows). If that cannot be confirmed, or Confirm did not work after 3 presses, the app is NOT left: the tool goes back Home -> Profile and redoes Bind (before it counted as done / failed and, with REPEAT, closed the app).
+
+## v2.126 (Birthday screen: the arrow button is always pressed)
+* The arrow (Niko) / Confirm button is pressed a different way on every retry (node click, real touch on the node centre, real touches by position ~49 % across, ~82-87 % down) until the Birthday screen is gone.
+* If the wheels do not reach 2000-01-01 after 12 drags the button is pressed anyway (before it dragged for ever and never pressed).
+* The arrow button node is also found when it is not flagged clickable.
+
+## v2.127 (Niko / Tigo: "already bound" in any wording finishes the mission)
+The "already bound" message was only recognised as the exact text "already bound" (Mako's wording). Niko / Tigo word it differently, so the mission never finished and REPEAT never started the next account. Any text that says the invitation code was already bound / been bound / already used (toast or on-screen) now counts, in toasts and on screen.
+
+## v2.128 (Niko: profile icon sweep)
+Niko's bottom bar was never measured. Its profile icon (rightmost tab) is now tried at 18 spots: the rightmost slot of a 3 / 4 / 5-tab bar (~83 / 87.5 / 90 % across) at 89-97 % down (also low bars with gesture navigation), 6 spots per round, a new spot every 0.9 s while the home screen is still shown. Tigo keeps its measured spots.
