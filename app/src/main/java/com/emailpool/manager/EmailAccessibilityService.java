@@ -979,7 +979,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;
         genderBusy = false; genderStage = 0; profileBusy = false; profileScrolled = false; alreadyBoundAt = 0; confirmMiss = 0;
-        rewardSeen = false; rewardTry = 0; profileTries = 0; profileRound = 0; popupGoneAt = 0; lastProfileTap = 0; profileTapAt = 0; strayBacks = 0;
+        rewardSeen = false; rewardTry = 0; profileTries = 0; profileRound = 0; popupGoneAt = 0; lastProfileTap = 0; profileTapAt = 0; lastHomeSeen = 0; strayBacks = 0;
         bindRetryToken++;
         pastLogin = false;                                     // the screen checks work it out again from what is on screen
 
@@ -1578,7 +1578,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ---- Mako home screen: (optional) Newbie Reward popup -> tap EMPTY area -> then ALWAYS the profile icon (bottom-right)
     private boolean rewardSeen;            // popup was shown during this visit of the home screen
     private int rewardTry, profileTries, profileRound;
-    private long popupGoneAt, lastProfileTap, lastFilterBack, profileTapAt;
+    private long popupGoneAt, lastProfileTap, lastFilterBack, profileTapAt, lastHomeSeen;
 
     /** Package of the clone app (Multiple App / Clone Master): its own screens are never the app's home screen. */
     private volatile String cloneAppPkg;
@@ -1638,6 +1638,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (popup && rewardTry >= 6) popup = false;            // closing taps did not help: stop tapping, go on to the profile tab
         boolean home = false;                                  // only a VISIBLE home label counts: a stale node while the profile page opens must not cause another tap
         home = homeVisible(all);
+        if (home) lastHomeSeen = now;
+        if (!home && !popup && !profileBusy && !profileScrolled && profileTapAt == 0 && lastHomeSeen != 0 && now - lastHomeSeen < 15000L && tabBarVisible(all))
+            profileTapAt = lastHomeSeen;                       // the profile page was opened BY HAND (home gone, tab bar still there): count the wait from the last home screen
         if (profileBusy) {                                     // scrolling / binding on the profile page: nothing else touches the screen
             if (alreadyBoundSeen(all)) finishAlreadyBound();
             return true;
@@ -1839,6 +1842,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private java.util.List<AccessibilityNodeInfo> bindRows(java.util.List<AccessibilityNodeInfo> all) {
         java.util.List<AccessibilityNodeInfo> r = byLabel(all, "Bind Invitation Code", false);
         r.addAll(byLabel(all, "Bind the invitation code", false));
+        if (r.isEmpty()) r.addAll(byLabel(all, "invitation code", false));        // any other wording of the row ("Enter invitation code", "Invitation code" ...)
         return r;
     }
 
@@ -2117,12 +2121,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
-            if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: its own spot first; 3-tab bar (~83 %) and 4-tab bar (~87.5 %), a few heights, then the rest
-                spots = new float[][]{{0.84f, 0.898f}, {0.875f, 0.902f}, {0.833f, 0.895f}, {0.90f, 0.90f}, {0.86f, 0.885f}, {0.93f, 0.895f},
-                                      {0.875f, 0.915f}, {0.833f, 0.915f}, {0.93f, 0.915f}, {0.80f, 0.90f}, {0.875f, 0.88f}, {0.95f, 0.90f}};
-            if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: far-right spots first, then the 3-tab / 4-tab positions and other heights
-                spots = new float[][]{{0.93f, 0.895f}, {0.875f, 0.902f}, {0.833f, 0.895f}, {0.90f, 0.89f}, {0.945f, 0.905f}, {0.915f, 0.895f},
-                                      {0.875f, 0.915f}, {0.833f, 0.915f}, {0.93f, 0.915f}, {0.86f, 0.885f}, {0.875f, 0.88f}, {0.95f, 0.90f}};
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp()) || "Tigo".equalsIgnoreCase(Cfg.targetApp()))   // Niko / Tigo 3-tab bar: person icon measured at ~83.3 % across, ~87.7 % down
+                spots = new float[][]{{0.833f, 0.877f}, {0.833f, 0.865f}, {0.833f, 0.889f}, {0.85f, 0.877f}, {0.815f, 0.877f}, {0.875f, 0.877f},
+                                      {0.833f, 0.90f}, {0.833f, 0.852f}, {0.90f, 0.877f}, {0.93f, 0.895f}, {0.875f, 0.90f}, {0.80f, 0.89f}};
             float[] sp = spots[(attempt + profileRound * 6) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }

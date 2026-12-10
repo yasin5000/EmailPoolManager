@@ -690,3 +690,8 @@ On the Gender screen the app only reacts to a tap on the avatar picture / man ic
 ## v2.122 (Home -> profile icon on Niko / Tigo)
 * The profile tab is now also found by its name (Me / Profile / Mine / My / Account) and tab slots up to 36 % of the screen width are accepted (3-tab bars of Niko / Tigo).
 * Niko / Tigo tap spots now cover the 3-tab (~83 %) and 4-tab (~87.5 %) positions at several heights. Each tap round uses the next 6 spots, so after the rest the retries try different places instead of repeating the same ones.
+
+## v2.123 (profile icon position measured; profile opened by hand now continues)
+* Niko / Tigo: the person icon of the 3-tab bar sits at ~83 % across and ~87.7 % down; the tap spots now start exactly there (before they were ~2 % too low and missed the icon).
+* The Bind row is now found by any text containing "invitation code" (not only "Bind Invitation Code" / "Bind the invitation code").
+* If the profile page is opened by hand (home gone, tab bar still shown) and was not recognised, the chain (scroll -> Bind row -> code -> Bind -> mission done) starts 3.5 s after the last home screen.
