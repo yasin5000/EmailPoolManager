@@ -388,7 +388,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void runClone(final String label, final String pkg, final Done done, final int reuse) { runClone(label, pkg, done, reuse, 0); }
 
-    private int cloneLoopToken;
+    private int cloneLoopToken, beyondTicks;
     private boolean cloneLoopOn;
     private long idleGoogleAt;
     /** The clone / open loop (runClone) is running right now. */
@@ -399,6 +399,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return;
         if (byLabel(all, "More options", false).isEmpty() || byLabel(all, "Google", true).isEmpty() || googleDialogVisible()) return;
+        if (cloneAppPkg == null || cloneAppPkg.equals(activePkg())) return;                 // never inside the clone app's own screens
         if (now - idleGoogleAt < 8000L) return;
         idleGoogleAt = now;
         masterMode = Cfg.cloneMaster();
@@ -410,7 +411,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (pkg != null) cloneAppPkg = pkg;
         scanMax = 0; scrollUp = false;
         final int token = ++findToken;
-        cloneLoopToken = token; cloneLoopOn = true;
+        cloneLoopToken = token; cloneLoopOn = true; beyondTicks = 0;
         final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
@@ -422,7 +423,11 @@ public class EmailAccessibilityService extends AccessibilityService {
             @Override public void run() {
                 if (token != findToken) return;
                 try {                                                       // a later screen is already in front (the user did a step by hand): do not look for the old one, continue from this screen
-                    if (step < 6 && knownScreen(allWindowNodes())) { toast("Screen is already further on - continuing from here"); done.run(true); return; }
+                    // ONLY when the front app is clearly NOT the clone app itself (its own list / add screens must never count) and the same screen is seen 3 ticks in a row.
+                    String ap = activePkg();
+                    if (step < 6 && cloneAppPkg != null && !ap.isEmpty() && !cloneAppPkg.equals(ap) && !"com.android.systemui".equals(ap) && knownScreen(allWindowNodes())) {
+                        if (++beyondTicks >= 3) { beyondTicks = 0; toast("Screen is already further on - continuing from here"); done.run(true); return; }
+                    } else beyondTicks = 0;
                 } catch (Exception ignored) { }
                 if (step != 6 && android.os.SystemClock.uptimeMillis() > deadlineAt) {
                     // Google was already tapped (or Google's / Mako's login screens are on screen): this is NOT a failed clone - hand over to the screen
