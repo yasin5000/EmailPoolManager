@@ -388,10 +388,30 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void runClone(final String label, final String pkg, final Done done, final int reuse) { runClone(label, pkg, done, reuse, 0); }
 
-    private void runClone(final String label, final String pkg, final Done done, final int reuse, final int startStep) {
+    private int cloneLoopToken;
+    private boolean cloneLoopOn;
+    private long idleGoogleAt;
+    /** The clone / open loop (runClone) is running right now. */
+    private boolean cloneLoopActive() { return cloneLoopOn && cloneLoopToken == findToken; }
+
+    /** The user skipped steps: the Mako login screen is in front but no clone loop runs -> carry on from here (tap Google, then the handlers do the rest). */
+    private void handleMakoLoginIdle(long now) {
+        java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+        if (all.size() < 3) return;
+        if (byLabel(all, "More options", false).isEmpty() || byLabel(all, "Google", true).isEmpty() || googleDialogVisible()) return;
+        if (now - idleGoogleAt < 8000L) return;
+        idleGoogleAt = now;
+        masterMode = Cfg.cloneMaster();
+        toast("Mako login screen found - continuing with Google");
+        runClone(Cfg.targetApp(), cloneAppPkg, ok -> { }, lastCloneNo, 5);
+    }
+
+    private void runClone(final String label, final String pkg, final Done done0, final int reuse, final int startStep) {
         if (pkg != null) cloneAppPkg = pkg;
         scanMax = 0; scrollUp = false;
         final int token = ++findToken;
+        cloneLoopToken = token; cloneLoopOn = true;
+        final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
         pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
@@ -401,6 +421,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         postS(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
+                try {                                                       // a later screen is already in front (the user did a step by hand): do not look for the old one, continue from this screen
+                    if (step < 6 && knownScreen(allWindowNodes())) { toast("Screen is already further on - continuing from here"); done.run(true); return; }
+                } catch (Exception ignored) { }
                 if (step != 6 && android.os.SystemClock.uptimeMillis() > deadlineAt) {
                     // Google was already tapped (or Google's / Mako's login screens are on screen): this is NOT a failed clone - hand over to the screen
                     // handlers instead of closing the app. Only a timeout while still inside Multiple App (clone / open steps) is a real failure.
@@ -727,12 +750,14 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (homeNow || isProfileScreen(wn)) pastLogin = true;
         }
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
+        final boolean agreeBusy = Cfg.on("t_agree") && handleAgree(now);                                   // "I agree" FIRST: tapped, checked, tapped again (another way) until the screen is gone
+        if (!cloneLoopActive() && !pastLogin) handleMakoLoginIdle(now);                                    // Mako login in front and no clone step running (user skipped steps): tap Google from here
         if (!pastLogin && Cfg.on("t_error") && handleGoogleError(now)) return;                                       // "Something went wrong": delete clone, start again
         if (!pastLogin && Cfg.on("t_error") && handleAdminBlock(now)) return;                                        // org blocks this account: drop the email, try a new one
         handleSignIn();                                                           // Google Sign in: COPY MAIL once (first, so mail/pass start at once)
         handleFinish(now);                                                        // sign-in done -> pair leaves the pool
         if (Cfg.on("t_stuck")) handleStuck(now);                                                         // "Getting account info" stuck: Back + retry
-        if (Cfg.on("t_agree") && handleAgree(now)) return;                                             // Google "Welcome" terms: I agree
+        if (agreeBusy) return;                                                                          // Google "Welcome" terms: I agree (already handled above)
         if (Cfg.on("t_services") && handleServices(now)) return;                                          // Google services: MORE -> ACCEPT
         if (Cfg.on("t_agree") && handleChooseAccount(now)) return;                                     // "Choose an account" (happens sometimes): tap the pending email's row
         if (Cfg.on("t_props") && handleStraySheet(now)) return;                   // "My Props" (or another unwanted) sheet in front: Back once
@@ -949,7 +974,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;
         genderBusy = false; genderStage = 0; profileBusy = false; profileScrolled = false; alreadyBoundAt = 0; confirmMiss = 0;
-        rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0; lastProfileTap = 0; strayBacks = 0;
+        rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0; lastProfileTap = 0; profileTapAt = 0; strayBacks = 0;
         bindRetryToken++;
         pastLogin = false;                                     // the screen checks work it out again from what is on screen
 
@@ -1440,6 +1465,12 @@ public class EmailAccessibilityService extends AccessibilityService {
                 }
                 return true;
             }
+            for (AccessibilityNodeInfo n : byLabel(allWindowNodes(), "enter the invitation code", false)) {   // not flagged as a field: tap the hint text itself
+                if (!n.isVisibleToUser()) continue;
+                android.graphics.Rect r = new android.graphics.Rect();
+                n.getBoundsInScreen(r);
+                if (r.width() > 0) { tapAt(r.centerX(), r.centerY()); return true; }
+            }
         } catch (Exception ignored) { }
         return false;
     }
@@ -1542,7 +1573,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ---- Mako home screen: (optional) Newbie Reward popup -> tap EMPTY area -> then ALWAYS the profile icon (bottom-right)
     private boolean rewardSeen;            // popup was shown during this visit of the home screen
     private int rewardTry, profileTries;
-    private long popupGoneAt, lastProfileTap, lastFilterBack;
+    private long popupGoneAt, lastProfileTap, lastFilterBack, profileTapAt;
 
     /** Package of the clone app (Multiple App / Clone Master): its own screens are never the app's home screen. */
     private volatile String cloneAppPkg;
@@ -1628,12 +1659,22 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Reward popup: tapped empty area");
             return true;
         }
+        // The profile icon was tapped >3.5 s ago, the Home screen is gone, but the profile chain never started (the page was not recognised, e.g. Niko's labels differ):
+        // start it anyway - scroll -> Bind row -> code -> Bind. If this is not the profile page the Bind step fails and the retry walks back Home.
+        if (!home && !popup && !profileScrolled && !profileBusy && profileTapAt != 0 && now - profileTapAt > Cfg.ms(3500L)
+                && Cfg.on("t_scroll") && !strayVisible(all)) {
+            profileTapAt = 0;
+            toast("Profile page assumed - starting Bind");
+            startProfileScroll();
+            return true;
+        }
         if (!home) {                                           // not on the home screen (profile page, other screens): reset
             rewardSeen = false; rewardTry = 0; profileTries = 0; popupGoneAt = 0;
             return false;
         }
         // home screen, no popup on screen right now
         profileScrolled = false;                               // a new visit of the home screen -> profile page will be scrolled again
+        if (profileTries == 0) profileTapAt = 0;
         if (rewardSeen) {                                      // popup has just closed -> tiny pause for its close animation
             if (popupGoneAt == 0) popupGoneAt = now;
             if (now - popupGoneAt < Cfg.ms(120L)) return true;
@@ -1648,6 +1689,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (profileTries > 0 && now - lastProfileTap < Cfg.ms(900L)) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
+        profileTapAt = now;
         tapProfile(all, profileTries++);
         return true;
     }
@@ -1744,7 +1786,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         return !byLabel(all, "My Settings", false).isEmpty() || !byLabel(all, "Sign in & Tasks", false).isEmpty()
                 || !byLabel(all, "Get Tokens", false).isEmpty()
                 || (!byLabel(all, "App Settings", false).isEmpty() && (!byLabel(all, "Daily Bonus", false).isEmpty() || !byLabel(all, "Package", true).isEmpty()))   // Niko / Tigo
-                || !byLabel(all, "Bind the invitation code", false).isEmpty();
+                || !byLabel(all, "Bind the invitation code", false).isEmpty()
+                || !byLabel(all, "invitation code", false).isEmpty()            // Tigo "Bind invitation code" row / Niko row, whatever the capitals
+                || !byLabel(all, "Invite to get bonus", false).isEmpty();
     }
 
     /** What is on screen now (every visible text + its vertical position). Unchanged after a swipe = bottom reached. */
@@ -1896,6 +1940,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private boolean bindFieldVisible(java.util.List<AccessibilityNodeInfo> all) {
         for (AccessibilityNodeInfo n : all) if (isField(n) && n.isVisibleToUser()) return true;
+        for (AccessibilityNodeInfo n : byLabel(all, "enter the invitation code", false)) if (n.isVisibleToUser()) return true;   // box not flagged as a text field: its hint still shows the dialog is open
         return false;
     }
 
@@ -2379,13 +2424,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             java.util.List<AccessibilityNodeInfo> a1 = byLabel(allWindowNodes(), "I agree", true);
             if (a1.isEmpty()) return;
             AccessibilityNodeInfo n = a1.get(0);
-            if (attempt % 2 == 0) clickNode(n);
-            else {
-                android.graphics.Rect r = new android.graphics.Rect();
-                n.getBoundsInScreen(r);
-                if (r.width() > 0) tapAt(r.centerX(), r.centerY()); else clickNode(n);
-            }
-            toast("Tapped I agree");
+            android.graphics.Rect r = new android.graphics.Rect();
+            n.getBoundsInScreen(r);
+            int m = attempt % 3;                                         // three different ways, one after the other, until the screen is gone
+            if (m == 0 || r.width() <= 0) clickNode(n);
+            else if (m == 1) tapAt(r.centerX(), r.centerY());
+            else tapAt(r.centerX(), r.top + r.height() * 0.35f);
+            toast("Tapped I agree (try " + (attempt + 1) + ")");
         } catch (Exception ignored) { }
     }
 
@@ -2465,12 +2510,16 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (agreeTaps > 0 && now - agreeLastSeen > 3000) { agreeTaps = 0; OverlayService.restoreAfterDrag(); }          // the screen is gone for good: the next terms screen starts fresh
             return false;
         }
-        if (byLabel(all, "Terms of Service", false).isEmpty() && byLabel(all, "Privacy Policy", false).isEmpty()) return false;
+        // The terms texts are not always readable: an "I agree" button that does not belong to the clone app itself (Google's own page) is enough.
+        boolean terms = !byLabel(all, "Terms of Service", false).isEmpty() || !byLabel(all, "Privacy Policy", false).isEmpty();
+        boolean foreign = !String.valueOf(agree.get(0).getPackageName()).equals(cloneAppPkg);
+        if (!terms && !foreign) return false;
         agreeLastSeen = now;
         agreedOnce = true;
-        if (loadingVisible(all) || spinnerVisible(all)) { agreeLoadUntil = now + 3000; return true; }   // Google is loading after the tap (login in progress): NEVER tap, just wait
+        // Loading AFTER a tap = Google is working: wait (but not for ever: a stray spinner must not block the retries). Before the first tap nothing blocks.
+        if (agreeTaps > 0 && now - agreeLastTap < 25_000L && (loadingVisible(all) || spinnerVisible(all))) { agreeLoadUntil = now + 3000; return true; }
         if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
-        if (agreeTaps > 0 && now - agreeLastTap < 5000) return true;                 // tapped a moment ago: wait and watch before any new tap
+        if (agreeTaps > 0 && now - agreeLastTap < 3500) return true;                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
         if (now < agreeBusyUntil) return true;
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
