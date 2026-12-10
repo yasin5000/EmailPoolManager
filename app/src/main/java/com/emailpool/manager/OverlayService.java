@@ -64,6 +64,9 @@ public class OverlayService extends Service {
     private LinearLayout counterBox, gridBox;
     private GradientDrawable rootBg;
     private boolean collapsed;
+    /** Shown INSTEAD of the panel while a job runs (PLAY / READY / RESUME / REPEAT pause): the only thing on screen is this small STOP button. */
+    private Button stopChip;
+    private boolean wasRunning;
     private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn, resumeBtn, appBtn, readyBtn, readyStopBtn, readyResumeBtn;
     private boolean playing;
     private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
@@ -77,7 +80,8 @@ public class OverlayService extends Service {
 
     /** Remembers that a job is running, so that after the phone killed this service and restarted it the job goes on by itself. */
     private void persistRun() {
-        try { prefs.edit().putBoolean("auto_run", (playing || nextPending) && !readyMode).apply(); } catch (Exception ignored) { }
+        applyMode();                                            // every change of playing / nextPending passes here: show the panel or only STOP
+        try { prefs.edit().putBoolean("auto_run", playing || nextPending).putBoolean("auto_ready", readyMode).apply(); } catch (Exception ignored) { }   // READY and PLAY (with REPEAT) both survive a kill of the tool
     }
     /** Watchdog: with REPEAT ON, a mission that neither finishes nor fails for 6 minutes is abandoned and a fresh account is started. */
     private static final long WATCHDOG_MS = 10 * 60_000L;
@@ -138,12 +142,13 @@ public class OverlayService extends Service {
         refresh();
         main.removeCallbacks(ticker);
         main.post(ticker);
-        if (intent == null && prefs.getBoolean("auto_run", false) && QueueStore.get(this).peek() != null) resumeAfterKill();
+        if (intent == null && prefs.getBoolean("auto_run", false) && (prefs.getBoolean("auto_ready", false) || QueueStore.get(this).peek() != null)) resumeAfterKill();
         return START_STICKY;   // system restarts the tool if the process is killed
     }
 
     /** The phone killed the tool while a job was running (battery saver / low memory) and restarted it: do not sit idle, carry on. */
     private void resumeAfterKill() {
+        readyMode = prefs.getBoolean("auto_ready", false);                                  // the same kind of job (READY or PLAY) goes on
         autoOn = true; reopenSame = false; playing = true; findTries = 0; cloneRetries = 0;
         updatePlayState();
         Toast.makeText(this, "Tool was restarted by the phone - continuing", Toast.LENGTH_LONG).show();
@@ -485,7 +490,7 @@ public class OverlayService extends Service {
 
     private void runAuto(final boolean pass) {
         if (root == null || copyMailBtn == null) return;
-        final boolean wasHidden = collapsed;
+        final boolean wasHidden = collapsed && !isRunning();     // while a job runs the panel stays hidden (only STOP shows); the buttons still work invisibly
         if (wasHidden) setCollapsed(false);                      // tool was off/hidden -> open it first
         main.postDelayed(() -> {
             if (root == null) return;
@@ -727,7 +732,7 @@ public class OverlayService extends Service {
         if (debounced()) return;
         repeatOn = !repeatOn;
         prefs.edit().putBoolean("repeat", repeatOn).apply();
-        if (!repeatOn) { nextPending = false; main.removeCallbacks(nextCycle); }
+        if (!repeatOn) { nextPending = false; main.removeCallbacks(nextCycle); persistRun(); }
         updateRepeatState();
         Toast.makeText(this, repeatOn ? "Repeat ON: after the code is bound the next account starts by itself" : "Repeat OFF", Toast.LENGTH_SHORT).show();
     }
@@ -762,8 +767,30 @@ public class OverlayService extends Service {
         a.closeAppViaRecents(ok -> main.post(() -> { if (playing && autoOn) findAndOpen(); }));
     }
 
+    /** A job is running (or REPEAT is waiting to start the next account): the panel is hidden, only the STOP button shows. */
+    private boolean isRunning() { return playing || nextPending; }
+
+    /** Idle: normal panel (or the round handle when folded). Running: panel hidden, just a small STOP button, so the automation can work
+     *  on the screen undisturbed and the user can still stop it at any moment. */
+    private void applyMode() {
+        if (root == null || stopChip == null || counterBox == null) return;
+        final boolean run = isRunning();
+        if (wasRunning && !run) collapsed = false;                 // job over: the full panel comes back
+        wasRunning = run;
+        final boolean panel = !run && !collapsed;
+        counterBox.setVisibility(panel ? View.VISIBLE : View.GONE);
+        gridBox.setVisibility(panel ? View.VISIBLE : View.GONE);
+        handleView.setVisibility(!run && collapsed ? View.VISIBLE : View.GONE);
+        stopChip.setVisibility(run ? View.VISIBLE : View.GONE);
+        rootBg.setCornerRadius(dp(run ? 22 : collapsed ? 24 : 20));
+        if (panel) root.setPadding(dp(8), dp(6), dp(6), dp(6));
+        else root.setPadding(dp(4), dp(4), dp(4), dp(4));
+        root.post(root::clampAndApply);
+    }
+
     private void updatePlayState() {
         persistRun();
+        applyMode();
         if (playBtn == null) return;
         playBtn.setText(playing && !readyMode ? "RUNNING" : "PLAY");
         playBtn.setAlpha(playing && !readyMode ? 0.6f : 1f);
@@ -1117,6 +1144,15 @@ public class OverlayService extends Service {
         handleView.setVisibility(View.GONE);
         root.addView(handleView);
 
+        // The only thing visible while a job runs.
+        stopChip = makeButton("■  STOP", 0xFFEF4444, 0xFFB91C1C, v -> doStop());
+        stopChip.setTextSize(12f);
+        LinearLayout.LayoutParams scp = (LinearLayout.LayoutParams) stopChip.getLayoutParams();
+        scp.width = dp(78); scp.height = dp(40);
+        stopChip.setLayoutParams(scp);
+        stopChip.setVisibility(View.GONE);
+        root.addView(stopChip);
+
         DisplayMetrics dm = getResources().getDisplayMetrics();
         lp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1129,6 +1165,7 @@ public class OverlayService extends Service {
         lp.x = prefs.getInt("x", dp(12));
         lp.y = prefs.getInt("y", dm.heightPixels / 4);
         wm.addView(root, lp);
+        applyMode();
         root.post(root::clampAndApply);
     }
 
@@ -1235,13 +1272,7 @@ public class OverlayService extends Service {
     private void setCollapsed(boolean c) {
         if (root == null || collapsed == c) return;
         collapsed = c;
-        counterBox.setVisibility(c ? View.GONE : View.VISIBLE);
-        gridBox.setVisibility(c ? View.GONE : View.VISIBLE);
-        handleView.setVisibility(c ? View.VISIBLE : View.GONE);
-        rootBg.setCornerRadius(dp(c ? 24 : 20));
-        if (c) root.setPadding(dp(4), dp(4), dp(4), dp(4));
-        else root.setPadding(dp(8), dp(6), dp(6), dp(6));
-        root.post(root::clampAndApply);
+        applyMode();
     }
 
     /** Pill-shaped container that can be dragged from anywhere without breaking button taps. */
@@ -1272,7 +1303,7 @@ public class OverlayService extends Service {
         @Override public boolean onTouchEvent(MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_OUTSIDE:           // touch landed anywhere outside the tool
-                    if (!autoOn) setCollapsed(true);        // while PLAY runs, the automation's own taps must not fold the tool away
+                    if (!autoOn && !isRunning()) setCollapsed(true);        // while PLAY runs, the automation's own taps must not fold the tool away
                     return true;
                 case MotionEvent.ACTION_DOWN: return true;
                 case MotionEvent.ACTION_MOVE:
@@ -1286,7 +1317,7 @@ public class OverlayService extends Service {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     if (dragging) prefs.edit().putInt("x", lp.x).putInt("y", lp.y).apply();
-                    else if (collapsed && e.getActionMasked() == MotionEvent.ACTION_UP) setCollapsed(false);
+                    else if (collapsed && !isRunning() && e.getActionMasked() == MotionEvent.ACTION_UP) setCollapsed(false);
                     dragging = false;
                     return true;
                 default: return true;

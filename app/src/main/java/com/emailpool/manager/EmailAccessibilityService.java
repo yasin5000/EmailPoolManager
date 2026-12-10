@@ -401,7 +401,15 @@ public class EmailAccessibilityService extends AccessibilityService {
         postS(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
-                if (android.os.SystemClock.uptimeMillis() > deadlineAt) { toast("Timed out at step " + step); done.run(false); return; }
+                if (step != 6 && android.os.SystemClock.uptimeMillis() > deadlineAt) {
+                    // Google was already tapped (or Google's / Mako's login screens are on screen): this is NOT a failed clone - hand over to the screen
+                    // handlers instead of closing the app. Only a timeout while still inside Multiple App (clone / open steps) is a real failure.
+                    if (step >= 5 && (googleTaps > 0 || progressScreenVisible() || googleDialogVisible())) { toast("Google step slow - handing over to the screen handlers"); done.run(true); return; }
+                    toast("Timed out at step " + step); done.run(false); return;
+                }
+                // step 6 (Google tapped, Google's own screens are loading / I agree / Google services ...) has its own limits inside poll()
+                // (signinBy / signinHard = up to 10 min, then it HANDS OVER). A late tick (slow node scan on Google's heavy screens, gesture in progress)
+                // must never turn that wait into a failure: a failure closes the app and Force stops it before I agree / MORE are even pressed.
                 try { if (poll(label, pkg, done)) return; } catch (Exception e) { toast("Error: " + e.getMessage()); }
                 postS(this, 600);
             }
@@ -2052,6 +2060,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: its own spot first, then the neighbours
+                spots = new float[][]{{px - 0.035f, py + 0.008f}, {px, py}, {px - 0.015f, py - 0.012f}, {px - 0.05f, py + 0.015f}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}};
+            if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: the person icon sits far right (~93 % across, ~89.5 % down), further out than Mako's
+                spots = new float[][]{{0.93f, 0.895f}, {0.915f, 0.895f}, {0.945f, 0.905f}, {0.93f, 0.915f}, {0.90f, 0.89f}, {0.875f, 0.902f}};
             float[] sp = spots[attempt % spots.length];
             x = W * sp[0]; y = H * sp[1];
         }
@@ -2184,6 +2196,24 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private int genderStage, genderBlind;      // 0 = Male not tapped yet on this visit of the Gender screen, 1 = Male tapped: now the confirm button
+    private int genderMaleTaps;                // Male taps in this round (a second tap "makes sure" when the app does not show which one is selected)
+
+    /** Is Male really selected? 1 = a Male-column node says selected / checked, -1 = the Female column says so (wrong one), 0 = the app does not tell. */
+    private int genderSelection(java.util.List<AccessibilityNodeInfo> all, AccessibilityNodeInfo male, AccessibilityNodeInfo female) {
+        try {
+            android.util.DisplayMetrics dm = realDm();
+            android.graphics.Rect mr = new android.graphics.Rect(), fr = new android.graphics.Rect(), r = new android.graphics.Rect();
+            male.getBoundsInScreen(mr); female.getBoundsInScreen(fr);
+            boolean mSel = false, fSel = false;
+            for (AccessibilityNodeInfo n : all) {
+                if (!n.isVisibleToUser() || !(n.isSelected() || n.isChecked())) continue;
+                n.getBoundsInScreen(r);
+                if (r.width() <= 0 || r.width() > dm.widthPixels * 0.6f || r.centerY() > mr.bottom + dm.heightPixels * 0.05f || r.centerY() < mr.top - dm.heightPixels * 0.25f) continue;   // only the avatar / label row
+                if (Math.abs(r.centerX() - mr.centerX()) < Math.abs(r.centerX() - fr.centerX())) mSel = true; else fSel = true;
+            }
+            return mSel && !fSel ? 1 : (fSel && !mSel ? -1 : 0);
+        } catch (Exception e) { return 0; }
+    }
 
     /** The button under Male / Female, whatever it is called (Continue, Confirm, Next, Done, Submit, OK ...). If no known label is readable,
      *  the topmost wide visible button below the Male row is used (so Mako, Tigo, Niko and any other wording all work). */
@@ -2214,18 +2244,26 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         java.util.List<AccessibilityNodeInfo> male = byLabel(all, "Male", true);     // exact: never matches "Female"
         java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
-        if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; return false; }
+        if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; genderMaleTaps = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
         if (now - lastGenderTap < Cfg.ms(600L)) return true;                  // fast loop: one step every ~0.6 s
         lastGenderTap = now;
         AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
         // stage 0: select Male.  stage 1: press the button, but only when it is not clearly disabled (Tigo's Confirm is grey until Male is selected).
         // stage 2: the button was pressed and the Gender screen is STILL here 0.6 s later -> it did not work: Male again, then the button again ... until the screen is gone.
-        if (genderStage == 1 && btn != null && !btn.isEnabled()) genderStage = 0;       // Male did not register: select it again
+        final int sel = genderSelection(all, male.get(0), female.get(0));
+        if (genderStage == 1 && ((btn != null && !btn.isEnabled()) || sel < 0)) genderStage = 0;       // Male did not register (button still grey / Female is the selected one): select it again
         if (genderStage == 0 || genderStage == 2) {
             press(male.get(0), genderTry++, 110);                      // 3rd try taps the avatar above the label
-            genderStage = 1;
-            toast("Gender screen: Male selected");
+            genderStage = 1; genderMaleTaps = 1;
+            toast("Gender screen: Male tapped");
+            return true;
+        }
+        // Male was tapped. Be SURE before Confirm: the app shows it (selected node / enabled button) or Male is tapped once more.
+        if (sel <= 0 && genderMaleTaps < 2 && !(btn != null && btn.isEnabled() && sel == 1)) {
+            genderMaleTaps++;
+            press(male.get(0), genderTry++, 110);
+            toast("Gender screen: Male tapped again (making sure)");
             return true;
         }
         if (btn != null) {
@@ -2235,7 +2273,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             if ("Niko".equalsIgnoreCase(Cfg.targetApp())) {                                      // Niko: icon-only arrow without any readable node -> tap its usual spot (bottom centre) at once
                 android.util.DisplayMetrics dm = realDm();
-                tapAt(dm.widthPixels * 0.5f, dm.heightPixels * 0.85f);
+                float[][] arrow = {{0.5f, 0.85f}, {0.5f, 0.81f}, {0.5f, 0.89f}, {0.88f, 0.85f}, {0.5f, 0.77f}};   // a different spot on every retry until the screen is gone
+                float[] ap = arrow[genderTry++ % arrow.length];
+                tapAt(dm.widthPixels * ap[0], dm.heightPixels * ap[1]);
                 genderStage = 2;
                 toast("Gender screen: arrow button (by position)");
                 return true;

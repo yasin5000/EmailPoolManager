@@ -640,3 +640,33 @@ Every step now checks that the screen changed and repeats the click if it did no
 ## v2.111 (admin: warns when the server script is old)
 If the admin's Tigo / Niko / Mother codes do not come back from the server after Save, the app now says so ("NOT fully saved: the Google Apps Script is an OLD version ..."): an old `Code.gs` only keeps the Mako host code and silently drops the rest.
 Fix: paste the new `server/Code.gs`, Deploy > Manage deployments > Edit (pencil) > Version: **New version** > Deploy, then Save again in the app.
+
+## v2.113 (floating tool hides while a job runs - only STOP stays)
+* **Idle** (you only use COPY / PASTE / YES / NO by hand): the normal floating panel is shown, as before.
+* **PLAY / READY / RESUME running** (also while REPEAT waits before the next account): the whole panel is hidden and only a small red **■ STOP** button stays on screen (drag it anywhere). The automation keeps working underneath; the hidden panel no longer pops open by itself.
+* Tap **STOP** (or the job ends / fails for good) and the full panel comes back by itself.
+* If the STOP button is briefly not reachable (the tool turns invisible and touch-through while the automation is in Recents / App info, and for a moment during each automation gesture), use the **Stop** action in the notification: it shuts the whole tool down at once.
+
+## v2.114 (no more Force stop / app close before "I agree" and "MORE")
+Cause: after "Google" is tapped the clone step waits for Google's screens with its own limits (up to 10 min, then it hands over to the screen handlers). A separate
+2-second "deadline" check ran BEFORE those limits, so one slow tick (Google's I agree / Google services pages are heavy to scan, and the I agree tap + bubble drag
+also take time) was enough for "Timed out at step 6" -> the attempt counted as failed -> the tool closed the app (Home, Recents, Force stop) and retried, without
+having clicked I agree / MORE / NEXT.
+Fix: that deadline no longer applies to step 6; the step's own wait / hand-over rules decide. Other steps keep their deadlines.
+If it ever closes the app again, the toast just before it names the reason ("Timed out at step N", "Google error", "Stuck loading", "Stuck for 10 min" ...).
+
+## v2.115 (timeout after "Google" was tapped = hand over, not failure)
+"Timed out at step 5" could still fire after Google was tapped (a re-tap of Google moves the step back to 5 while the old deadline has already passed). Now, when the
+deadline passes at step 5+ and Google was already tapped (or a Google / Mako login screen is on screen), the clone step hands over to the screen handlers
+("Google step slow - handing over ...") instead of failing, so the app is not closed / Force stopped. Timeouts inside Multiple App (clone / open steps 0-4) still retry as before.
+
+## v2.116 (Gender: sure Male; Tigo profile icon)
+* **Gender**: Male is tapped, then checked: the app's own "selected" state (or the Confirm button turning enabled) counts as proof; if the app does not show it, Male is tapped a second time before Confirm.
+  If Confirm is still grey, or Female is the selected one, Male is selected again. If the Gender screen is still there after Confirm, Male + Confirm are repeated until it is gone. Then Home.
+* **Home -> profile**: Tigo's person icon (far right, ~93 % across) now has its own tap spots (before only Mako / Niko spots were tried when the icon node was not readable). The tap is repeated 0.9 s later while the Home screen is still there, with a different spot each time, until the profile page opens.
+* **Bind -> mission done**: unchanged (code pasted and verified, Bind / Confirm pressed, repeated if the dialog stays, mission ends when the dialog closes).
+
+## v2.117 (Niko, REPEAT with READY / PLAY)
+* **Niko Gender**: Male is tapped (and tapped once more to be sure), then the arrow button; if the Gender screen is still there the arrow is tapped at a different spot each retry (bottom centre, a bit higher / lower, right side) together with Male again, until the screen is gone. Then Home -> profile icon (Niko's own tap spot first, the others on retries) -> Bind -> mission done.
+* **REPEAT ON + READY**: after every finished (or failed) mission the next account is started in READY mode again and again (pool not used). **REPEAT ON + PLAY**: the same with PLAY (pool used). The mode is kept for the whole loop; only STOP (or PLAY / READY pressed again) changes it.
+* If the phone kills the tool during a job, the restart now continues in the SAME mode (READY jobs were not resumed before).
