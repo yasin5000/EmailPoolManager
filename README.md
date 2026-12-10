@@ -695,3 +695,11 @@ On the Gender screen the app only reacts to a tap on the avatar picture / man ic
 * Niko / Tigo: the person icon of the 3-tab bar sits at ~83 % across and ~87.7 % down; the tap spots now start exactly there (before they were ~2 % too low and missed the icon).
 * The Bind row is now found by any text containing "invitation code" (not only "Bind Invitation Code" / "Bind the invitation code").
 * If the profile page is opened by hand (home gone, tab bar still shown) and was not recognised, the chain (scroll -> Bind row -> code -> Bind -> mission done) starts 3.5 s after the last home screen.
+
+## v2.124 (Niko / Tigo profile icon: correct 4-tab position)
+The Niko / Tigo bottom bar has 4 tabs (play / globe / chat / person). The person icon is at ~86.5 % across and ~89.9 % down (measured on a real screenshot); the tap spots now start there and only then try the neighbours. (v2.123 wrongly assumed a 3-tab bar.)
+
+## v2.125 (REPEAT: next account really opens; leave the app only when the bind is SURE)
+* **REPEAT stuck on Home**: Android can silently refuse to open Multiple App from the background, then the clone step waited for it forever. Now the tool checks (up to 3 s, launch repeated once) that the app is really in front; if not, it goes Home and taps the app icon through Accessibility, then starts cloning.
+* State of the finished account (profile / reward / gender counters) is now fully cleared when the mission ends, so the next account starts clean.
+* **Bind safety**: "dialog gone after Confirm" is no longer enough. The mission is finished only when for ~3 s the Bind dialog stays away, no error text shows and the app is still on its profile page (or "already bound" shows). If that cannot be confirmed, or Confirm did not work after 3 presses, the app is NOT left: the tool goes back Home -> Profile and redoes Bind (before it counted as done / failed and, with REPEAT, closed the app).

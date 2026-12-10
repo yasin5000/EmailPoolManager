@@ -21,6 +21,9 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     void cancelFind() { findToken++; }
 
+    /** Package of the app in front right now ("" if unknown). */
+    String frontPkg() { return activePkg(); }
+
     /** Goes to the home screen, then looks for an icon/label with this text and taps it. */
     void openAppByLabel(final String label, final Done done) {
         final int token = ++findToken;
@@ -811,6 +814,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
         genderBusy = false; genderStage = 0;
         lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
+        profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
+        rewardSeen = false; rewardTry = 0; popupGoneAt = 0; strayBacks = 0; alreadyBoundAt = 0; confirmMiss = 0;
+        genderMaleTaps = 0; genderBlind = 0; genderTry = 0; servicesTry = 0; servicesBlind = 0;
     }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
@@ -1986,12 +1992,11 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
             boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
             if (!dialog) {
-                if (press == 0) { OverlayService.missionFailed("Confirm did not work"); return; }   // no dialog and nothing pressed
-                profileBusy = false;
-                OverlayService.missionDone();                                      // dialog closed after Confirm = code bound
+                if (press == 0) { retryBind("Bind dialog gone before Confirm"); return; }   // no dialog and nothing pressed: NOT sure -> never leave the app, walk back and redo Bind
+                verifyBindDone(token, press, 0);                                   // dialog closed after Confirm: make SURE before the mission counts as done
                 return;
             }
-            if (press >= 3) { OverlayService.missionFailed("Confirm did not work"); return; }
+            if (press >= 3) { retryBind("Confirm did not work"); return; }          // not sure it is bound: stay in the app, redo Bind from the profile page
             AccessibilityNodeInfo cn = null;
             for (String bl : new String[]{"Confirm", "Bind"})                      // Mako: Confirm; Tigo / Niko: Bind
                 if (cn == null) for (AccessibilityNodeInfo n : byLabel(all, bl, true)) if (n.isVisibleToUser()) { cn = n; break; }
@@ -2022,6 +2027,35 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception e) { profileBusy = false; }
     }
 
+    /** An error message of the bind (wrong / used code ...) is on screen. */
+    private boolean bindErrorVisible(java.util.List<AccessibilityNodeInfo> all) {
+        for (String e : new String[]{"Invalid", "Incorrect", "Wrong code", "Failed", "does not exist", "not exist", "Network error", "Try again", "expired"})
+            for (AccessibilityNodeInfo n : byLabel(all, e, false)) if (n.isVisibleToUser()) return true;
+        return false;
+    }
+
+    /** The Bind dialog is gone after Confirm. That alone is NOT proof (keyboard / screen change / error). The mission counts as done only when, for ~3 s in a row,
+     *  the dialog stays away, no error text shows and the app is still on its profile page; "already bound" counts at once. Anything else = not sure ->
+     *  the app is NOT left: Bind is redone from the profile page (retryBind). */
+    private void verifyBindDone(final int token, final int press, final int n) {
+        postS(() -> {
+            if (token != bindRetryToken) return;
+            try {
+                java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+                if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+                boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
+                if (dialog) { watchBindResult(token, press, android.os.SystemClock.uptimeMillis()); return; }   // it came back: keep watching / press again
+                if (bindErrorVisible(all)) { retryBind("Bind error shown"); return; }
+                boolean inApp = isProfileScreen(all) || tabBarVisible(all);
+                if (!inApp) { if (n >= 6) { retryBind("Bind result not confirmed"); return; } verifyBindDone(token, press, n + 1); return; }   // screen changing: look again
+                if (n < 3) { verifyBindDone(token, press, n + 1); return; }                                    // stable for ~3 s
+                profileBusy = false;
+                toast("Bind confirmed");
+                OverlayService.missionDone();
+            } catch (Exception e) { profileBusy = false; }
+        }, 900);
+    }
+
     /** After Confirm: NO more clicks. Poll until the dialog is gone / already-bound shows; after 14 s of nothing, press Confirm again. */
     private void watchBindResult(final int token, final int press, final long since) {
         postS(() -> {
@@ -2030,7 +2064,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
                 if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
                 boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
-                if (!dialog) { profileBusy = false; OverlayService.missionDone(); return; }
+                if (!dialog) { verifyBindDone(token, press, 0); return; }
                 if (android.os.SystemClock.uptimeMillis() - since >= 9_000L) { tapBindConfirm(press + 1); return; }
                 watchBindResult(token, press, since);
             } catch (Exception e) { profileBusy = false; }
@@ -2121,9 +2155,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
-            if ("Niko".equalsIgnoreCase(Cfg.targetApp()) || "Tigo".equalsIgnoreCase(Cfg.targetApp()))   // Niko / Tigo 3-tab bar: person icon measured at ~83.3 % across, ~87.7 % down
-                spots = new float[][]{{0.833f, 0.877f}, {0.833f, 0.865f}, {0.833f, 0.889f}, {0.85f, 0.877f}, {0.815f, 0.877f}, {0.875f, 0.877f},
-                                      {0.833f, 0.90f}, {0.833f, 0.852f}, {0.90f, 0.877f}, {0.93f, 0.895f}, {0.875f, 0.90f}, {0.80f, 0.89f}};
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp()) || "Tigo".equalsIgnoreCase(Cfg.targetApp()))   // Niko / Tigo: 4-tab bar (play / globe / chat / person); person icon measured at ~86.5 % across, ~89.9 % down
+                spots = new float[][]{{0.866f, 0.899f}, {0.875f, 0.902f}, {0.866f, 0.888f}, {0.866f, 0.91f}, {0.853f, 0.899f}, {0.88f, 0.895f},
+                                      {0.84f, 0.899f}, {0.90f, 0.899f}, {0.866f, 0.877f}, {0.866f, 0.92f}, {0.93f, 0.895f}, {0.833f, 0.89f}};
             float[] sp = spots[(attempt + profileRound * 6) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }

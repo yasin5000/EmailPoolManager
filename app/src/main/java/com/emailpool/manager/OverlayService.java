@@ -813,7 +813,7 @@ public class OverlayService extends Service {
             try {
                 startActivity(launch);
                 Toast.makeText(this, "Opening " + target(), Toast.LENGTH_SHORT).show();
-                startClone(launch.getComponent() == null ? null : launch.getComponent().getPackageName());
+                startVerified(launch, launch.getComponent() == null ? null : launch.getComponent().getPackageName(), 0);
                 return;
             } catch (Exception ignored) { }
         }
@@ -833,6 +833,27 @@ public class OverlayService extends Service {
             playing = false;
             updatePlayState();
         }
+    }
+
+    /** Android may silently refuse to open an app from the background (typical with REPEAT: the tool only sees Home, nothing opens and the
+     *  clone loop waits for Multiple App forever). So: wait up to 3 s for the app to really be in front (the launch is repeated once);
+     *  if it still is not, go Home and tap its icon through Accessibility. Only then the clone step starts. */
+    private void startVerified(final Intent launch, final String pkg, final int n) {
+        if (!playing) return;
+        final EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null || pkg == null || pkg.equals(s.frontPkg())) { startClone(pkg); return; }
+        if (n < 6) {
+            if (n == 3) { try { startActivity(launch); } catch (Exception ignored) { } }
+            main.postDelayed(() -> startVerified(launch, pkg, n + 1), 500);
+            return;
+        }
+        Toast.makeText(this, target() + " did not open by itself - tapping its icon", Toast.LENGTH_SHORT).show();
+        s.openAppByLabel(target(), ok -> main.post(() -> {
+            if (!playing) return;
+            if (ok) { startClone(pkg); return; }
+            Toast.makeText(this, target() + " not found on the home screen", Toast.LENGTH_LONG).show();
+            startClone(pkg);                                    // last chance: the clone loop keeps waiting for the app (it may be opened by hand)
+        }));
     }
 
     /** What happens when the clone / open step ends (also used by RESUME). */
