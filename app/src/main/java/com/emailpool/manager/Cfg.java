@@ -178,8 +178,7 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        return;   // no speed setting any more
-        sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
+        // no speed setting any more: nothing else is stored
     }
 
     static String cloneApp() {
