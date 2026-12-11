@@ -68,10 +68,10 @@ public class OverlayService extends Service {
     private Button stopChip;
     private boolean wasRunning;
     private Button copyMailBtn, copyPassBtn, pasteMailBtn, pastePassBtn, yesBtn, noBtn, playBtn, stopBtn, resumeBtn, appBtn, readyBtn, readyStopBtn, readyResumeBtn;
-    private boolean playing;
+    private volatile boolean playing;
     private boolean repeatOn;                                   // REPEAT button: after a finished mission start the next one by itself
     private Button repeatBtn, countYesBtn, countClearBtn;
-    private boolean nextPending;                                // waiting the 4 s pause before the next account
+    private volatile boolean nextPending;                                // waiting the 4 s pause before the next account
     private final Runnable nextCycle = this::startNextCycle;
 
     /** Failed clone / open attempts in a row that were answered with "close the app and try again" instead of stopping. */
@@ -179,6 +179,9 @@ public class OverlayService extends Service {
         }
         io.shutdown();
         QueueBus.unregister(onQueueChanged);
+        if (stopH != null) {
+            stopH.post(() -> { try { if (fastAttached) { wm.removeView(fastStopBtn); fastAttached = false; } } catch (Exception ignored) { } if (stopThread != null) stopThread.quitSafely(); });
+        }
         if (root != null) {
             try { wm.removeView(root); } catch (Exception ignored) { }
             root = null;
@@ -736,12 +739,117 @@ public class OverlayService extends Service {
         Toast.makeText(this, "App: " + cloneApp(), Toast.LENGTH_SHORT).show();
     }
 
+    // ---- FAST STOP: its own small window that lives on its OWN thread. The main thread is often busy for seconds (screen scans of heavy screens),
+    //      so a STOP button on the main thread reacted late. This one reacts at once and cancels the job before the main thread is free again.
+    private android.os.HandlerThread stopThread;
+    private android.os.Handler stopH;
+    private Button fastStopBtn;
+    private WindowManager.LayoutParams fastLp;
+    private volatile boolean fastAttached;
+    private volatile long fPassUntil, fPassSince;
+    private boolean fastMoved;
+
+    private void showFastStop(final boolean show) {
+        if (stopThread == null) {
+            if (!show) return;
+            stopThread = new android.os.HandlerThread("fast-stop");
+            stopThread.start();
+            stopH = new Handler(stopThread.getLooper());
+        }
+        final int px = lp != null ? lp.x : dp(12), py = lp != null ? lp.y : dp(120);
+        stopH.post(() -> {
+            try {
+                if (show) {
+                    if (fastStopBtn == null) buildFastStop();
+                    if (!fastMoved) { fastLp.x = px; fastLp.y = py; }
+                    if (!fastAttached) { wm.addView(fastStopBtn, fastLp); fastAttached = true; }
+                    else wm.updateViewLayout(fastStopBtn, fastLp);
+                } else if (fastAttached) {
+                    wm.removeView(fastStopBtn); fastAttached = false;
+                }
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private void buildFastStop() {
+        final Button b = makeButton("■  STOP", 0xFFEF4444, 0xFFB91C1C, v -> { });
+        b.setTextSize(12f);
+        fastStopBtn = b;
+        fastLp = new WindowManager.LayoutParams(dp(78), dp(40), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
+        fastLp.gravity = Gravity.TOP | Gravity.START;
+        final float[] st = new float[4];
+        final boolean[] mv = {false};
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop() * 2;
+        b.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    st[0] = e.getRawX(); st[1] = e.getRawY(); st[2] = fastLp.x; st[3] = fastLp.y; mv[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (!mv[0] && (Math.abs(e.getRawX() - st[0]) > slop || Math.abs(e.getRawY() - st[1]) > slop)) mv[0] = true;
+                    if (mv[0]) {
+                        fastLp.x = (int) (st[2] + e.getRawX() - st[0]); fastLp.y = (int) (st[3] + e.getRawY() - st[1]);
+                        try { wm.updateViewLayout(v, fastLp); } catch (Exception ignored) { }
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!mv[0]) fastStopClicked(); else fastMoved = true;
+                    return true;
+                default: return true;
+            }
+        });
+    }
+
+    /** Runs on the fast-stop thread: flags are flipped at once (volatile), the rest of STOP follows on the main thread. */
+    private void fastStopClicked() {
+        autoOn = false; playing = false; nextPending = false;
+        EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a != null) a.userStop();
+        main.post(this::doStop);
+    }
+
+    private final Runnable fastRestore = new Runnable() {
+        @Override public void run() {
+            try {
+                long left = fPassUntil - android.os.SystemClock.uptimeMillis();
+                if (left > 10) { stopH.postDelayed(this, left + 20); return; }
+                fPassSince = 0;
+                if (fastAttached && fastLp != null) {
+                    fastLp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    wm.updateViewLayout(fastStopBtn, fastLp);
+                }
+            } catch (Exception ignored) { }
+        }
+    };
+
+    private boolean fastPassThrough(final long ms) {
+        final long now = android.os.SystemClock.uptimeMillis();
+        final boolean ready = fPassSince != 0 && now - fPassSince > 100 && fPassUntil > now;
+        fPassUntil = Math.max(fPassUntil, now + ms);
+        if (fPassSince == 0) fPassSince = now;
+        stopH.post(() -> {
+            try {
+                if (!fastAttached || fastLp == null) return;
+                if ((fastLp.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) == 0) {
+                    fastLp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                    wm.updateViewLayout(fastStopBtn, fastLp);
+                }
+                stopH.removeCallbacks(fastRestore);
+                stopH.postDelayed(fastRestore, Math.max(0L, fPassUntil - android.os.SystemClock.uptimeMillis()) + 20);
+            } catch (Exception ignored) { }
+        });
+        return ready;
+    }
+
     static boolean jobActive() { final OverlayService s = instance; return s != null && (s.playing || s.nextPending); }
     static void stopFromOutside() { final OverlayService s = instance; if (s != null) s.main.post(s::doStop); }
 
     /** Screen rectangle of the floating tool (null when not shown). */
     static android.graphics.Rect toolRect() {
         final OverlayService s = instance;
+        if (s != null && s.fastAttached && s.fastLp != null)
+            return new android.graphics.Rect(s.fastLp.x, s.fastLp.y, s.fastLp.x + s.dp(78), s.fastLp.y + s.dp(40));
         if (s == null || s.root == null || s.lp == null || !s.root.isShown()) return null;
         int w = s.root.getWidth(), h = s.root.getHeight();
         if (w <= 0 || h <= 0) return null;
@@ -815,7 +923,9 @@ public class OverlayService extends Service {
         counterBox.setVisibility(panel ? View.VISIBLE : View.GONE);
         gridBox.setVisibility(panel ? View.VISIBLE : View.GONE);
         handleView.setVisibility(!run && collapsed ? View.VISIBLE : View.GONE);
-        stopChip.setVisibility(run ? View.VISIBLE : View.GONE);
+        stopChip.setVisibility(View.GONE);                         // the running-STOP is the separate fast window
+        root.setVisibility(run ? View.GONE : View.VISIBLE);
+        showFastStop(run);
         rootBg.setCornerRadius(dp(run ? 22 : collapsed ? 24 : 20));
         if (panel) root.setPadding(dp(8), dp(6), dp(6), dp(6));
         else root.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -1268,6 +1378,7 @@ public class OverlayService extends Service {
     static boolean passThrough(final long ms) {
         final OverlayService s = instance;
         if (s == null) return true;
+        if (s.fastAttached && s.stopH != null) return s.fastPassThrough(ms);
         final long now = android.os.SystemClock.uptimeMillis();
         final boolean ready = s.passSince != 0 && now - s.passSince > 100 && s.passUntil > now;
         s.main.post(() -> {

@@ -79,6 +79,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     void userStop() {
         stopGen++;
         closeToken++;
+        inClose = false;
         resetBusy = false;
         cancelFind();
     }
@@ -222,7 +223,14 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception e) { return true; }
     }
 
+    /** Gesture that belongs to the close itself (Recents flick, App info scroll). */
+    private boolean dispatchC(android.accessibilityservice.GestureDescription g, GestureResultCallback cb, android.os.Handler hh) {
+        closeGesture = true;
+        try { return dispatchG(g, cb, hh); } finally { closeGesture = false; }
+    }
+
     private boolean dispatchG(final android.accessibilityservice.GestureDescription g, final GestureResultCallback cb, final android.os.Handler h) {
+        if (inClose && !closeGesture) return true;                           // a close is running: every other tap / swipe is dropped
         if (!gestureHitsTool(g)) {                                         // does not touch the STOP button: dispatch at once, the tool stays touchable
             return dispatchGesture(g, cb, h);
         }
@@ -1289,20 +1297,24 @@ public class EmailAccessibilityService extends AccessibilityService {
         return RESUME_UNKNOWN;
     }
 
-    private int closeToken;
+    private volatile int closeToken;
+    private volatile boolean inClose;          // a close (Recents / Force stop) is running
+    private volatile boolean closeGesture;     // the gesture being dispatched belongs to the close itself
     private String closeModeNow = Cfg.CLOSE_BOTH;
 
     /** STOP pressed: a close that is still running must end (it would otherwise go on pressing buttons). */
-    void cancelClose() { closeToken++; resetBusy = false; OverlayService.hideForClose(false); }
+    void cancelClose() { closeToken++; inClose = false; resetBusy = false; OverlayService.hideForClose(false); }
 
     /** Closes Multiple App / Clone Master the way the Settings page says (Close method):
      *  recents = swipe its card away (never Force stop), force = Force stop until the button is greyed out, both = Recents first, Force stop if Recents fails.
      *  Always ends: a hard 2-minute limit calls {@code done0} even if a screen never appeared, so the tool can never hang here. */
     void closeAppViaRecents(final Done done0) {
-        OverlayService.hideForClose(true);                                        // tool invisible + touch-through while Recents / Force stop are worked
+        OverlayService.hideForClose(true);
         final int token = ++closeToken;
+        inClose = true; resetBusy = true;                                         // while Recents / Force stop are worked NO other handler may tap, click or swipe (they hit the Recents screen and opened other apps)
+        cancelFind(); bindRetryToken++;
         final boolean[] fin = {false};
-        final Done done = ok -> { if (fin[0]) return; fin[0] = true; OverlayService.hideForClose(false); done0.run(ok); };
+        final Done done = ok -> { if (fin[0]) return; fin[0] = true; inClose = false; resetBusy = false; OverlayService.hideForClose(false); done0.run(ok); };
         h.postDelayed(() -> {                                                     // safety net (real time): never stay stuck in the close
             if (fin[0] || token != closeToken) return;
             closeToken++;
@@ -1325,6 +1337,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 forceStopSure(() -> recentsGoHome(token, done));
                 return;
             }
+            if (Cfg.CLOSE_KILL.equals(closeModeNow)) { killClose(token, done); return; }   // Close method "Kill": no Recents, no App info, no taps at all
             performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
             postS(() -> recentsStep(token, 0, 0, 0, done), 750);                  // 3) remove every Multiple App / Clone Master / Mako card
         }, 450);
@@ -1341,6 +1354,87 @@ public class EmailAccessibilityService extends AccessibilityService {
         String l = p.toLowerCase();
         if (l.equals("android") || l.startsWith("com.android.settings") || l.contains("packageinstaller") || l.contains("permissioncontroller")) return false;
         return true;
+    }
+
+    /** Screen rect of the app's live window inside Recents (null = the app's window is not visible there). */
+    private android.graphics.Rect appWindowInRecents() {
+        scanAt = 0;
+        android.graphics.Rect best = null; long ba = 0;
+        for (AccessibilityNodeInfo n : allWindowNodes()) {
+            if (!preClosePkg.equals(String.valueOf(n.getPackageName()))) continue;
+            android.graphics.Rect r = new android.graphics.Rect();
+            n.getBoundsInScreen(r);
+            long a = (long) r.width() * r.height();
+            if (a > ba) { ba = a; best = r; }
+        }
+        return best;
+    }
+
+    /** Title unreadable: flick the newest card UP, then LOOK whether the app's window is gone from Recents. Not gone = try the next way
+     *  (fast flick, slower drag, finger-like hold + drag, dismiss action), at the end Force stop (Close method Both). Every way goes UP only. */
+    private void blindFlick(final int token, final int attempt, final Done done) {
+        if (token != closeToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        final android.graphics.Rect win = appWindowInRecents();
+        if (attempt > 0 && win == null) { recentsGoHome(token, done); return; }          // gone: the card was removed
+        if (attempt >= 5) { toast("Recents: card would not go - " + attempt + " ways tried"); recentsFallback(token, done); return; }
+        android.graphics.Rect card = new android.graphics.Rect((int) (dm.widthPixels * 0.17f), (int) (dm.heightPixels * 0.17f), (int) (dm.widthPixels * 0.86f), (int) (dm.heightPixels * 0.75f));
+        if (win != null && win.width() > dm.widthPixels * 0.3f && win.width() < dm.widthPixels * 0.9f && win.height() < dm.heightPixels * 0.9f
+                && win.centerX() > dm.widthPixels * 0.15f && win.centerX() < dm.widthPixels * 0.85f) card = new android.graphics.Rect(win);
+        final float x = card.centerX() + (attempt % 2 == 1 ? card.width() * 0.12f : 0f);
+        final float sy = card.top + card.height() * 0.65f;
+        final float ey = Math.max(dm.heightPixels * 0.04f, card.top - dm.heightPixels * 0.2f);
+        final Runnable next = () -> blindFlick(token, attempt + 1, done);
+        if (attempt == 3) {                                                           // way 4: press, hold, drag up like a real finger
+            slowDragUp(card, x, sy, dm, next);
+            return;
+        }
+        if (attempt == 4) {                                                           // way 5: ask the window to dismiss itself
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                if (!preClosePkg.equals(String.valueOf(n.getPackageName()))) continue;
+                if (dismissViaNode(n)) break;
+            }
+            postS(next, 900);
+            return;
+        }
+        android.graphics.Path bp = new android.graphics.Path();
+        bp.moveTo(x, sy); bp.lineTo(x, ey);
+        final long dur = attempt == 0 ? 130 : attempt == 1 ? 260 : 420;
+        toast("Recents: flick UP " + (attempt + 1) + "/5 at " + posTxt(x, sy));
+        boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(strokeOf(bp, 0, dur)).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 900); }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(next, 900); }
+                }, null);
+        if (!ok) postS(next, 900);
+    }
+
+    /** Close method "Kill": the app is already in the background (Home was pressed), so Android's killBackgroundProcesses ends it.
+     *  Nothing on the screen is touched. Repeated 3 times because a clone app may restart its own process for a moment. */
+    private void killClose(final int token, final Done done) {
+        final java.util.LinkedHashSet<String> pkgs = new java.util.LinkedHashSet<>();
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            android.content.Intent q = new android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+            for (android.content.pm.ResolveInfo ri : pm.queryIntentActivities(q, 0)) {
+                if (getPackageName().equals(ri.activityInfo.packageName)) continue;
+                if (String.valueOf(ri.loadLabel(pm)).trim().equalsIgnoreCase(Cfg.cloneApp())) { pkgs.add(ri.activityInfo.packageName); break; }
+            }
+        } catch (Exception ignored) { }
+        if (cloneAppPkg != null && !cloneAppPkg.equals(getPackageName())) pkgs.add(cloneAppPkg);
+        if (blindFlickAllowed()) pkgs.add(preClosePkg);                           // the app that was in front just before Home (never this tool / launcher / System UI / Settings)
+        if (pkgs.isEmpty()) { toast("Kill: " + Cfg.cloneApp() + " not found"); recentsGoHome(token, done); return; }
+        final android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        final int[] round = {0};
+        postS(new Runnable() {
+            @Override public void run() {
+                if (token != closeToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
+                for (String p : pkgs) { try { am.killBackgroundProcesses(p); } catch (Exception ignored) { } }
+                if (round[0] == 0) toast("Kill: " + pkgs + " closed in the background");
+                if (++round[0] >= 3) { recentsGoHome(token, done); return; }
+                postS(this, 1200);
+            }
+        }, 1000);                                                                 // let the app reach the background first
     }
 
     private float recentsLastX = -1, recentsLastY = -1;
@@ -1416,7 +1510,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 p.moveTo(x, fy); p.lineTo(x, Math.max(1f, dm.heightPixels * 0.03f)); dur = 110;
                 toast("Recents: flick on the card at " + posTxt(x, fy));
             }
-            boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+            boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     strokeOf(p, 0, dur)).build(),
                     new GestureResultCallback() {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 450); }
@@ -1438,20 +1532,10 @@ public class EmailAccessibilityService extends AccessibilityService {
             postS(() -> recentsStep(token, looks + 1, scrolls, closed, done), 300);
             return;
         }
-        if (!blindDone && closed == 0 && blindFlickAllowed()) {                  // title unreadable: flick the newest (centre) card UP, once
+        if (!blindDone && closed == 0 && blindFlickAllowed()) {
             blindDone = true;
-            toast("Recents: card title not readable - flicking the newest card up");
-            android.graphics.Path bp = new android.graphics.Path();
-            bp.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.62f);
-            bp.lineTo(dm.widthPixels * 0.5f, Math.max(1f, dm.heightPixels * 0.03f));
-            final Runnable afterBlind = () -> recentsStep(token, 0, scrolls, closed + 1, done);
-            boolean okb = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    strokeOf(bp, 0, 110)).build(),
-                    new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(afterBlind, 700); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(afterBlind, 700); }
-                    }, null);
-            if (!okb) recentsFallback(token, done);
+            toast("Recents: card title not readable - flicking the newest card UP");
+            blindFlick(token, 0, done);
             return;
         }
         if (scrolls < 3) {                                                        // card not on screen: scroll the Recents list by its own scroll action (NEVER a sideways finger drag: on this kind of phone a sideways drag on a card is wrong, cards leave UPWARD only)
@@ -1544,7 +1628,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                             android.graphics.Path p = new android.graphics.Path();
                             p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
                             p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
-                            dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                            dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                                     strokeOf(p, 0, Cfg.swipe(300))).build(), null, null);
                         }
                     }
@@ -1638,10 +1722,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.accessibilityservice.GestureDescription.StrokeDescription s1 =
                 strokeOf(p1, 0, 350, true);
         final android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, p2, 0, 150, false);
-        boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
+        boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
-                        boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
+                        boolean ok2 = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
                                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 500); }
                                     @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 500); }
@@ -2782,10 +2866,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         long t0 = android.os.SystemClock.uptimeMillis();
         if (scanCache != null && t0 - scanAt < 100) return new java.util.ArrayList<>(scanCache);   // same tick: do not scan again
         java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
+        final int gen0 = stopGen;
         try {
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
             if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
                 if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;   // keyboard keys: slow to read, never needed
+                if (stopGen != gen0) break;                                           // STOP pressed: stop scanning at once
                 AccessibilityNodeInfo r = w.getRoot();
                 if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
                 walk(r, l, 0);
