@@ -2190,11 +2190,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
-            if ("Tigo".equalsIgnoreCase(Cfg.targetApp())) {                    // Tigo: 4-tab bar (play / globe / chat / person). The tab bar sits ~3.4 % of the screen height ABOVE the navigation bar,
-                float usable = getResources().getDisplayMetrics().heightPixels;   // so its height is measured from the usable screen (without the nav bar) - right for 3-button AND gesture navigation
-                float yb = Math.max(0.80f, Math.min(0.96f, (usable - 0.034f * H) / H));
-                float[] dy = {0f, -0.012f, 0.012f, -0.024f, 0.024f, -0.006f, 0.006f, -0.018f, 0.018f, 0.032f, -0.032f, 0f};
-                float[] dx = {0.879f, 0.879f, 0.879f, 0.870f, 0.890f, 0.879f, 0.879f, 0.866f, 0.895f, 0.879f, 0.879f, 0.92f};
+            if ("Tigo".equalsIgnoreCase(Cfg.targetApp())) {                    // Tigo: 4-tab bar (play / globe / chat / person). Measured on 3 screenshots of the real screen (full height incl. nav bar):
+                float yb = 0.909f;                                             // person icon centre = 90.9 % down (90.6 - 91.2 %), 88.1 % across (87.7 - 88.5 %); icon is ~3 % tall, so +-1.6 % still hits it
+                float[] dy = {0f, -0.008f, 0.008f, -0.016f, 0.016f, 0f, -0.004f, 0.004f, -0.024f, 0.024f, 0.032f, -0.032f};
+                float[] dx = {0.881f, 0.881f, 0.881f, 0.881f, 0.881f, 0.870f, 0.892f, 0.870f, 0.881f, 0.881f, 0.881f, 0.881f};
                 spots = new float[12][];
                 for (int k = 0; k < 12; k++) spots[k] = new float[]{dx[k], yb + dy[k]};
             }
