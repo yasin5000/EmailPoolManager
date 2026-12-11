@@ -489,11 +489,11 @@ public class OverlayService extends Service {
             s.updatePlayState();
             if (s.repeatOn) {                                   // REPEAT: begin the next account after a short pause
                 s.nextPending = true; s.persistRun();
-                Toast.makeText(s, "Mission finished - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                Toast.makeText(s, "Mission finished in " + fmtTime(s.lastMissionMs) + " - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
                 s.main.postDelayed(s.nextCycle, Cfg.i("repeat_s") * 1000L);
                 return;
             }
-            Toast.makeText(s, "Mission finished - code bound", Toast.LENGTH_LONG).show();
+            Toast.makeText(s, "Mission finished in " + fmtTime(s.lastMissionMs) + " - code bound", Toast.LENGTH_LONG).show();
         });
     }
 
@@ -808,11 +808,43 @@ public class OverlayService extends Service {
     //      so a STOP button on the main thread reacted late. This one reacts at once and cancels the job before the main thread is free again.
     private android.os.HandlerThread stopThread;
     private android.os.Handler stopH;
-    private Button fastStopBtn;
+    private LinearLayout fastStopBtn;          // STOP button + the mission timer under it
+    private TextView fastTimerTv;
     private WindowManager.LayoutParams fastLp;
     private volatile boolean fastAttached;
     private volatile long fPassUntil, fPassSince;
     private boolean fastMoved;
+
+    // ---- mission timer (shown under the STOP button): counts from PLAY / READY / RESUME / next REPEAT account until the mission ends or STOP
+    private volatile long missionStart, lastMissionMs;
+    private boolean timerWasPlaying;
+
+    private static String fmtTime(long ms) {
+        long t = Math.max(0, ms) / 1000, h = t / 3600, m = (t % 3600) / 60, sec = t % 60;
+        return h > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, sec) : String.format(java.util.Locale.US, "%02d:%02d", m, sec);
+    }
+
+    private String timerText() {
+        if (playing && missionStart > 0) return "Time " + fmtTime(android.os.SystemClock.uptimeMillis() - missionStart);
+        if (lastMissionMs > 0) return "Last " + fmtTime(lastMissionMs);
+        return "Time 00:00";
+    }
+
+    private void trackMissionTimer() {                          // called on every change of playing (via applyMode)
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (playing && !timerWasPlaying) { missionStart = now; timerWasPlaying = true; }
+        else if (!playing && timerWasPlaying) { lastMissionMs = now - missionStart; timerWasPlaying = false; }
+    }
+
+    private final Runnable fastTick = new Runnable() {
+        @Override public void run() {
+            try {
+                if (!fastAttached || fastTimerTv == null) return;
+                fastTimerTv.setText(timerText());
+                stopH.postDelayed(this, 500);
+            } catch (Exception ignored) { }
+        }
+    };
 
     private void showFastStop(final boolean show) {
         if (stopThread == null) {
@@ -829,6 +861,7 @@ public class OverlayService extends Service {
                     if (!fastMoved) { fastLp.x = px; fastLp.y = py; }
                     if (!fastAttached) { wm.addView(fastStopBtn, fastLp); fastAttached = true; }
                     else wm.updateViewLayout(fastStopBtn, fastLp);
+                    stopH.removeCallbacks(fastTick); stopH.post(fastTick);
                 } else if (fastAttached) {
                     wm.removeView(fastStopBtn); fastAttached = false;
                 }
@@ -839,14 +872,24 @@ public class OverlayService extends Service {
     private void buildFastStop() {
         final Button b = makeButton("■  STOP", 0xFFEF4444, 0xFFB91C1C, v -> { });
         b.setTextSize(12f);
-        fastStopBtn = b;
-        fastLp = new WindowManager.LayoutParams(dp(78), dp(40), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        final TextView tv = new TextView(this);
+        tv.setTextColor(0xFFFFFFFF); tv.setTextSize(11f); tv.setTypeface(Typeface.DEFAULT_BOLD); tv.setGravity(Gravity.CENTER);
+        tv.setText(timerText()); tv.setBackground(grad(0xFF1E293B, 0xFF0F172A, 10));
+        fastTimerTv = tv;
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(b, new LinearLayout.LayoutParams(dp(78), dp(40)));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(dp(78), dp(22));
+        tlp.topMargin = dp(2);
+        box.addView(tv, tlp);
+        fastStopBtn = box;
+        fastLp = new WindowManager.LayoutParams(dp(78), dp(64), WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
         fastLp.gravity = Gravity.TOP | Gravity.START;
         final float[] st = new float[4];
         final boolean[] mv = {false};
         final int slop = ViewConfiguration.get(this).getScaledTouchSlop() * 2;
-        b.setOnTouchListener((v, e) -> {
+        final View.OnTouchListener dragStop = (v, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     st[0] = e.getRawX(); st[1] = e.getRawY(); st[2] = fastLp.x; st[3] = fastLp.y; mv[0] = false;
@@ -855,15 +898,17 @@ public class OverlayService extends Service {
                     if (!mv[0] && (Math.abs(e.getRawX() - st[0]) > slop || Math.abs(e.getRawY() - st[1]) > slop)) mv[0] = true;
                     if (mv[0]) {
                         fastLp.x = (int) (st[2] + e.getRawX() - st[0]); fastLp.y = (int) (st[3] + e.getRawY() - st[1]);
-                        try { wm.updateViewLayout(v, fastLp); } catch (Exception ignored) { }
+                        try { wm.updateViewLayout(fastStopBtn, fastLp); } catch (Exception ignored) { }
                     }
                     return true;
                 case MotionEvent.ACTION_UP:
-                    if (!mv[0]) fastStopClicked(); else fastMoved = true;
+                    if (!mv[0] && v == b) fastStopClicked(); else if (mv[0]) fastMoved = true;   // only the STOP button stops; the timer under it just drags
                     return true;
                 default: return true;
             }
-        });
+        };
+        b.setOnTouchListener(dragStop);
+        tv.setOnTouchListener(dragStop);
     }
 
     /** Runs on the fast-stop thread: flags are flipped at once (volatile), the rest of STOP follows on the main thread. */
@@ -914,7 +959,7 @@ public class OverlayService extends Service {
     static android.graphics.Rect toolRect() {
         final OverlayService s = instance;
         if (s != null && s.fastAttached && s.fastLp != null)
-            return new android.graphics.Rect(s.fastLp.x, s.fastLp.y, s.fastLp.x + s.dp(78), s.fastLp.y + s.dp(40));
+            return new android.graphics.Rect(s.fastLp.x, s.fastLp.y, s.fastLp.x + s.dp(78), s.fastLp.y + s.dp(64));
         if (s == null || s.root == null || s.lp == null || !s.root.isShown()) return null;
         int w = s.root.getWidth(), h = s.root.getHeight();
         if (w <= 0 || h <= 0) return null;
@@ -981,6 +1026,7 @@ public class OverlayService extends Service {
      *  on the screen undisturbed and the user can still stop it at any moment. */
     private void applyMode() {
         if (root == null || stopChip == null || counterBox == null) return;
+        trackMissionTimer();
         final boolean run = isRunning();
         if (wasRunning && !run) collapsed = false;                 // job over: the full panel comes back
         wasRunning = run;

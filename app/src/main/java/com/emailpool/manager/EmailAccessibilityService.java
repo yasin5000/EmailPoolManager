@@ -263,7 +263,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private long openWaitSince;
     /** Opens a clone card of the Multiple App list. 1st / 3rd try: node click; 2nd / 4th: a REAL touch on the card (the node click can be accepted without opening anything). */
     private void openCard(AccessibilityNodeInfo card) {
-        if (cloneClickTry++ % 2 == 0) { clickNode(card); return; }
+        if (cloneClickTry++ % 2 == 1) { clickNode(card); return; }          // 1st try: a REAL touch on the card (list cards often ignore node clicks); next try: node click
         android.graphics.Rect r = new android.graphics.Rect();
         card.getBoundsInScreen(r);
         if (r.width() > 0) tapAt(r.centerX(), r.centerY()); else clickNode(card);
@@ -331,7 +331,12 @@ public class EmailAccessibilityService extends AccessibilityService {
             for (AccessibilityNodeInfo y : r) { y.getBoundsInScreen(b); if (a.equals(b)) { dup = true; break; } }
             if (!dup) r.add(x);                                  // "Mako" + "2" in one card -> one entry
         }
-        return r;
+        // an app card is small (about a quarter of the screen width): a clickable that spans the screen is a row / section, not the clone
+        java.util.List<AccessibilityNodeInfo> small = new java.util.ArrayList<>();
+        android.util.DisplayMetrics dmc = getResources().getDisplayMetrics();
+        android.graphics.Rect q = new android.graphics.Rect();
+        for (AccessibilityNodeInfo y : r) { y.getBoundsInScreen(q); if (q.width() > 0 && q.width() <= dmc.widthPixels * 0.45f && q.height() <= dmc.heightPixels * 0.30f) small.add(y); }
+        return small.isEmpty() ? r : small;
     }
 
     private java.util.List<android.graphics.Rect> rectsOf(java.util.List<AccessibilityNodeInfo> l) {
@@ -344,6 +349,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private String cSig;
     private int cSame, cSwipes, maxBefore, rescans, scanMax;
+    private final java.util.Set<Integer> beforeNums = new java.util.HashSet<>();   // clone numbers that were on the list before the new clone was made
     private boolean scrollUp;          // clone-list scan direction: false = down, true = up (the app may be anywhere in the list)
 
     private void resetListScroll() { cSig = null; cSame = 0; cSwipes = 0; }
@@ -493,6 +499,21 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser() || n.getText() == null) continue;
             if (n.getText().toString().trim().equals(String.valueOf(no))) { n.getBoundsInScreen(br); badgeTop = br.top; break; }
         }
+        if (badgeTop < 0 && no <= 1) {                       // the first clone has NO badge: it is the icon above the first badge (or the only / top icon when there is no badge at all)
+            int firstBadge = Integer.MAX_VALUE;
+            for (AccessibilityNodeInfo n : all) {
+                if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser() || n.getText() == null) continue;
+                if (n.getText().toString().trim().matches("\\d{1,3}")) { n.getBoundsInScreen(br); firstBadge = Math.min(firstBadge, br.top); }
+            }
+            AccessibilityNodeInfo top = null; int tTop = Integer.MAX_VALUE, tLeft = Integer.MAX_VALUE;
+            for (AccessibilityNodeInfo n : byLabel(all, label, true)) {
+                if (!cur.equals(String.valueOf(n.getPackageName())) || !n.isVisibleToUser()) continue;
+                n.getBoundsInScreen(ir);
+                if (ir.isEmpty() || ir.top >= firstBadge - 5) continue;
+                if (ir.top < tTop - 10 || (Math.abs(ir.top - tTop) <= 10 && ir.left < tLeft)) { top = n; tTop = ir.top; tLeft = ir.left; }
+            }
+            return top;
+        }
         if (badgeTop < 0) return null;
         int nextBadgeTop = Integer.MAX_VALUE;
         for (AccessibilityNodeInfo n : all) {
@@ -541,7 +562,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void runClone(final String label, final String pkg, final Done done0, final int reuse, final int startStep) {
         if (pkg != null) cloneAppPkg = pkg;
-        scanMax = 0; scrollUp = false;
+        scanMax = 0; scrollUp = false; beforeNums.clear();
         final int token = ++findToken;
         cloneLoopToken = token; cloneLoopOn = true; beyondTicks = 0;
         final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
@@ -637,8 +658,10 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (hasScrollable(all) && !masterAddScreen(all, cur)) { if (!scrollListTick(all)) return false; }   // real list: go to the bottom so the highest clone number is known; plain page: no wait
                 } else {                                         // scroll to the bottom first, remembering the highest clone number seen on the way (the list may be longer than the screen)
                     scanMax = Math.max(scanMax, maxCloneNumber(all, label));
+                    for (AccessibilityNodeInfo c0 : cloneItems(all, label)) beforeNums.add(cloneNumber(c0));   // first clone = no number = 1, then 2, 3, 4 ...
                     if (!scrollListTick(all)) return false;
                 }
+                if (!masterMode) for (AccessibilityNodeInfo c0 : cloneItems(all, label)) beforeNums.add(cloneNumber(c0));
                 maxBefore = masterMode ? masterBadgeMax(all, cur) : Math.max(scanMax, maxCloneNumber(all, label));
                 scanMax = 0; scrollUp = false;
                 if (masterMode) beforeSig = masterSig(all, cur);
@@ -730,7 +753,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                     }
                     int want = reuseNo > 0 ? reuseNo : badge;     // the clone made for this account (reopen = the same number)
                     AccessibilityNodeInfo icon = want > 0 ? masterIconForBadge(all, cur, label, want) : null;
-                    if (icon == null) icon = masterLowestIcon(all, cur, label);   // number not exposed: newest = lowest
+                    if (icon == null && (reuseNo == 0 || badge == 0)) icon = masterLowestIcon(all, cur, label);   // number not exposed: newest = lowest
+                    if (icon == null && reuseNo > 0 && badge > 0 && !scrollUp) { scrollUp = true; resetListScroll(); return false; }   // the wanted clone is above: scroll up to it
                     if (icon == null) {
                         if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; }
                         resetListScroll();
@@ -763,7 +787,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                         reuseNo = mx; lastCloneNo = mx;
                     }
                     openCard(hit);
-                    toast("Opened the SAME " + label + " clone again (" + reuseNo + ")");
+                    toast("Opened the SAME " + label + (reuseNo <= 1 ? " clone again (first one, name only)" : " clone again " + reuseNo));
                     deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
                     tries = 0; step = 5;
                     return false;
@@ -771,10 +795,12 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (onSearch) { if (++tries == 8) step = 3; return false; }   // button press missed: press again
                 AccessibilityNodeInfo pickNode = null;
                 int maxNow = maxBefore;
-                for (AccessibilityNodeInfo c : cloneItems(all, label)) {      // the new clone has the highest number: it can be anywhere in the list (top, middle, bottom)
+                int bestNo = -1;
+                for (AccessibilityNodeInfo c : cloneItems(all, label)) {      // the new clone = a card whose number was NOT in the list before (first clone: just the name = 1, then 2, 3, 4 ...)
                     int cn = cloneNumber(c);
-                    if (cn > maxNow) { maxNow = cn; pickNode = c; }
+                    if ((cn > maxBefore || !beforeNums.contains(cn)) && cn > bestNo) { bestNo = cn; pickNode = c; }
                 }
+                if (pickNode != null) maxNow = bestNo;
                 if (pickNode == null) {                                       // not on screen: scroll down to the bottom, then back up to the top, then look again
                     if (!scrollListTick(all)) return false;
                     if (!scrollUp) { scrollUp = true; resetListScroll(); return false; }
@@ -786,7 +812,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 scrollUp = false;
                 openCard(pickNode);
                 lastCloneNo = maxNow;
-                toast("Opened new " + label + " clone (" + maxNow + ")");
+                toast("Opened new " + label + (maxNow <= 1 ? " clone (first one, name only)" : " clone " + maxNow));
                 deadlineAt = android.os.SystemClock.uptimeMillis() + 45_000;
                 tries = 0; step = 5;
                 return false;
@@ -810,7 +836,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (cur.equals(pkg) && !loginScreen && !byLabel(all, "Multiple", false).isEmpty()) {          // still on the Multiple App list: the tap on the clone did not open it -> open the SAME clone again (touch / node click alternate)
                     long nw = android.os.SystemClock.uptimeMillis();
                     if (openWaitSince == 0) openWaitSince = nw;
-                    if (nw - openWaitSince > 4500 && lastCloneNo > 0) {
+                    if (nw - openWaitSince > 2500 && lastCloneNo > 0) {
                         openWaitSince = 0; reuseNo = lastCloneNo; rescans = 0; tries = 0; resetListScroll(); scrollUp = false; step = 4;
                         toast("Clone did not open - tapping it again");
                     }
