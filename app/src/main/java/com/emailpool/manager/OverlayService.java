@@ -448,6 +448,24 @@ public class OverlayService extends Service {
         });
     }
 
+    /** Bind failed too many times: the tool STOPS (REPEAT on or off) and the app is left exactly where it is - nothing is closed, no next account. */
+    static void stopBindFailed(final String why) {
+        final OverlayService s = instance;
+        autoOn = false;
+        if (s == null) return;
+        s.main.post(() -> {
+            readyMode = false;
+            hideForClose(false);
+            s.nextPending = false; s.main.removeCallbacks(s.nextCycle);
+            s.main.removeCallbacks(s.watchdog); s.main.removeCallbacks(s.findRetry);
+            s.playing = false;
+            EmailAccessibilityService a = EmailAccessibilityService.instance;
+            if (a != null) { a.cancelClose(); a.cancelFind(); a.resetAuto(); }
+            s.updatePlayState();
+            Toast.makeText(s, "STOPPED: " + why + " - the app was NOT closed", Toast.LENGTH_LONG).show();
+        });
+    }
+
     private void restartCycle(String why) {
         main.removeCallbacks(watchdog);
         if (!repeatOn || nextPending || !playing) return;      // REPEAT off, already restarting, or STOP pressed

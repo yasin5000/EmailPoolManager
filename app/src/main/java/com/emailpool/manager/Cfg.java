@@ -76,6 +76,7 @@ final class Cfg {
             case "signin_s":     return 30f;
             case "back_retries": return 3f;
             case "app_restarts": return 6f;
+            case "bind_tries":   return 12f;   // Bind Invitation Code retried this many times (app stays open), then the tool STOPS
             default:             return 1f;   // every automatic step (t_*) is always ON
         }
     }

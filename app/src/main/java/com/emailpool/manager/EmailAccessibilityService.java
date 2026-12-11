@@ -777,10 +777,14 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (inCheck || now - lastGenderCheck < Math.max(250L, Cfg.ms(400L))) return;                      // throttle
         inCheck = true;
         try { runScreenChecks(now); }
+        catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
+            if (now - lastErrToast > 4000L) { lastErrToast = now; toast("ERROR in screen check: " + ex + " @ " + (ex.getStackTrace().length > 0 ? ex.getStackTrace()[0].getMethodName() + ":" + ex.getStackTrace()[0].getLineNumber() : "")); }
+        }
         finally { inCheck = false; lastGenderCheck = android.os.SystemClock.uptimeMillis(); }   // throttle counts from the END of a pass
     }
 
     private boolean inCheck;
+    private long lastErrToast;
 
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
@@ -805,6 +809,116 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (handleReward(now)) return;                                            // Newbie Reward popup
         if (Cfg.on("t_gender") && handleBirthday(now)) return;                                              // Birthday (Tigo / Niko): 2000-01-01 -> Confirm
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
+        birthdayByPicture(now);                                                   // Birthday screen the tool cannot READ: recognised by its PICTURE, arrow pressed
+        screenDump(wn, now);                                                      // nothing above knew this screen: say what the tool can read here
+    }
+
+    // ------------------------------------------------------------------ Birthday screen recognised by its PICTURE (works even when the app gives no readable texts)
+    private long lastShotAt, lastPicTap, lastShotFail;
+    private volatile boolean shotBusy;
+    private int picTaps;
+
+    /** Takes a screenshot (Android 11+) and looks for the Birthday screen: a full-width GREY highlight band across the wheels (upper middle) AND the wide
+     *  pink-purple arrow pill in the lower part. When both are there, the pill is tapped exactly where it was SEEN. Runs at any time, only while no other handler knows the screen. */
+    private void birthdayByPicture(long now) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        if (shotBusy || now - lastShotAt < 1500L) return;
+        lastShotAt = now; shotBusy = true;
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+                @Override public void onSuccess(ScreenshotResult res) {
+                    try {
+                        android.graphics.Bitmap hw = android.graphics.Bitmap.wrapHardwareBuffer(res.getHardwareBuffer(), res.getColorSpace());
+                        if (hw != null) {
+                            android.graphics.Bitmap bm = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                            hw.recycle();
+                            if (bm != null) { analysePicture(bm); bm.recycle(); }
+                        }
+                        try { res.getHardwareBuffer().close(); } catch (Exception ignored) { }
+                    } catch (Throwable e) { toast("Picture check error: " + e); }
+                    finally { shotBusy = false; }
+                }
+                @Override public void onFailure(int code) {
+                    shotBusy = false;
+                    long t = android.os.SystemClock.uptimeMillis();
+                    if (t - lastShotFail > 20000L) { lastShotFail = t; toast("Screenshot not possible (code " + code + ") - switch the Accessibility service OFF and ON once"); }
+                }
+            });
+        } catch (Throwable e) { shotBusy = false; }
+    }
+
+    private static boolean pinkPx(int c) {
+        int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+        return r > 150 && g < 115 && b > 80 && r - g > 70;
+    }
+
+    private static boolean greyPx(int c) {
+        int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+        int lum = (r + g + b) / 3;
+        return lum > 42 && lum < 120 && Math.abs(r - g) < 30 && Math.abs(g - b) < 30;
+    }
+
+    private void analysePicture(android.graphics.Bitmap bm) {
+        final int w = bm.getWidth(), h = bm.getHeight();
+        // 1) the grey highlight band across the wheels: look at the far-left strip (the band runs edge to edge)
+        int runStart = -1, bestRun = 0, bestStart = -1;
+        for (int y = (int) (h * 0.28f); y < (int) (h * 0.52f); y += 2) {
+            int hit = 0;
+            for (int x = 2; x <= 14; x += 4) if (greyPx(bm.getPixel(Math.min(w - 1, x), y))) hit++;
+            if (hit >= 3) { if (runStart < 0) runStart = y; int len = y - runStart; if (len > bestRun) { bestRun = len; bestStart = runStart; } }
+            else runStart = -1;
+        }
+        boolean band = bestRun >= h * 0.03f && bestRun <= h * 0.10f;
+        // 2) the wide pink-purple arrow pill in the lower part
+        int y1 = -1, y2 = -1, minX = w, maxX = 0;
+        for (int y = (int) (h * 0.72f); y < (int) (h * 0.93f); y += Math.max(2, h / 400)) {
+            int cnt = 0, lo = w, hi = 0;
+            for (int x = 0; x < w; x += Math.max(2, w / 120)) if (pinkPx(bm.getPixel(x, y))) { cnt++; lo = Math.min(lo, x); hi = Math.max(hi, x); }
+            if (cnt >= 120 * 0.38f) { if (y1 < 0) y1 = y; y2 = y; minX = Math.min(minX, lo); maxX = Math.max(maxX, hi); }
+        }
+        boolean pill = y1 >= 0 && (y2 - y1) >= h * 0.03f && (y2 - y1) <= h * 0.10f && (maxX - minX) >= w * 0.45f;
+        if (!(band && pill)) return;                                            // not the Birthday screen (the Gender screen has the pill but no grey band)
+        final float cx = (minX + maxX) / 2f, cy = (y1 + y2) / 2f;
+        final long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastPicTap < 1400L) return;
+        lastPicTap = now;
+        final int k = picTaps++;
+        final float jx = cx + ((k % 3) - 1) * w * 0.03f, jy = cy + (((k / 3) % 3) - 1) * h * 0.008f;     // each try a little different, still inside the pill
+        pastLogin = true;
+        toast("BIRTHDAY screen recognised by picture - arrow seen at " + Math.round(cx) + "," + Math.round(cy) + "px (try " + (k + 1) + ")");
+        android.graphics.Path path = new android.graphics.Path();
+        path.moveTo(jx, jy);
+        dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + (k % 3) * 70)).build(), null, null);
+        toast("TAP at " + posTxt(jx, jy));
+    }
+
+    private long lastDump;
+    /** Shown when NO handler recognised the screen (every 6 s): package, number of readable items, and their texts - so a screen that the tool cannot read is easy to see and fix. */
+    private void screenDump(java.util.List<AccessibilityNodeInfo> wn, long now) {
+        if (now - lastDump < 6000L || now - lastPicTap < 5000L) return;
+        try {
+            if (progressScreenVisible() || errorOrBlockVisibleQuick(wn)) return;
+            lastDump = now;
+            StringBuilder sb = new StringBuilder();
+            int shown = 0;
+            android.graphics.Rect r = new android.graphics.Rect();
+            for (AccessibilityNodeInfo n : wn) {
+                if (!n.isVisibleToUser()) continue;
+                String t = n.getText() != null ? n.getText().toString().trim() : "";
+                if (t.isEmpty() && n.getContentDescription() != null) t = "(d)" + n.getContentDescription().toString().trim();
+                if (t.isEmpty()) continue;
+                if (shown++ >= 10) break;
+                n.getBoundsInScreen(r);
+                sb.append(t.length() > 16 ? t.substring(0, 16) : t).append('@').append(Math.round(r.centerY() * 100f / realDm().heightPixels)).append("% ");
+            }
+            String pkg = wn.isEmpty() ? "-" : String.valueOf(wn.get(0).getPackageName());
+            toast("UNKNOWN SCREEN  " + pkg + "  items=" + wn.size() + "  texts: " + (sb.length() == 0 ? "NONE readable" : sb.toString()));
+        } catch (Exception ignored) { }
+    }
+
+    private boolean errorOrBlockVisibleQuick(java.util.List<AccessibilityNodeInfo> wn) {
+        try { return googleErrorVisible(wn) || adminBlockVisible(wn); } catch (Exception e) { return false; }
     }
 
     /** Google's account chooser / work sign-in screens are on top of (or instead of) the Mako login: the "Google" button must not be tapped then. */
@@ -1876,6 +1990,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void startProfileScroll() {
+        pastLogin = true;
         profileBusy = true; pSwipes = 0; pSame = 0;
         toast("Profile opened - scrolling down");
         postS(() -> { pSig = screenSig(); profileSwipeStep(); }, 600);   // let the page finish loading
@@ -1976,6 +2091,14 @@ public class EmailAccessibilityService extends AccessibilityService {
     boolean bindBusy() { return profileBusy; }
 
     void retryBind(String why) {
+        pastLogin = true;                                      // a Bind is being worked on = the account IS signed in: the app must never be closed from here
+        if (bindRetries >= Cfg.i("bind_tries")) {              // many tries and still not bound: STOP (REPEAT on or off), the app stays open as it is
+            final int n = bindRetries;
+            bindRetryToken++; profileBusy = false;
+            toast("Bind failed " + n + " times (" + why + ") - stopping");
+            OverlayService.stopBindFailed("Bind not done after " + n + " tries (" + why + ")");
+            return;
+        }
         final int token = ++bindRetryToken;
         bindRetries++;
         profileBusy = true;                                    // nothing else touches the screen while we walk back to Home
@@ -2034,6 +2157,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void bindHide() { if (!OverlayService.isHidden()) OverlayService.hideForClose(true); }
 
     private void fillBindCode(int attempt) {
+        pastLogin = true;
         bindHide();
         if (alreadyBoundSeen(null)) { finishAlreadyBound(); return; }
         final String code = Codes.mother(this);
@@ -2256,8 +2380,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     private String birthdayLastCol = "";
 
     private boolean birthdayVisible(java.util.List<AccessibilityNodeInfo> all) {
-        return !byLabel(all, "Birthday", true).isEmpty() && !byLabel(all, "Year", true).isEmpty()
-                && !byLabel(all, "Month", true).isEmpty() && !byLabel(all, "Day", true).isEmpty();
+        return (!byLabel(all, "Birthday", false).isEmpty() || !byLabel(all, "Birth", false).isEmpty() || !byLabel(all, "Date of birth", false).isEmpty())
+                && !byLabel(all, "Year", false).isEmpty() && !byLabel(all, "Month", false).isEmpty() && !byLabel(all, "Day", false).isEmpty();
     }
 
     /** Reads one wheel column: {selected value, its centre y, row pitch} or null when no number is readable. The selected row is the middle one. */
@@ -2305,6 +2429,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return false;
         if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDrags = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
+        pastLogin = true;                                                      // Birthday screen = signed in
         if (now < birthdayBusyUntil) return true;
         android.util.DisplayMetrics dm = realDm();
         String[] names = {"Year", "Month", "Day"};
@@ -2313,7 +2438,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         boolean allOk = true;
         float refY = -1f;
         for (int i = 0; i < 3; i++) {
-            AccessibilityNodeInfo head = byLabel(all, names[i], true).get(0);
+            java.util.List<AccessibilityNodeInfo> hl = byLabel(all, names[i], true);
+            if (hl.isEmpty()) hl = byLabel(all, names[i], false);
+            if (hl.isEmpty()) return false;
+            AccessibilityNodeInfo head = hl.get(0);
             float[] w = readWheel(all, head, regex[i], refY);
             if (i == 0 && w != null) refY = w[1];
             android.graphics.Rect hr = new android.graphics.Rect();
@@ -2476,6 +2604,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> female = byLabel(all, "Female", true);
         if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; genderMaleTaps = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
+        pastLogin = true;                                                      // Gender screen = signed in
         if (now - lastGenderTap < Cfg.ms(600L)) return true;                  // fast loop: one step every ~0.6 s
         lastGenderTap = now;
         AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
