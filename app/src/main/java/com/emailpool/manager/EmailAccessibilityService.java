@@ -811,7 +811,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** STOP pressed: forget half-finished state so the next PLAY starts clean. */
     void resetAuto() {
         OverlayService.restoreAfterDrag();
-        sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;
+        sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0; nextRetries = 0;
         genderBusy = false; genderStage = 0;
         lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
         profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
@@ -855,8 +855,18 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** "Something went wrong - There was a problem communicating with Google servers - Try again later." */
     private boolean googleErrorVisible(java.util.List<AccessibilityNodeInfo> all) {
         return !byLabel(all, "communicating with Google servers", false).isEmpty()
-                || (!byLabel(all, "Something went wrong", false).isEmpty() && !byLabel(all, "Try again later", false).isEmpty());
+                || (!byLabel(all, "Something went wrong", false).isEmpty() && !byLabel(all, "Try again later", false).isEmpty())
+                || retryNextVisible(all);
     }
+
+    /** Variant "Something went wrong - Sorry, something went wrong there. Try again." with a NEXT button: pressing NEXT retries the same mail. */
+    private boolean retryNextVisible(java.util.List<AccessibilityNodeInfo> all) {
+        if (byLabel(all, "Something went wrong", false).isEmpty()) return false;
+        for (AccessibilityNodeInfo n : byLabel(all, "Next", true)) if (n.isVisibleToUser()) return true;
+        return false;
+    }
+
+    private int nextRetries;
 
     /** Error screen on for 1.5 s. The pair stays in the tool's stock the whole time.
      *  1-3: press Back, the sign-in screens are filled again with the SAME mail/pass.
@@ -866,10 +876,22 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 2) return false;
         if (!googleErrorVisible(all)) {
             errSince = 0;
-            if (lastErrSeen != 0 && now - lastErrSeen > 90_000) { errBacks = 0; lastErrSeen = 0; }   // it moved on: fresh budget
+            if (lastErrSeen != 0 && now - lastErrSeen > 90_000) { errBacks = 0; nextRetries = 0; lastErrSeen = 0; }   // it moved on: fresh budget
             return false;
         }
         lastErrSeen = now;
+        if (retryNextVisible(all) && nextRetries < 8) {                                    // "Sorry, something went wrong there. Try again." + NEXT: press NEXT, same mail/pass again
+            if (errSince == 0) errSince = now;
+            if (now - errSince < 1500L) return true;                                       // short pause, then NEXT
+            if (now - lastErrAct < 3000L) return true;
+            lastErrAct = now; errSince = 0;
+            sawPass = false; clearSince = 0; passShown = false; signinShown = false;      // refill the SAME mail/pass from the stock
+            stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
+            tapNext(nextRetries % 3);
+            nextRetries++;
+            toast("Google error - pressed NEXT, same mail again (" + nextRetries + "/8)");
+            return true;
+        }
         if (errSince == 0) errSince = now;
         if (now - errSince < 15_000L) return true;                                         // must stay on screen 15 s (real time): could be a flash / slow net
         if (now - lastErrAct < 25_000L) return true;                                       // give the last action plenty of time to work
@@ -2161,16 +2183,21 @@ public class EmailAccessibilityService extends AccessibilityService {
         float W = dm.widthPixels, H = dm.heightPixels;
         AccessibilityNodeInfo tab = findProfileTab(all);
         float x, y;
-        if (tab != null && attempt % 4 == 0) {
+        if (tab != null && attempt % 4 == 3) {
             android.graphics.Rect r = new android.graphics.Rect();
             tab.getBoundsInScreen(r);
             x = r.centerX(); y = r.centerY();
         } else {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
-            if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: 4-tab bar (play / globe / chat / person); person icon measured at ~86.5 % across, ~89.9 % down
-                spots = new float[][]{{0.881f, 0.912f}, {0.881f, 0.922f}, {0.870f, 0.905f}, {0.892f, 0.915f}, {0.881f, 0.900f}, {0.866f, 0.920f},
-                                      {0.875f, 0.930f}, {0.90f, 0.905f}, {0.866f, 0.899f}, {0.85f, 0.912f}, {0.93f, 0.912f}, {0.833f, 0.90f}};   // measured on a real Tigo home screen: person icon at 88 % across, 91 % down
+            if ("Tigo".equalsIgnoreCase(Cfg.targetApp())) {                    // Tigo: 4-tab bar (play / globe / chat / person). The tab bar sits ~3.4 % of the screen height ABOVE the navigation bar,
+                float usable = getResources().getDisplayMetrics().heightPixels;   // so its height is measured from the usable screen (without the nav bar) - right for 3-button AND gesture navigation
+                float yb = Math.max(0.80f, Math.min(0.96f, (usable - 0.034f * H) / H));
+                float[] dy = {0f, -0.012f, 0.012f, -0.024f, 0.024f, -0.006f, 0.006f, -0.018f, 0.018f, 0.032f, -0.032f, 0f};
+                float[] dx = {0.879f, 0.879f, 0.879f, 0.870f, 0.890f, 0.879f, 0.879f, 0.866f, 0.895f, 0.879f, 0.879f, 0.92f};
+                spots = new float[12][];
+                for (int k = 0; k < 12; k++) spots[k] = new float[]{dx[k], yb + dy[k]};
+            }
             if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: bar layout not measured -> sweep the rightmost slot of a 3 / 4 / 5-tab bar at several heights (also low bars with gesture navigation)
                 spots = new float[][]{{0.875f, 0.93f}, {0.90f, 0.93f}, {0.875f, 0.91f}, {0.90f, 0.945f}, {0.833f, 0.93f}, {0.93f, 0.93f},
                                       {0.875f, 0.95f}, {0.90f, 0.91f}, {0.875f, 0.895f}, {0.833f, 0.91f}, {0.90f, 0.96f}, {0.93f, 0.945f},
