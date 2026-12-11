@@ -143,7 +143,13 @@ public class OverlayService extends Service {
         main.removeCallbacks(ticker);
         main.post(ticker);
         main.removeCallbacks(a11yGuard);
-        main.postDelayed(a11yGuard, 2000);
+        main.postDelayed(a11yGuard, 1000);
+        if (a11yObserver == null) {                                              // react the moment the setting changes (no waiting for the timer)
+            a11yObserver = new android.database.ContentObserver(main) {
+                @Override public void onChange(boolean selfChange) { guardSafe(); }
+            };
+            getContentResolver().registerContentObserver(Settings.Secure.getUriFor(Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES), false, a11yObserver);
+        }
         if (intent == null && prefs.getBoolean("auto_run", false) && (prefs.getBoolean("auto_ready", false) || QueueStore.get(this).peek() != null)) resumeAfterKill();
         return START_STICKY;   // system restarts the tool if the process is killed
     }
@@ -175,6 +181,7 @@ public class OverlayService extends Service {
         if (instance == this) instance = null;
         main.removeCallbacks(ticker);
         main.removeCallbacks(a11yGuard);
+        try { if (a11yObserver != null) getContentResolver().unregisterContentObserver(a11yObserver); } catch (Exception ignored) { }
         main.removeCallbacks(findRetry);
         if (LicenseServer.configured()) {                       // tell the server the tool is no longer running
             final android.content.Context app = getApplicationContext();
@@ -201,10 +208,34 @@ public class OverlayService extends Service {
     private long lastA11yHint;
     private final Runnable a11yGuard = new Runnable() {
         @Override public void run() {
-            try { guardAccessibility(); } catch (Exception ignored) { }
-            main.postDelayed(this, 2500);
+            guardSafe();
+            main.postDelayed(this, 2000);
         }
     };
+
+    private long lastGuardErr;
+    private boolean guardAnnounced;
+    private android.database.ContentObserver a11yObserver;
+
+    private void guardSafe() {
+        try {
+            if (!guardAnnounced) {
+                guardAnnounced = true;
+                boolean ok = checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED;
+                Toast.makeText(this, "Accessibility auto-on: permission " + (ok ? "OK" : "MISSING"), Toast.LENGTH_SHORT).show();
+            }
+            guardAccessibility();
+        } catch (Throwable e) {
+            long t = SystemClock.elapsedRealtime();
+            if (t - lastGuardErr > 10_000L) { lastGuardErr = t; Toast.makeText(this, "Accessibility auto-on failed: " + e, Toast.LENGTH_LONG).show(); }
+        }
+    }
+
+    /** Called by the accessibility service the moment it is switched off / unbound. */
+    static void guardNow() {
+        final OverlayService s = instance;
+        if (s != null) { s.main.postDelayed(s::guardSafe, 300); s.main.postDelayed(s::guardSafe, 1500); }
+    }
 
     private void guardAccessibility() {
         final String comp = new android.content.ComponentName(this, EmailAccessibilityService.class).flattenToString();

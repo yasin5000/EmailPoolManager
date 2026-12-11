@@ -3159,7 +3159,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     @Override public void onInterrupt() { }
 
-    @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacks(ticker); instance = null; lastEditable = null; return super.onUnbind(i); }
+    @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacks(ticker); instance = null; lastEditable = null; OverlayService.guardNow(); return super.onUnbind(i); }
 
     @Override public void onDestroy() { h.removeCallbacks(ticker); instance = null; super.onDestroy(); }
 
