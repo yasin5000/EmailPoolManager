@@ -487,6 +487,15 @@ public class OverlayService extends Service {
             autoOn = false;                                     // nothing is clicked during the pause
             s.playing = false;
             s.updatePlayState();
+            if (readyMode && readyTotal > 0) {
+                readyDone++;
+                if (readyDone >= readyTotal) {                  // every Play Store clone has been done: stop for good
+                    s.nextPending = false; s.main.removeCallbacks(s.nextCycle); s.persistRun(); s.updatePlayState();
+                    Toast.makeText(s, "All " + readyTotal + " done in " + fmtTime(s.lastMissionMs) + " (last one) - stopped", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                Toast.makeText(s, readyDone + " of " + readyTotal + " done", Toast.LENGTH_SHORT).show();
+            }
             if (s.repeatOn) {                                   // REPEAT: begin the next account after a short pause
                 s.nextPending = true; s.persistRun();
                 Toast.makeText(s, "Mission finished in " + fmtTime(s.lastMissionMs) + " - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
@@ -747,6 +756,7 @@ public class OverlayService extends Service {
         if (!licensed() || debounced()) return;
         autoOn = true;
         readyMode = true;
+        readyTotal = -1; readyDone = 0;                         // fresh READY: count the Play Store clones again
         reopenSame = false;
         cloneRetries = 0;
         nextPending = false; main.removeCallbacks(nextCycle);
@@ -815,6 +825,16 @@ public class OverlayService extends Service {
     private volatile long fPassUntil, fPassSince;
     private boolean fastMoved;
 
+    // ---- READY + REPEAT: the number of "Google Play Store" clones found in Multiple App = how many accounts to do; then the tool stops by itself
+    private static volatile int readyTotal = -1, readyDone = 0;
+    static boolean wantReadyCount() { final OverlayService s = instance; return s != null && readyMode && s.repeatOn && readyTotal < 0; }
+    static void setReadyTotal(final int n) {
+        final OverlayService s = instance;
+        if (s == null || n <= 0 || readyTotal >= 0) return;
+        readyTotal = n;
+        s.main.post(() -> Toast.makeText(s, "Google Play Store clones: " + n + " - READY will repeat " + n + " times, then stop", Toast.LENGTH_LONG).show());
+    }
+
     // ---- mission timer (shown under the STOP button): counts from PLAY / READY / RESUME / next REPEAT account until the mission ends or STOP
     private volatile long missionStart, lastMissionMs;
     private boolean timerWasPlaying;
@@ -825,7 +845,10 @@ public class OverlayService extends Service {
     }
 
     private String timerText() {
-        if (playing && missionStart > 0) return "Time " + fmtTime(android.os.SystemClock.uptimeMillis() - missionStart);
+        if (playing && missionStart > 0) {
+            String t = fmtTime(android.os.SystemClock.uptimeMillis() - missionStart);
+            return readyMode && readyTotal > 0 ? (Math.min(readyDone + 1, readyTotal) + "/" + readyTotal + " " + t) : "Time " + t;
+        }
         if (lastMissionMs > 0) return "Last " + fmtTime(lastMissionMs);
         return "Time 00:00";
     }

@@ -349,6 +349,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private String cSig;
     private int cSame, cSwipes, maxBefore, rescans, scanMax;
+    private int scanPlay;                                  // highest "Google Play Store" clone number seen while scrolling = how many clones exist
     private final java.util.Set<Integer> beforeNums = new java.util.HashSet<>();   // clone numbers that were on the list before the new clone was made
     private boolean scrollUp;          // clone-list scan direction: false = down, true = up (the app may be anywhere in the list)
 
@@ -417,6 +418,13 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,4})\\s*$").matcher(t);
         return m.find() ? Integer.parseInt(m.group(1)) : 1;
+    }
+
+    /** Highest number among the "Google Play Store" cards on screen (first card has no number = 1). */
+    private int maxPlayStoreNumber(java.util.List<AccessibilityNodeInfo> all) {
+        int max = 0;
+        for (AccessibilityNodeInfo c : cloneItems(all, "Google Play Store")) max = Math.max(max, cloneNumber(c));
+        return max;
     }
 
     private int maxCloneNumber(java.util.List<AccessibilityNodeInfo> all, String label) {
@@ -562,7 +570,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void runClone(final String label, final String pkg, final Done done0, final int reuse, final int startStep) {
         if (pkg != null) cloneAppPkg = pkg;
-        scanMax = 0; scrollUp = false; beforeNums.clear();
+        scanMax = 0; scanPlay = 0; scrollUp = false; beforeNums.clear();
         final int token = ++findToken;
         cloneLoopToken = token; cloneLoopOn = true; beyondTicks = 0;
         final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
@@ -659,11 +667,16 @@ public class EmailAccessibilityService extends AccessibilityService {
                 } else {                                         // scroll to the bottom first, remembering the highest clone number seen on the way (the list may be longer than the screen)
                     scanMax = Math.max(scanMax, maxCloneNumber(all, label));
                     for (AccessibilityNodeInfo c0 : cloneItems(all, label)) beforeNums.add(cloneNumber(c0));   // first clone = no number = 1, then 2, 3, 4 ...
+                    if (OverlayService.wantReadyCount()) scanPlay = Math.max(scanPlay, maxPlayStoreNumber(all));
                     if (!scrollListTick(all)) return false;
                 }
                 if (!masterMode) for (AccessibilityNodeInfo c0 : cloneItems(all, label)) beforeNums.add(cloneNumber(c0));
                 maxBefore = masterMode ? masterBadgeMax(all, cur) : Math.max(scanMax, maxCloneNumber(all, label));
-                scanMax = 0; scrollUp = false;
+                if (!masterMode && OverlayService.wantReadyCount()) {          // READY + REPEAT: as many Play Store clones as exist = as many accounts to do
+                    scanPlay = Math.max(scanPlay, maxPlayStoreNumber(all));
+                    if (scanPlay > 0) OverlayService.setReadyTotal(scanPlay);
+                }
+                scanMax = 0; scanPlay = 0; scrollUp = false;
                 if (masterMode) beforeSig = masterSig(all, cur);
                 resetListScroll(); rescans = 0;
                 tapPlus(all);
