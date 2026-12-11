@@ -69,7 +69,34 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Delayed post, scaled by the Settings page speed (higher speed = shorter wait). */
     private void postS(Runnable r, long d) { h.postDelayed(r, Cfg.ms(d)); }
 
-    private void toast(String m) { if (!Cfg.on("t_toast")) return; h.post(() -> android.widget.Toast.makeText(this, m, android.widget.Toast.LENGTH_SHORT).show()); }
+    private android.widget.Toast lastToast;
+    private String lastToastText = "";
+    private long lastToastAt;
+    /** Newest toast replaces the old one at once. Toasts that follow each other within 1.5 s are stacked (last 3 lines), so "what was tried" and "where the tap went" are both readable. */
+    private void toast(String m) {
+        if (!Cfg.on("t_toast")) return;
+        final long nowT = android.os.SystemClock.uptimeMillis();
+        String full = m;
+        if (nowT - lastToastAt < 1500L && !lastToastText.isEmpty()) {
+            String[] ls = (lastToastText + "\n" + m).split("\n");
+            StringBuilder sb = new StringBuilder();
+            for (int i = Math.max(0, ls.length - 3); i < ls.length; i++) sb.append(sb.length() > 0 ? "\n" : "").append(ls[i]);
+            full = sb.toString();
+        }
+        lastToastText = full; lastToastAt = nowT;
+        final String shown = full;
+        h.post(() -> {
+            try { if (lastToast != null) lastToast.cancel(); } catch (Exception ignored) { }
+            lastToast = android.widget.Toast.makeText(this, shown, android.widget.Toast.LENGTH_LONG);
+            lastToast.show();
+        });
+    }
+
+    /** "x,y px = a% , b%" of the REAL screen: shown in the toast of every tap, so a wrong position can be seen and fixed. */
+    private String posTxt(float x, float y) {
+        android.util.DisplayMetrics d = realDm();
+        return Math.round(x) + "," + Math.round(y) + "px = " + Math.round(x * 1000f / d.widthPixels) / 10f + "% , " + Math.round(y * 1000f / d.heightPixels) / 10f + "%  [screen " + d.widthPixels + "x" + d.heightPixels + "]";
+    }
 
     private void walk(AccessibilityNodeInfo n, java.util.List<AccessibilityNodeInfo> out, int depth) {
         if (n == null || depth > 40) return;
@@ -141,6 +168,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void tapAt(float x, float y) {
+        toast("TAP at " + posTxt(x, y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
@@ -160,7 +188,12 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void clickNode(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo x = n;
         while (x != null && !x.isClickable()) x = x.getParent();
-        if (x != null && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+        if (x != null && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            android.graphics.Rect cr = new android.graphics.Rect();
+            x.getBoundsInScreen(cr);
+            toast("NODE CLICK on item centred at " + posTxt(cr.centerX(), cr.centerY()));
+            return;
+        }
         android.graphics.Rect r = new android.graphics.Rect();
         n.getBoundsInScreen(r);
         tapAt(r.centerX(), r.centerY());
@@ -1726,6 +1759,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         profileTapAt = now;
+        if (profileTries == 0) toast("Home screen found - tapping the profile icon");
         tapProfile(all, profileTries++);
         return true;
     }
@@ -2210,7 +2244,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40 + (attempt % 3) * 70)).build(), null, null);   // press length changes every try (short / medium / long)
-        toast("Tapped profile (try " + (attempt + 1) + ")");
+        toast("PROFILE tap try " + (attempt + 1) + " at " + posTxt(x, y) + (tab != null && attempt % 4 == 3 ? " (found icon node)" : " (fixed spot)"));
     }
 
     // ------------------------------------------------------------------ Birthday screen (Tigo / Niko): Year / Month / Day wheels -> 2000-01-01 -> Confirm
@@ -2336,21 +2370,28 @@ public class EmailAccessibilityService extends AccessibilityService {
         // (the arrow button of Niko: centre of the screen, ~84.8 % down, i.e. a bit above the phone's navigation bar).
         final int t = birthdayConfirmTry++;
         final boolean labelBtn = btn != null && (labelIs(btn, "Confirm", true) || labelIs(btn, "Continue", true) || labelIs(btn, "Next", true));
-        final boolean nikoArrow = btn != null && !labelBtn;                    // icon-only arrow: the node found may be the wrong one -> position taps first
-        if (btn != null && (nikoArrow ? t % 6 == 5 : t % 6 == 0)) { clickNode(btn); toast("Birthday 2000-01-01: Confirm"); }
-        else if (btn != null && labelBtn) {
+        // Same way as the Gender arrow (which works): try 0 node click, 1 real tap on the node centre, 2 / 3 real taps by position, then round again.
+        final int m = t % 4;
+        if (btn != null && m == 0) { toast("Birthday arrow try " + (t + 1) + ": node click"); clickNode(btn); }
+        else if (btn != null && m == 1) {
             android.graphics.Rect r = new android.graphics.Rect();
             btn.getBoundsInScreen(r);
+            toast("Birthday arrow try " + (t + 1) + ": touch on the found button");
             tapAt(r.centerX(), r.centerY());
-            toast("Birthday: Confirm (touch)");
+        } else if (btn != null && labelBtn) {
+            android.graphics.Rect r = new android.graphics.Rect();
+            btn.getBoundsInScreen(r);
+            toast("Birthday arrow try " + (t + 1) + ": touch on the label button");
+            tapAt(r.centerX(), r.centerY());
         } else {
-            float[] ys = {0.836f, 0.826f, 0.846f, 0.816f, 0.856f, 0.836f};          // Niko arrow button: centre 48.5 % across, 83.6 % down (measured, full height incl. nav bar); the button is ~6 % tall
-            float yy = ("Niko".equalsIgnoreCase(Cfg.targetApp()) || btn == null || nikoArrow) ? ys[t % ys.length] : 0.55f;
+            float[] ys = {0.834f, 0.824f, 0.844f, 0.814f, 0.854f, 0.834f};          // Niko arrow button: centre 48.5 % across, 83.4 % down (measured, full height incl. nav bar); the button is ~6 % tall
+            float yy = ys[t % ys.length];
             android.graphics.Path bp = new android.graphics.Path();
-            bp.moveTo(dm.widthPixels * 0.485f, dm.heightPixels * yy);
+            float bx = dm.widthPixels * 0.485f, by = dm.heightPixels * yy;
+            bp.moveTo(bx, by);
+            toast("Birthday arrow try " + (t + 1) + ": position tap at " + posTxt(bx, by) + (btn == null ? " (no button node found)" : " (found node was NOT used)"));
             dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     new android.accessibilityservice.GestureDescription.StrokeDescription(bp, 0, Cfg.i("tap_ms") + (t % 3) * 70)).build(), null, null);
-            toast("Birthday: Confirm (by position)");
         }
         return true;
     }
