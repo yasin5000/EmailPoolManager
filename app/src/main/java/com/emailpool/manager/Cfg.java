@@ -15,7 +15,7 @@ import org.json.JSONObject;
 final class Cfg {
     private Cfg() { }
 
-    static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 5f, SPEED_DEF = 65f;
+    static final float SPEED_MIN = 25f, SPEED_MAX = 10000f, SPEED_STEP = 25f, SPEED_DEF = 65f;   // up to 100x
 
     // ---- which clone app PLAY opens: "Multiple App" (default: clones Mako itself) or "Clone Master" (opens an existing Mako clone)
     static final String APP_MULTIPLE = "Multiple App", APP_MASTER = "Clone Master";
@@ -79,11 +79,11 @@ final class Cfg {
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(975f * 100f / s, 80f, 3000f);
-            case "tap_ms":       return clamp(72f * 100f / s, 50f, 300f);
-            case "swipe_ms":     return clamp(300f * 100f / s, 100f, 1200f);
-            case "hold_ms":      return clamp(550f * 100f / s, 250f, 2000f);
-            case "drag_ms":      return clamp(650f * 100f / s, 300f, 2500f);
+            case "poll_ms":      return clamp(975f * 100f / s, 25f, 3000f);
+            case "tap_ms":       return clamp(72f * 100f / s, 30f, 300f);
+            case "swipe_ms":     return clamp(300f * 100f / s, 80f, 1200f);
+            case "hold_ms":      return clamp(550f * 100f / s, 200f, 2000f);
+            case "drag_ms":      return clamp(650f * 100f / s, 250f, 2500f);
             case "repeat_s":     return clamp(5f * 100f / s, 1f, 30f);
             // ---- fixed
             case "drag_to":      return 18f;
@@ -125,13 +125,26 @@ final class Cfg {
     /** A wait scaled by the global speed (higher speed -> shorter wait). */
     static long ms(long base) {
         if (base <= 0) return base;
-        return Math.max(10L, Math.round(base * 100f / speedPct()));   // floor 10 ms so 1000 % never turns a wait into 0
+        return Math.max(3L, Math.round(base * 100f / speedPct()));   // floor 3 ms so a huge speed never turns a wait into 0
+    }
+
+    /** A GATE that stops the same risky action (Back, blind tap, admin / reward / profile / gender tap ...) from being repeated too soon: as fast as the speed says,
+     *  but never shorter than 350 ms (or the base itself when that is smaller) - the screen needs that long to react, otherwise one tap becomes two and the app is left / a wrong app opens. */
+    static long msSafe(long base) {
+        if (base <= 0) return base;
+        return Math.max(ms(base), Math.min(base, 350L));
+    }
+
+    /** A wait for a screen / list that is still LOADING or rendering: speed may shorten it, but never below half of the base time. */
+    static long msLoad(long base) {
+        if (base <= 0) return base;
+        return Math.max(ms(base), base / 2);
     }
 
     /** A wait of the mail / password paste steps, scaled by the paste speed. */
     static long msp(long base) {
         if (base <= 0) return base;
-        return Math.max(60L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
+        return Math.max(30L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
     }
 
     /** A swipe duration: {@code base} was tuned for a 300 ms swipe. */

@@ -27,7 +27,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Goes to the home screen, then looks for an icon/label with this text and taps it. */
     void openAppByLabel(final String label, final Done done) {
         final int token = ++findToken;
-        performGlobalAction(GLOBAL_ACTION_HOME);
+        nav(GLOBAL_ACTION_HOME);
         final int[] tries = {0};
         postS(new Runnable() {
             @Override public void run() {
@@ -70,9 +70,24 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Bumped by every user STOP: every delayed step that was queued BEFORE the STOP is dropped (so STOP really ends Recents / Force stop / clone loops at once). */
     private volatile int stopGen;
 
+    private long navAt;
+    /** Back / Home / Recents: every navigation press keeps at least 300 ms from the one before (in the same order), so a very high speed can never
+     *  push Back twice or Home -> Recents too fast (that is what leaves the app or opens the wrong one). A STOP drops the ones still waiting. */
+    private void nav(final int action) {
+        final long now = android.os.SystemClock.uptimeMillis();
+        final long at = Math.max(now, navAt + 300);
+        navAt = at;
+        if (at <= now) { performGlobalAction(action); return; }
+        final int g = stopGen;
+        h.postDelayed(() -> { if (g == stopGen) performGlobalAction(action); }, at - now);
+    }
+
     private void postS(final Runnable r, long d) {
         final int g = stopGen;
-        h.postDelayed(() -> { if (g == stopGen) r.run(); }, Cfg.ms(d));
+        long wait = Cfg.ms(d);
+        long afterNav = navAt + 500 - android.os.SystemClock.uptimeMillis();   // Back / Home / Recents was just pressed: the new screen needs ~0.5 s before anything reads it
+        if (afterNav > wait) wait = afterNav;
+        h.postDelayed(() -> { if (g == stopGen) r.run(); }, wait);
     }
 
     /** STOP pressed by the user (button or Volume Down hold): end everything that is queued or running right now. */
@@ -909,7 +924,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (inCheck || now - lastGenderCheck < Math.max(250L, Cfg.ms(400L))) return;                      // throttle
+        if (inCheck || now - lastGenderCheck < Math.max(250L, Cfg.msSafe(400L))) return;                      // throttle
         inCheck = true;
         try { runScreenChecks(now); }
         catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
@@ -961,7 +976,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (now - unclaimedSince < 4000L) return;                                   // give the normal handlers 4 s first
         if (now - lastPicTap < 4000L) return;                                       // the Birthday arrow was just pressed: wait for the next screen
         if (progressScreenVisible()) return;
-        if (now - lastBlindTap < Cfg.ms(1300L)) return;
+        if (now - lastBlindTap < Cfg.msSafe(1300L)) return;
         lastBlindTap = now;
         toast("Home not readable - tapping the profile icon by position (blind try " + (blindTries + 1) + ")");
         profileTapAt = now;
@@ -1207,7 +1222,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (agreedOnce && !pastLogin) { errBacks = maxBack(); forceStopNext = true; }     // error after I agree: no Back retries - Force stop, same clone
         if (errBacks < maxBack()) {
             errBacks++;
-            performGlobalAction(GLOBAL_ACTION_BACK);
+            nav(GLOBAL_ACTION_BACK);
             toast("Google error - Back, same mail/pass again (" + errBacks + "/" + maxBack() + ")");
             return true;
         }
@@ -1254,8 +1269,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 2) return false;
         if (!adminBlockVisible(all)) { adminSince = 0; adminTries = 0; adminDropped = false; return false; }
         if (adminSince == 0) { adminSince = now; return true; }                   // could be a flash while loading
-        if (now - adminSince < Cfg.ms(1500L)) return true;
-        if (now - lastAdminAct < Cfg.ms(4000L)) return true;                       // give the last action time to work
+        if (now - adminSince < Cfg.msLoad(1500L)) return true;
+        if (now - lastAdminAct < Cfg.msLoad(4000L)) return true;                       // give the last action time to work
         lastAdminAct = now;
         sawPass = false; clearSince = 0; passShown = false; signinShown = false;
         stuckSince = 0; stuckSeen = 0; stuckRetries = 0;
@@ -1371,13 +1386,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             closeToken++;
             resetBusy = false;
             toast("Closing took too long - going on");
-            performGlobalAction(GLOBAL_ACTION_HOME);
+            nav(GLOBAL_ACTION_HOME);
             done.run(true);
         }, 120_000L);
         closeModeNow = Cfg.closeMode();
         recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0; forceTried = false; blindDone = false;
         try { preClosePkg = activePkg(); } catch (Exception e) { preClosePkg = ""; }   // the app that was in front = the newest Recents card
-        performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
+        nav(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
         final boolean forceFirst = Cfg.CLOSE_FORCE.equals(closeModeNow) || (forceStopNext && Cfg.CLOSE_BOTH.equals(closeModeNow));
         forceStopNext = false;
         postS(() -> {
@@ -1389,7 +1404,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return;
             }
             if (Cfg.CLOSE_KILL.equals(closeModeNow)) { killClose(token, done); return; }   // Close method "Kill": no Recents, no App info, no taps at all
-            performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
+            nav(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
             if (Cfg.CLOSE_ALL.equals(closeModeNow)) { postS(() -> closeAllStep(token, 0, done), 1000); return; }   // Close all (Email Pool's own card must be LOCKED)
             postS(() -> recentsStep(token, 0, 0, 0, done), 750);                  // 3) remove every Multiple App / Clone Master / Mako card
         }, 450);
@@ -1437,6 +1452,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         final float sy = card.top + card.height() * 0.65f;
         final float ey = Math.max(dm.heightPixels * 0.04f, card.top - dm.heightPixels * 0.2f);
         final Runnable next = () -> blindFlick(token, attempt + 1, done);
+        if (attempt == 0) {                                                           // way 1: like a person
+            humanDragUp(card, x, card.top + card.height() * 0.55f, dm, next);
+            return;
+        }
         if (attempt == 3) {                                                           // way 4: press, hold, drag up like a real finger
             slowDragUp(card, x, sy, dm, next);
             return;
@@ -1496,7 +1515,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (token != closeToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
         final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         if (!recentsOpen()) {                                                     // Recents is gone (nothing left to close, or it never opened)
-            if (tries == 0) { performGlobalAction(GLOBAL_ACTION_HOME); postS(() -> { performGlobalAction(GLOBAL_ACTION_RECENTS); postS(() -> closeAllStep(token, 1, done), 1200); }, 700); return; }
+            if (tries == 0) { nav(GLOBAL_ACTION_HOME); postS(() -> { nav(GLOBAL_ACTION_RECENTS); postS(() -> closeAllStep(token, 1, done), 1200); }, 700); return; }
             recentsGoHome(token, done);
             return;
         }
@@ -1558,7 +1577,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void recentsGoHome(final int token, final Done done) {
-        performGlobalAction(GLOBAL_ACTION_HOME);
+        nav(GLOBAL_ACTION_HOME);
         postS(() -> { resetBusy = false; if (token == closeToken) done.run(true); else OverlayService.hideForClose(false); }, 600);
     }
 
@@ -1592,6 +1611,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 slowDragUp(card, x, y, dm, again);
                 return;
             }
+            if (recentsSame == 0) { humanDragUp(card, x, y, dm, again); return; }   // way 1: like a person - press the card, hold, push it up
             android.graphics.Path p = new android.graphics.Path();
             long dur; 
             if (recentsSame == 2) {                                               // way 3: short fast flick from the upper part of the card
@@ -1614,8 +1634,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (!recentsOpen()) {                                                     // Recents is NOT on screen: never swipe / scroll blindly, open it again
             if (recentsReopen++ < 2) {
-                performGlobalAction(GLOBAL_ACTION_HOME);
-                postS(() -> { performGlobalAction(GLOBAL_ACTION_RECENTS); postS(() -> recentsStep(token, 0, scrolls, closed, done), 1500); }, 800);
+                nav(GLOBAL_ACTION_HOME);
+                postS(() -> { nav(GLOBAL_ACTION_RECENTS); postS(() -> recentsStep(token, 0, scrolls, closed, done), 1500); }, 800);
                 return;
             }
             recentsFallback(token, done);
@@ -1655,7 +1675,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (sure) { toast(Cfg.cloneApp() + " stopped (checked)"); after.run(); return; }
             if (round >= 3) { toast("Force stop could not be confirmed - going on"); after.run(); return; }
             toast("Force stop not confirmed - again (" + (round + 1) + "/3)");
-            performGlobalAction(GLOBAL_ACTION_HOME);
+            nav(GLOBAL_ACTION_HOME);
             postS(() -> forceStopRound(round + 1, after), 800);
         });
     }
@@ -1830,6 +1850,41 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!ok) postS(after, 500);
     }
 
+    /** Removes a Recents card the way a person does: finger down on the card body (not the title), a short hold, a calm push up that speeds up,
+     *  release. Only this one card is touched. The pauses are real time (not scaled by the speed): the launcher needs them to take it as a drag. */
+    private void humanDragUp(android.graphics.Rect card, float x0, float y0, android.util.DisplayMetrics dm, final Runnable after) {
+        final float H = dm.heightPixels;
+        final float x = Math.max(dm.widthPixels * 0.12f, Math.min(x0, dm.widthPixels * 0.88f));
+        final float y = Math.max(H * 0.30f, Math.min(card.isEmpty() ? y0 : card.top + card.height() * 0.55f, H * 0.72f));   // on the card body
+        final float yMid = Math.max(H * 0.06f, y - H * 0.12f), yEnd = Math.max(1f, y - H * 0.55f);
+        final float drift = (y > H * 0.5f ? 1 : -1) * dm.widthPixels * 0.015f;                         // a finger never goes perfectly straight
+        android.graphics.Path p0 = new android.graphics.Path(), p1 = new android.graphics.Path(), p2 = new android.graphics.Path();
+        p0.moveTo(x, y); p0.lineTo(x, y - 2f);                                                           // press + hold
+        p1.moveTo(x, y - 2f); p1.lineTo(x + drift * 0.5f, yMid);                                         // calm push
+        p2.moveTo(x + drift * 0.5f, yMid); p2.lineTo(x + drift, yEnd);                                   // speeds up, release
+        final android.accessibilityservice.GestureDescription.StrokeDescription s0 = strokeOf(p0, 0, 160, true);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s1 = contStroke(s0, p1, 0, 260, true);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, p2, 0, 150, false);
+        toast("Recents: pressing the card at " + posTxt(x, y) + ", pushing it up");
+        final GestureResultCallback end = new GestureResultCallback() {
+            @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(after, 450); }
+            @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 450); }
+        };
+        boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(s0).build(), new GestureResultCallback() {
+            @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
+                boolean ok1 = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(), new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d1) {
+                        if (!dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(), end, null)) postS(after, 450);
+                    }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d1) { postS(after, 450); }
+                }, null);
+                if (!ok1) postS(after, 450);
+            }
+            @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 450); }
+        }, null);
+        if (!ok) postS(after, 450);
+    }
+
     private String homePkg;
 
     /** Packages that draw the Recents screen: the home launcher and System UI (never the clone apps or this tool). */
@@ -1871,11 +1926,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             final long screenArea = (long) dm.widthPixels * dm.heightPixels;
             android.graphics.Rect best = null;
             recentNode = null;
+            boolean bestMine = false;
             float bestDist = Float.MAX_VALUE;
             for (AccessibilityNodeInfo n : allWindowNodes()) {
                 if (isField(n)) continue;
                 if (!isRecentsPkg(String.valueOf(n.getPackageName()))) continue;             // never the app itself / Clone Master / any other window
-                if (!(recentTitle(n, "Multiple App") || recentTitle(n, "Clone Master") || recentTitle(n, "Mako") || recentTitle(n, "Tigo") || recentTitle(n, "Niko"))) continue;
+                final boolean mine = recentTitle(n, Cfg.cloneApp());                      // the "Multiple App" / "Clone Master" card itself
+                if (!(mine || recentTitle(n, "Multiple App") || recentTitle(n, "Clone Master") || recentTitle(n, "Mako") || recentTitle(n, "Tigo") || recentTitle(n, "Niko"))) continue;
                 android.graphics.Rect r = new android.graphics.Rect();
                 n.getBoundsInScreen(r);
                 if (r.isEmpty() || r.centerX() < 0 || r.centerX() > dm.widthPixels
@@ -1895,6 +1952,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                     card = new android.graphics.Rect(r.centerX() - 5, cy - 5, r.centerX() + 5, cy + 5);
                 }
                 float dist = Math.abs(card.centerX() - dm.widthPixels / 2f);
+                if (mine && !bestMine) { bestMine = true; bestDist = dist; best = card; recentNode = n; continue; }   // Multiple App's own card always wins
+                if (bestMine && !mine) continue;
                 if (dist < bestDist) { bestDist = dist; best = card; recentNode = n; }
             }
             return best;
@@ -1928,7 +1987,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         stuckRetries++;
         sawPass = false;                                   // not finished: the pair stays in the tool's stock
-        performGlobalAction(GLOBAL_ACTION_BACK);
+        nav(GLOBAL_ACTION_BACK);
         toast("Stuck loading - Back and retry (" + stuckRetries + "/3)");
     }
 
@@ -2044,7 +2103,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         if (byLabel(all, "Google services", false).isEmpty()) return false;
         if (byLabel(all, "Back up device data", false).isEmpty() && byLabel(all, "Accept", false).isEmpty()) return false;
-        if (now - lastServicesTap < Cfg.ms(1200L)) return true;
+        if (now - lastServicesTap < Cfg.msSafe(1200L)) return true;
         java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
         java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
         AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
@@ -2138,9 +2197,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
         if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
-            if (now - lastFilterBack >= Cfg.ms(1500L)) {
+            if (now - lastFilterBack >= Cfg.msSafe(1500L)) {
                 lastFilterBack = now;
-                performGlobalAction(GLOBAL_ACTION_BACK);
+                nav(GLOBAL_ACTION_BACK);
                 toast("Filter screen: pressed Back");
             }
             profileTries = 0; lastProfileTap = now;            // let the sheet close before the profile tap
@@ -2152,7 +2211,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (popup) {
             rewardSeen = true; popupGoneAt = 0; profileTries = 0;
-            if (now - lastRewardTap < Cfg.ms(700L)) return true;
+            if (now - lastRewardTap < Cfg.msSafe(700L)) return true;
             lastRewardTap = now;
             closeRewardPopup(all, rewardTry++);
             toast("Reward popup: tapped empty area");
@@ -2160,7 +2219,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // The profile icon was tapped >3.5 s ago, the Home screen is gone, but the profile chain never started (the page was not recognised, e.g. Niko's labels differ):
         // start it anyway - scroll -> Bind row -> code -> Bind. If this is not the profile page the Bind step fails and the retry walks back Home.
-        if (!home && !popup && !profileScrolled && !profileBusy && profileTapAt != 0 && now - profileTapAt > Cfg.ms(3500L)
+        if (!home && !popup && !profileScrolled && !profileBusy && profileTapAt != 0 && now - profileTapAt > Cfg.msSafe(3500L)
                 && Cfg.on("t_scroll") && !strayVisible(all)) {
             profileTapAt = 0;
             toast("Profile page assumed - starting Bind");
@@ -2176,7 +2235,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (profileTries == 0) profileTapAt = 0;
         if (rewardSeen) {                                      // popup has just closed -> tiny pause for its close animation
             if (popupGoneAt == 0) popupGoneAt = now;
-            if (now - popupGoneAt < Cfg.ms(120L)) return true;
+            if (now - popupGoneAt < Cfg.msSafe(120L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
         if (profileTries >= 12) {                              // never give up: short rest, then keep trying (next spots) for as long as the home screen is still there
             if (now - lastProfileTap > 1200) { profileTries = 0; profileRound++; }
@@ -2184,8 +2243,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
         // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
-        if (now - lastProfileTap < Cfg.ms(400L)) return true;                    // never two taps back to back
-        if (profileTries > 0 && now - lastProfileTap < Cfg.ms(900L)) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
+        if (now - lastProfileTap < Cfg.msSafe(400L)) return true;                    // never two taps back to back
+        if (profileTries > 0 && now - lastProfileTap < Cfg.msSafe(900L)) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         profileTapAt = now;
@@ -2226,7 +2285,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3 || !strayVisible(all)) { strayBacks = 0; return false; }
         profileTries = 0; lastProfileTap = now;                // let it close before the profile tap
-        if (now - lastStrayBack < Cfg.ms(2000L)) return true;
+        if (now - lastStrayBack < Cfg.msSafe(2000L)) return true;
         if (strayBacks >= 3) {                                 // Back does not close it: "Sensitive Content" popup -> press its Continue button; else let the other steps try
             for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser() && !byLabel(all, "Sensitive Content", false).isEmpty()) {
                 lastStrayBack = now;
@@ -2237,7 +2296,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             return false;
         }
         lastStrayBack = now; strayBacks++;
-        performGlobalAction(GLOBAL_ACTION_BACK);
+        nav(GLOBAL_ACTION_BACK);
         toast("Popup / sheet in front: pressed Back");
         return true;
     }
@@ -2444,7 +2503,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return;
             }
             if (dialog) {
-                performGlobalAction(GLOBAL_ACTION_BACK);       // close the Bind dialog (the keyboard may take the first Back)
+                nav(GLOBAL_ACTION_BACK);       // close the Bind dialog (the keyboard may take the first Back)
             } else {
                 android.util.DisplayMetrics dm = realDm();
                 AccessibilityNodeInfo tab = null;
@@ -2762,7 +2821,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         long dur = 450 + (long) (Math.abs(rows) * 60);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 strokeOf(p, 0, dur)).build(), null, null);
-        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.ms(dur + 900);
+        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.msSafe(dur + 900);
     }
 
     /** True while the Birthday screen is on: sets Year 2000, Month 01, Day 01 (whatever the wheels show first), then presses Confirm. */
@@ -2816,7 +2875,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             return true;
         }
         if (!allOk && birthdayDrags < 12) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
-        if (now - birthdayConfirmAt < Cfg.ms(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
+        if (now - birthdayConfirmAt < Cfg.msSafe(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
         AccessibilityNodeInfo btn = null;
         for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
@@ -2946,7 +3005,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; genderMaleTaps = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
         pastLogin = true;                                                      // Gender screen = signed in
-        if (now - lastGenderTap < Cfg.ms(600L)) return true;                  // fast loop: one step every ~0.6 s
+        if (now - lastGenderTap < Cfg.msSafe(600L)) return true;                  // fast loop: one step every ~0.6 s
         lastGenderTap = now;
         AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
         // stage 0: select Male.  stage 1: press the button, but only when it is not clearly disabled (Tigo's Confirm is grey until Male is selected).
@@ -3116,7 +3175,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         AccessibilityNodeInfo row = findAccountRow(all);
         if (row == null) {                                                       // no account listed: after a short look press "Add another account" itself (never an empty spot)
             if (chooseEmptySince == 0) chooseEmptySince = now;
-            if (now - chooseEmptySince < Cfg.ms(2500L)) return true;             // list may still be rendering
+            if (now - chooseEmptySince < Cfg.msLoad(2500L)) return true;             // list may still be rendering
             if (chooseAddTaps > 0 && now - chooseAddAt < 6000) return true;      // tapped a moment ago: watch first
             for (AccessibilityNodeInfo an : byLabel(all, "Add another account", false)) {
                 if (!an.isVisibleToUser()) continue;
@@ -3129,7 +3188,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             return true;
         }
         chooseEmptySince = 0;
-        chooseBusyUntil = now + Cfg.ms(4000);
+        chooseBusyUntil = now + Cfg.msSafe(4000);
         final android.graphics.Rect r = new android.graphics.Rect();
         row.getBoundsInScreen(r);
         clickNode(row);
@@ -3181,7 +3240,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
         final long wait = OverlayService.dragToTop() ? 500 : 0;
-        agreeBusyUntil = now + Cfg.ms(wait + 4000);                                   // one sequence at a time
+        agreeBusyUntil = now + Cfg.msSafe(wait + 4000);                                   // one sequence at a time
         final int tryNo = agreeTaps++;
         agreeLastTap = now;
         postS(() -> {
