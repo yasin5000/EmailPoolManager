@@ -2479,7 +2479,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     // ---- "The user has already bound the invitation code" (a toast at the bottom) = this account is DONE -> next mission
-    private volatile long alreadyBoundAt, bindSuccessAt;
+    private volatile long alreadyBoundAt, bindSuccessAt, bindVerifyFrom;
 
     private boolean alreadyBoundSeen(java.util.List<AccessibilityNodeInfo> all) {
         if (alreadyBoundAt != 0 && System.currentTimeMillis() - alreadyBoundAt < 8000) return true;
@@ -2682,9 +2682,12 @@ public class EmailAccessibilityService extends AccessibilityService {
                 }
                 if (bindErrorVisible(all)) { retryBind("Bind error shown"); return; }
                 boolean inApp = isProfileScreen(all) || tabBarVisible(all);
-                final int stableTicks = Math.max(1, (int) Math.ceil(Cfg.i("bind_stable_s") * 1000.0 / Math.max(1L, Cfg.ms(900L))));   // stays ~3 s of REAL time at any speed
-                if (!inApp) { if (n >= stableTicks + 3) { retryBind("Bind result not confirmed"); return; } verifyBindDone(token, press, n + 1); return; }   // screen changing: look again
-                if (n < stableTicks) { verifyBindDone(token, press, n + 1); return; }                          // stable for bind_stable_s
+                final long nowV = android.os.SystemClock.uptimeMillis();
+                if (n == 0) bindVerifyFrom = nowV;                                                              // REAL clock: the check lasts bind_stable_s seconds whatever the speed / scan time
+                final long stableMs = Math.max(500L, Cfg.i("bind_stable_s") * 1000L);
+                final long seen = nowV - bindVerifyFrom;
+                if (!inApp) { if (seen >= stableMs + 3000L) { retryBind("Bind result not confirmed"); return; } verifyBindDone(token, press, n + 1); return; }   // screen changing: look again
+                if (seen < stableMs) { verifyBindDone(token, press, n + 1); return; }                          // stable for bind_stable_s
                 profileBusy = false;
                 toast("Bind confirmed");
                 OverlayService.missionDone();
@@ -2793,6 +2796,21 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** Taps the profile tab with a REAL touch (a node click often "succeeds" without doing anything). Each retry uses a
      *  slightly different spot: the node centre, then the usual spot, then a bit lower / further right. */
+    /** Top edge (px) of the 3-button navigation bar (System UI window at the bottom); 93 % of the height when it cannot be read. */
+    private float navBarTop(float H) {
+        float top = H * 0.93f;
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                android.graphics.Rect b = new android.graphics.Rect();
+                w.getBoundsInScreen(b);
+                if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM
+                        && b.top > H * 0.85f && b.height() < H * 0.12f && b.height() > 0) top = Math.min(top, b.top);
+            }
+        } catch (Exception ignored) { }
+        return top;
+    }
+
     private void tapProfile(java.util.List<AccessibilityNodeInfo> all, int attempt) {
         android.util.DisplayMetrics dm = realDm();
         float W = dm.widthPixels, H = dm.heightPixels;
@@ -2821,6 +2839,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             float[] sp = spots[(attempt + profileRound * 12) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }
+        // NEVER touch the phone's own navigation bar: a tap there (Back / Home button) throws the app out of the home screen.
+        y = Math.min(y, navBarTop(H) - H * 0.012f);
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
@@ -3292,12 +3312,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         // Loading AFTER a tap = Google is working: wait (but not for ever: a stray spinner must not block the retries). Before the first tap nothing blocks.
         if (agreeTaps > 0 && now - agreeLastTap < 25_000L && (loadingVisible(all) || spinnerVisible(all))) { agreeLoadUntil = now + 3000; return true; }
         if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
-        if (agreeTaps > 0 && now - agreeLastTap < 3500) return true;                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
+        if (agreeTaps > 0 && now - agreeLastTap < 2000) return true;                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
         if (now < agreeBusyUntil) return true;
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
         final long wait = OverlayService.dragToTop() ? 500 : 0;
-        agreeBusyUntil = now + Cfg.msSafe(wait + 4000);                                   // one sequence at a time
+        agreeBusyUntil = now + Cfg.msSafe(wait + 2300);                                   // one sequence at a time
         final int tryNo = agreeTaps++;
         agreeLastTap = now;
         postS(() -> {

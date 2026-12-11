@@ -742,3 +742,6 @@ Full speed doubled (5000 % -> 10000 %): every wait, poll, tap / swipe / hold / d
 
 ## v2.146 (Mako / Niko faster)
 The speed setting is global, but several fixed real-time waits only slowed Mako and Niko (Tigo's first tap usually hits, so it never waited). Shortened: Google button by position 3 s -> 1.2 s (login screen without a readable "Google" text), profile-icon retry 0.9 s -> 0.55 s (Tigo keeps 0.9 s), profile round rest 1.2 -> 0.7 s, back-to-back guard 0.4 -> 0.25 s, Reward popup re-tap 0.7 -> 0.35 s, Gender re-tap floor 120 -> 60 ms. Loading waits are unchanged.
+
+## v2.147 (mission finishes right after the bind)
+The "bind stays confirmed" check counted TICKS (bind_stable_s / ms(900)). After the 2x speed a tick is only a few ms long, so it needed ~110 ticks, and every tick is a full screen scan (0.1-0.3 s) -> the check lasted tens of seconds instead of ~1 s, and the mission (and with it REPEAT, the Recents close of the finished app) was delayed or ran into the "not confirmed" retry. The check now uses the real clock: bind_stable_s seconds (1 s), whatever the speed.
