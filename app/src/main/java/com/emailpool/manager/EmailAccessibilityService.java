@@ -875,7 +875,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 // screen is the Mako login but exposes no "Google" text: tap by position after 3 ticks (otherwise after 15)
                 long nowT = android.os.SystemClock.uptimeMillis();
                 if (step5Since == 0) step5Since = nowT;
-                boolean byPos = loginScreen ? nowT - step5Since >= 3000 : (nowT - step5Since >= 12000 && byLabel(all, "Multiple", false).isEmpty());
+                boolean byPos = loginScreen ? nowT - step5Since >= 1200 : (nowT - step5Since >= 12000 && byLabel(all, "Multiple", false).isEmpty());
                 if (byPos) {
                     android.util.DisplayMetrics dm = realDm();
                     float gy = dm.heightPixels * Cfg.pct("google_y");
@@ -2262,7 +2262,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (popup) {
             rewardSeen = true; popupGoneAt = 0; profileTries = 0;
-            if (now - lastRewardTap < 700L) return true;
+            if (now - lastRewardTap < 350L) return true;                        // v2.146: was 700 ms (Mako reward popup)
             lastRewardTap = now;
             closeRewardPopup(all, rewardTry++);
             toast("Reward popup: tapped empty area");
@@ -2289,13 +2289,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (now - popupGoneAt < Cfg.msSafe(120L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
         if (profileTries >= 12) {                              // never give up: short rest, then keep trying (next spots) for as long as the home screen is still there
-            if (now - lastProfileTap > 1200) { profileTries = 0; profileRound++; }
+            if (now - lastProfileTap > 700) { profileTries = 0; profileRound++; }
             return true;
         }
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
         // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
-        if (now - lastProfileTap < 400L) return true;                    // never two taps back to back
-        if (profileTries > 0 && now - lastProfileTap < 900L) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
+        if (now - lastProfileTap < 250L) return true;                    // never two taps back to back
+        if (profileTries > 0 && now - lastProfileTap < ("Tigo".equalsIgnoreCase(Cfg.targetApp()) ? 900L : 550L)) return true;   // v2.146: Mako / Niko retry sooner (their first spot often misses)    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         profileTapAt = now;
@@ -2732,6 +2732,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             AccessibilityNodeInfo row = null;
             for (AccessibilityNodeInfo n : bindRows(all)) if (n.isVisibleToUser()) { row = n; break; }
+            if (row == null) for (AccessibilityNodeInfo n : byLabel(all, "Invite to get bonus", false)) if (n.isVisibleToUser()) { row = n; toast("No Bind row on the page - opening 'Invite to get bonus'"); break; }   // Niko / Tigo page without a Bind row: the bind lives behind this row
             if (row == null || attempt >= 6 || (attempt > 0 && !isProfileScreen(all))) {   // not there / page already opened / enough tries
                 if (row == null || attempt >= 6) { OverlayService.missionFailed("Bind row did not open"); return; }   // never leave the profile page idle
                 profileBusy = false; return;
@@ -3061,7 +3062,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; genderMaleTaps = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
         pastLogin = true;                                                      // Gender screen = signed in
-        if (now - lastGenderTap < Math.max(120L, Cfg.ms(600L))) return true;      // Male -> Confirm right after each other (the code below still checks Male really is selected)
+        if (now - lastGenderTap < Math.max(60L, Cfg.ms(600L))) return true;      // Male -> Confirm right after each other (the code below still checks Male really is selected)
         lastGenderTap = now;
         AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
         // stage 0: select Male.  stage 1: press the button, but only when it is not clearly disabled (Tigo's Confirm is grey until Male is selected).

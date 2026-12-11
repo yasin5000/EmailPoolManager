@@ -538,6 +538,23 @@ public class OverlayService extends Service {
         autoOn = false;
         if (s == null) return;
         s.main.post(() -> {
+            if (s.repeatOn && s.playing) {                      // REPEAT ON: this account cannot be bound - never sit idle on its page: skip it, close the app, next account
+                EmailAccessibilityService a0 = EmailAccessibilityService.instance;
+                hideForClose(false);
+                s.main.removeCallbacks(s.watchdog); s.main.removeCallbacks(s.findRetry);
+                if (a0 != null) { a0.cancelFind(); a0.resetAuto(); }
+                s.playing = false; autoOn = false;
+                if (readyMode && readyTotal > 0 && ++readyDone >= readyTotal) {
+                    s.nextPending = false; s.persistRun(); s.updatePlayState();
+                    Toast.makeText(s, "All " + readyTotal + " done (last one failed: " + why + ") - stopped", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                s.nextPending = true; s.persistRun();
+                Toast.makeText(s, why + " - skipping this account, next one in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
+                s.main.postDelayed(s.nextCycle, Cfg.i("repeat_s") * 1000L);
+                s.scheduleRepeatHeal();
+                return;
+            }
             readyMode = false;
             hideForClose(false);
             s.nextPending = false; s.main.removeCallbacks(s.nextCycle);

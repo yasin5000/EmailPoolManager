@@ -735,3 +735,10 @@ Full speed doubled (5000 % -> 10000 %): every wait, poll, tap / swipe / hold / d
 * A finished mission reported twice no longer cancels / duplicates the next account (second report is ignored).
 * The next account now starts after the pause even if a late callback cleared the running flags; only a real STOP (button or volume key) or REPEAT OFF prevents it.
 * Self-heal: if 6 s after the pause the next account is still not running, it is started ("next account did not start by itself - starting it now"). Same after a failed attempt with REPEAT on.
+
+## v2.145 (REPEAT never idles on the profile page)
+* Bind failed too many times with REPEAT ON: the account is skipped, the app is closed and the next account starts (before: the tool STOPPED on the profile page). With REPEAT OFF it still stops and leaves the app open. READY counts the skipped account as done.
+* Profile page without a "Bind invitation code" row (only "Invite to get bonus", as on some Niko / Tigo accounts): that row is tapped and the Bind steps continue from the page it opens.
+
+## v2.146 (Mako / Niko faster)
+The speed setting is global, but several fixed real-time waits only slowed Mako and Niko (Tigo's first tap usually hits, so it never waited). Shortened: Google button by position 3 s -> 1.2 s (login screen without a readable "Google" text), profile-icon retry 0.9 s -> 0.55 s (Tigo keeps 0.9 s), profile round rest 1.2 -> 0.7 s, back-to-back guard 0.4 -> 0.25 s, Reward popup re-tap 0.7 -> 0.35 s, Gender re-tap floor 120 -> 60 ms. Loading waits are unchanged.
