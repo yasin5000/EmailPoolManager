@@ -736,8 +736,19 @@ public class OverlayService extends Service {
         Toast.makeText(this, "App: " + cloneApp(), Toast.LENGTH_SHORT).show();
     }
 
-    private void doStop() {
-        if (debounced()) return;
+    static boolean jobActive() { final OverlayService s = instance; return s != null && (s.playing || s.nextPending); }
+    static void stopFromOutside() { final OverlayService s = instance; if (s != null) s.main.post(s::doStop); }
+
+    /** Screen rectangle of the floating tool (null when not shown). */
+    static android.graphics.Rect toolRect() {
+        final OverlayService s = instance;
+        if (s == null || s.root == null || s.lp == null || !s.root.isShown()) return null;
+        int w = s.root.getWidth(), h = s.root.getHeight();
+        if (w <= 0 || h <= 0) return null;
+        return new android.graphics.Rect(s.lp.x, s.lp.y, s.lp.x + w, s.lp.y + h);
+    }
+
+    private void doStop() {                                     // never debounced: STOP must always work
         autoOn = false;                                         // every screen handler stops at once
         readyMode = false;
         hideForClose(false);
@@ -746,7 +757,7 @@ public class OverlayService extends Service {
         playing = false;
         main.removeCallbacks(findRetry);
         EmailAccessibilityService s = EmailAccessibilityService.instance;
-        if (s != null) { s.cancelClose(); s.cancelFind(); s.resetAuto(); }
+        if (s != null) { s.userStop(); s.cancelClose(); s.cancelFind(); s.resetAuto(); }
         updatePlayState();
         Toast.makeText(this, "Stopped", Toast.LENGTH_SHORT).show();
     }
@@ -1301,9 +1312,7 @@ public class OverlayService extends Service {
             s.main.removeCallbacks(s.hideRestore);
             s.closeHidden = hide;
             if (hide) {
-                s.lp.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-                s.lp.alpha = 0f;
-                s.main.postDelayed(s.hideRestore, 120_000L);          // safety: always comes back
+                return;      // the tool (STOP) stays visible and touchable; gestures that would hit it pass through it (see EmailAccessibilityService.dispatchG)
             } else {
                 s.lp.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
                 s.lp.alpha = 1f;

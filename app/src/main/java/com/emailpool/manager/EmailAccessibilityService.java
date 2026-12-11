@@ -67,7 +67,21 @@ public class EmailAccessibilityService extends AccessibilityService {
     private java.util.List<android.graphics.Rect> beforeRects = new java.util.ArrayList<>(), lastRects;
 
     /** Delayed post, scaled by the Settings page speed (higher speed = shorter wait). */
-    private void postS(Runnable r, long d) { h.postDelayed(r, Cfg.ms(d)); }
+    /** Bumped by every user STOP: every delayed step that was queued BEFORE the STOP is dropped (so STOP really ends Recents / Force stop / clone loops at once). */
+    private volatile int stopGen;
+
+    private void postS(final Runnable r, long d) {
+        final int g = stopGen;
+        h.postDelayed(() -> { if (g == stopGen) r.run(); }, Cfg.ms(d));
+    }
+
+    /** STOP pressed by the user (button or Volume Down hold): end everything that is queued or running right now. */
+    void userStop() {
+        stopGen++;
+        closeToken++;
+        resetBusy = false;
+        cancelFind();
+    }
 
     private android.widget.Toast lastToast;
     private String lastToastText = "";
@@ -162,7 +176,56 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** Every automatic tap / swipe goes through here: while the gesture runs the floating tool stays VISIBLE but lets touches pass through to the app below,
      *  so a tap that lands where the tool is drawn hits the app (not a tool button). The tool is touchable again right after. */
+    private final java.util.WeakHashMap<android.accessibilityservice.GestureDescription.StrokeDescription, android.graphics.Path> strokePaths = new java.util.WeakHashMap<>();
+
+    private android.accessibilityservice.GestureDescription.StrokeDescription strokeOf(android.graphics.Path p, long start, long dur) {
+        android.accessibilityservice.GestureDescription.StrokeDescription st = new android.accessibilityservice.GestureDescription.StrokeDescription(p, start, dur);
+        strokePaths.put(st, new android.graphics.Path(p));
+        return st;
+    }
+
+    private android.accessibilityservice.GestureDescription.StrokeDescription strokeOf(android.graphics.Path p, long start, long dur, boolean willContinue) {
+        android.accessibilityservice.GestureDescription.StrokeDescription st = new android.accessibilityservice.GestureDescription.StrokeDescription(p, start, dur, willContinue);
+        strokePaths.put(st, new android.graphics.Path(p));
+        return st;
+    }
+
+    private android.accessibilityservice.GestureDescription.StrokeDescription contStroke(android.accessibilityservice.GestureDescription.StrokeDescription prev,
+                                                                                         android.graphics.Path p, long start, long dur, boolean willContinue) {
+        android.accessibilityservice.GestureDescription.StrokeDescription st = prev.continueStroke(p, start, dur, willContinue);
+        strokePaths.put(st, new android.graphics.Path(p));
+        return st;
+    }
+
+    /** true when the gesture passes over the floating STOP button (or its path is unknown): only then the tool is made touch-through.
+     *  Every other gesture leaves the tool touchable, so STOP works at EVERY moment of a run. */
+    private boolean gestureHitsTool(android.accessibilityservice.GestureDescription g) {
+        try {
+            android.graphics.Rect r = OverlayService.toolRect();
+            if (r == null) return false;                                   // tool not on screen: nothing to protect
+            int pad = Math.round(getResources().getDisplayMetrics().density * 14f);
+            r.inset(-pad, -pad);
+            float[] pos = new float[2];
+            for (int i = 0; i < g.getStrokeCount(); i++) {
+                android.graphics.Path p = strokePaths.get(g.getStroke(i));
+                if (p == null) return true;                                // unknown path: be safe (old behaviour)
+                android.graphics.PathMeasure pm = new android.graphics.PathMeasure(p, false);
+                do {
+                    float len = pm.getLength();
+                    for (float d = 0; d <= len + 1f; d += 15f) {
+                        pm.getPosTan(Math.min(d, len), pos, null);
+                        if (r.contains(Math.round(pos[0]), Math.round(pos[1]))) return true;
+                    }
+                } while (pm.nextContour());
+            }
+            return false;
+        } catch (Exception e) { return true; }
+    }
+
     private boolean dispatchG(final android.accessibilityservice.GestureDescription g, final GestureResultCallback cb, final android.os.Handler h) {
+        if (!gestureHitsTool(g)) {                                         // does not touch the STOP button: dispatch at once, the tool stays touchable
+            return dispatchGesture(g, cb, h);
+        }
         long end = 0;
         try {
             for (int i = 0; i < g.getStrokeCount(); i++) {
@@ -172,7 +235,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception ignored) { }
         boolean ready = OverlayService.passThrough(end + 900);      // true when the tool was already touch-through (continuing a gesture: no delay)
         if (ready) return dispatchGesture(g, cb, h);
+        final int gen2 = stopGen;
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (gen2 != stopGen) return;                             // STOP pressed meanwhile
             try { dispatchGesture(g, cb, h); } catch (Exception ignored) { }
         }, OverlayService.instance == null ? 0L : 100L);             // let the window flag take effect first
         return true;
@@ -183,7 +248,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms"))).build(), null, null);
+                strokeOf(path, 0, Cfg.i("tap_ms"))).build(), null, null);
     }
 
     private int cloneClickTry;
@@ -306,7 +371,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 path.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct(scrollUp ? "list_to" : "list_from"));
                 path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct(scrollUp ? "list_from" : "list_to"));
                 dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                        new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(300))).build(), null, null);
+                        strokeOf(path, 0, Cfg.swipe(300))).build(), null, null);
             } catch (Exception ignored) { }
         }
         return false;
@@ -920,7 +985,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(jx, jy);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + (k % 3) * 70)).build(), null, null);
+                strokeOf(path, 0, Cfg.i("tap_ms") + (k % 3) * 70)).build(), null, null);
         toast("TAP at " + posTxt(jx, jy));
     }
 
@@ -1247,7 +1312,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             done.run(true);
         }, 120_000L);
         closeModeNow = Cfg.closeMode();
-        recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0; forceTried = false;
+        recentsLastX = -1; recentsLastY = -1; recentsSame = 0; recentsReopen = 0; forceTried = false; blindDone = false;
+        try { preClosePkg = activePkg(); } catch (Exception e) { preClosePkg = ""; }   // the app that was in front = the newest Recents card
         performGlobalAction(GLOBAL_ACTION_HOME);                                  // 1) Home first (leave the app that was running)
         final boolean forceFirst = Cfg.CLOSE_FORCE.equals(closeModeNow) || (forceStopNext && Cfg.CLOSE_BOTH.equals(closeModeNow));
         forceStopNext = false;
@@ -1262,6 +1328,19 @@ public class EmailAccessibilityService extends AccessibilityService {
             performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
             postS(() -> recentsStep(token, 0, 0, 0, done), 750);                  // 3) remove every Multiple App / Clone Master / Mako card
         }, 450);
+    }
+
+    private String preClosePkg = "";
+    private boolean blindDone;
+
+    /** The Recents card title can not be read on many phones. Then the NEWEST card (the app that was in front just before Home) is flicked UP, once.
+     *  Only when that app was really the clone app / one of its clones (never this tool, the launcher, System UI or Settings). */
+    private boolean blindFlickAllowed() {
+        String p = preClosePkg == null ? "" : preClosePkg;
+        if (p.isEmpty() || p.equals(getPackageName()) || isRecentsPkg(p)) return false;
+        String l = p.toLowerCase();
+        if (l.equals("android") || l.startsWith("com.android.settings") || l.contains("packageinstaller") || l.contains("permissioncontroller")) return false;
+        return true;
     }
 
     private float recentsLastX = -1, recentsLastY = -1;
@@ -1338,7 +1417,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 toast("Recents: flick on the card at " + posTxt(x, fy));
             }
             boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(),
+                    strokeOf(p, 0, dur)).build(),
                     new GestureResultCallback() {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 450); }
                         @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 450); }
@@ -1359,20 +1438,30 @@ public class EmailAccessibilityService extends AccessibilityService {
             postS(() -> recentsStep(token, looks + 1, scrolls, closed, done), 300);
             return;
         }
-        if (scrolls < 4) {                                                        // card not on screen: scroll the Recents list and look again
-            android.graphics.Path p = new android.graphics.Path();
-            float y = dm.heightPixels * 0.45f;
-            boolean older = scrolls < 2;                                          // first 2 tries one way, then the other way
-            p.moveTo(dm.widthPixels * (older ? 0.2f : 0.8f), y);
-            p.lineTo(dm.widthPixels * (older ? 0.8f : 0.2f), y);
-            final Runnable next = () -> recentsStep(token, 2, scrolls + 1, closed, done);
-            boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(),
+        if (!blindDone && closed == 0 && blindFlickAllowed()) {                  // title unreadable: flick the newest (centre) card UP, once
+            blindDone = true;
+            toast("Recents: card title not readable - flicking the newest card up");
+            android.graphics.Path bp = new android.graphics.Path();
+            bp.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.62f);
+            bp.lineTo(dm.widthPixels * 0.5f, Math.max(1f, dm.heightPixels * 0.03f));
+            final Runnable afterBlind = () -> recentsStep(token, 0, scrolls, closed + 1, done);
+            boolean okb = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    strokeOf(bp, 0, 110)).build(),
                     new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(next, 600); }
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(afterBlind, 700); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(afterBlind, 700); }
                     }, null);
-            if (!ok) recentsFallback(token, done);
+            if (!okb) recentsFallback(token, done);
+            return;
+        }
+        if (scrolls < 3) {                                                        // card not on screen: scroll the Recents list by its own scroll action (NEVER a sideways finger drag: on this kind of phone a sideways drag on a card is wrong, cards leave UPWARD only)
+            boolean did = false;
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                if (!isRecentsPkg(String.valueOf(n.getPackageName())) || !n.isScrollable()) continue;
+                try { did = n.performAction(scrolls < 2 ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) || did; } catch (Exception ignored) { }
+                if (did) break;
+            }
+            postS(() -> recentsStep(token, 2, scrolls + 1, closed, done), 600);
             return;
         }
         // Card never found (launcher hides the title / already closed): Force stop is harmless (greyed out when not running) and makes sure the app is really closed.
@@ -1456,7 +1545,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                             p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
                             p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
                             dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
+                                    strokeOf(p, 0, Cfg.swipe(300))).build(), null, null);
                         }
                     }
                 } catch (Exception ignored) { }
@@ -1529,7 +1618,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                             p.moveTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.75f);
                             p.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * 0.3f);
                             dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                                    new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, Cfg.swipe(300))).build(), null, null);
+                                    strokeOf(p, 0, Cfg.swipe(300))).build(), null, null);
                         }
                     }
                 } catch (Exception ignored) { }
@@ -1547,8 +1636,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         p1.moveTo(x, sy); p1.lineTo(x, mid);
         p2.moveTo(x, mid); p2.lineTo(x, end);
         android.accessibilityservice.GestureDescription.StrokeDescription s1 =
-                new android.accessibilityservice.GestureDescription.StrokeDescription(p1, 0, 350, true);
-        final android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(p2, 0, 150, false);
+                strokeOf(p1, 0, 350, true);
+        final android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, p2, 0, 150, false);
         boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
@@ -2046,7 +2135,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             path.lineTo(dm.widthPixels * 0.5f, dm.heightPixels * Cfg.pct("prof_to"));
             final Runnable check = this::profileSwipeCheck;
             boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.swipe(350))).build(),
+                    strokeOf(path, 0, Cfg.swipe(350))).build(),
                     new GestureResultCallback() {
                         @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
                         @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(check, 600); }
@@ -2407,7 +2496,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40 + (attempt % 3) * 70)).build(), null, null);   // press length changes every try (short / medium / long)
+                strokeOf(path, 0, Cfg.i("tap_ms") + 40 + (attempt % 3) * 70)).build(), null, null);   // press length changes every try (short / medium / long)
         toast("PROFILE tap try " + (attempt + 1) + " at " + posTxt(x, y) + (tab != null && attempt % 4 == 3 ? " (found icon node)" : " (fixed spot)"));
     }
 
@@ -2460,7 +2549,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         p.lineTo(x, y + rows * pitch);
         long dur = 450 + (long) (Math.abs(rows) * 60);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(), null, null);
+                strokeOf(p, 0, dur)).build(), null, null);
         birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.ms(dur + 900);
     }
 
@@ -2559,7 +2648,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             bp.moveTo(bx, by);
             toast("Birthday arrow try " + (t + 1) + ": position tap at " + posTxt(bx, by) + (btn == null ? " (no button node found)" : " (found node was NOT used)"));
             dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                    new android.accessibilityservice.GestureDescription.StrokeDescription(bp, 0, Cfg.i("tap_ms") + (t % 3) * 70)).build(), null, null);
+                    strokeOf(bp, 0, Cfg.i("tap_ms") + (t % 3) * 70)).build(), null, null);
         }
         return true;
     }
@@ -2744,11 +2833,11 @@ public class EmailAccessibilityService extends AccessibilityService {
         move.moveTo(sx, sy);
         move.lineTo(sx, ty);
         final android.accessibilityservice.GestureDescription.StrokeDescription s1 =
-                new android.accessibilityservice.GestureDescription.StrokeDescription(hold, 0, Cfg.i("hold_ms"), true);   // press and hold
+                strokeOf(hold, 0, Cfg.i("hold_ms"), true);   // press and hold
         boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
-                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = s1.continueStroke(move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
+                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
                         boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
                                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
@@ -2920,6 +3009,24 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (src != null && src.isEditable() && !getPackageName().equals(String.valueOf(src.getPackageName()))) {
             lastEditable = src;   // remember the last field the user focused
         }
+    }
+
+    private Runnable volStop;
+
+    /** Hold Volume Down for 1 s while a job runs = STOP (works even where the floating STOP button is hidden, e.g. some Recents screens). */
+    @Override protected boolean onKeyEvent(android.view.KeyEvent e) {
+        try {
+            if (e.getKeyCode() != android.view.KeyEvent.KEYCODE_VOLUME_DOWN) return false;
+            if (e.getAction() == android.view.KeyEvent.ACTION_DOWN) {
+                if (volStop == null && OverlayService.jobActive()) {
+                    volStop = () -> { volStop = null; if (OverlayService.jobActive()) { toast("STOP (Volume Down held)"); OverlayService.stopFromOutside(); } };
+                    h.postDelayed(volStop, 1000);
+                }
+            } else if (e.getAction() == android.view.KeyEvent.ACTION_UP && volStop != null) {
+                h.removeCallbacks(volStop); volStop = null;
+            }
+        } catch (Exception ignored) { }
+        return false;
     }
 
     @Override public void onInterrupt() { }
