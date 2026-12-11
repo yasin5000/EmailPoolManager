@@ -1339,6 +1339,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             if (Cfg.CLOSE_KILL.equals(closeModeNow)) { killClose(token, done); return; }   // Close method "Kill": no Recents, no App info, no taps at all
             performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
+            if (Cfg.CLOSE_ALL.equals(closeModeNow)) { postS(() -> closeAllStep(token, 0, done), 1000); return; }   // Close all (Email Pool's own card must be LOCKED)
             postS(() -> recentsStep(token, 0, 0, 0, done), 750);                  // 3) remove every Multiple App / Clone Master / Mako card
         }, 450);
     }
@@ -1435,6 +1436,47 @@ public class EmailAccessibilityService extends AccessibilityService {
                 postS(this, 1200);
             }
         }, 1000);                                                                 // let the app reach the background first
+    }
+
+    /** Close method "Close all": presses the "Close all" / "Clear all" button of Recents. Email Pool's own card must be LOCKED in Recents
+     *  (lock icon on the card), otherwise Android closes this tool too. Checks that the app's window is gone; if not, tries again, then
+     *  falls back to flicking the card up. */
+    private void closeAllStep(final int token, final int tries, final Done done) {
+        if (token != closeToken) { resetBusy = false; OverlayService.hideForClose(false); return; }
+        final android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (!recentsOpen()) {                                                     // Recents is gone (nothing left to close, or it never opened)
+            if (tries == 0) { performGlobalAction(GLOBAL_ACTION_HOME); postS(() -> { performGlobalAction(GLOBAL_ACTION_RECENTS); postS(() -> closeAllStep(token, 1, done), 1200); }, 700); return; }
+            recentsGoHome(token, done);
+            return;
+        }
+        if (tries > 0 && appWindowInRecents() == null) { recentsGoHome(token, done); return; }   // the app is gone from Recents
+        if (tries >= 4) { toast("Close all did not remove the app - flicking the card up"); blindFlick(token, 0, done); return; }
+        AccessibilityNodeInfo btn = null;
+        scanAt = 0;
+        for (AccessibilityNodeInfo n : allWindowNodes()) {
+            if (!isRecentsPkg(String.valueOf(n.getPackageName())) || isField(n)) continue;
+            String id = n.getViewIdResourceName();
+            if (labelIs(n, "Close all", true) || labelIs(n, "Clear all", true) || labelIs(n, "Close all apps", true) || labelIs(n, "Clear all apps", true)
+                    || (id != null && (id.endsWith("clear_all") || id.endsWith("clear_all_button")))) { btn = n; break; }
+        }
+        final Runnable again = () -> closeAllStep(token, tries + 1, done);
+        if (btn != null) {
+            toast("Recents: pressing Close all (" + (tries + 1) + ")");
+            clickNode(btn);
+            postS(again, 1300);
+            return;
+        }
+        // button not readable: tap where it sits on most phones (bottom centre, just above the navigation bar)
+        float x = dm.widthPixels * 0.5f, y = dm.heightPixels * (tries % 2 == 0 ? 0.89f : 0.84f);
+        toast("Recents: Close all not readable - tapping " + posTxt(x, y));
+        android.graphics.Path p = new android.graphics.Path();
+        p.moveTo(x, y);
+        boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(strokeOf(p, 0, Cfg.i("tap_ms"))).build(),
+                new GestureResultCallback() {
+                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 1300); }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 1300); }
+                }, null);
+        if (!ok) postS(again, 1300);
     }
 
     private float recentsLastX = -1, recentsLastY = -1;

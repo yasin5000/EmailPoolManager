@@ -21,7 +21,7 @@ final class Cfg {
     static final String APP_MULTIPLE = "Multiple App", APP_MASTER = "Clone Master";
 
     // ---- how the clone app is closed between accounts: Recents swipe, Force stop, or both (Recents first, Force stop when Recents fails)
-    static final String CLOSE_RECENTS = "recents", CLOSE_FORCE = "force", CLOSE_BOTH = "both", CLOSE_KILL = "kill";
+    static final String CLOSE_RECENTS = "recents", CLOSE_FORCE = "force", CLOSE_BOTH = "both", CLOSE_KILL = "kill", CLOSE_ALL = "closeall";
 
     private static SharedPreferences sp;
 
@@ -177,14 +177,14 @@ final class Cfg {
 
     static String closeMode() {
         String v = sp == null ? CLOSE_BOTH : sp.getString("close_mode", CLOSE_BOTH);
-        if (CLOSE_RECENTS.equals(v) || CLOSE_FORCE.equals(v) || CLOSE_KILL.equals(v)) return v;
+        if (CLOSE_RECENTS.equals(v) || CLOSE_FORCE.equals(v) || CLOSE_KILL.equals(v) || CLOSE_ALL.equals(v)) return v;
         return CLOSE_BOTH;
     }
 
     static void setCloseMode(String v) {
         if (sp == null) return;
         String m = v == null ? "" : v.trim().toLowerCase();
-        sp.edit().putString("close_mode", CLOSE_RECENTS.equals(m) || CLOSE_FORCE.equals(m) || CLOSE_KILL.equals(m) ? m : CLOSE_BOTH).apply();
+        sp.edit().putString("close_mode", CLOSE_RECENTS.equals(m) || CLOSE_FORCE.equals(m) || CLOSE_KILL.equals(m) || CLOSE_ALL.equals(m) ? m : CLOSE_BOTH).apply();
     }
 
     static void reset() {

@@ -142,6 +142,8 @@ public class OverlayService extends Service {
         refresh();
         main.removeCallbacks(ticker);
         main.post(ticker);
+        main.removeCallbacks(a11yGuard);
+        main.postDelayed(a11yGuard, 2000);
         if (intent == null && prefs.getBoolean("auto_run", false) && (prefs.getBoolean("auto_ready", false) || QueueStore.get(this).peek() != null)) resumeAfterKill();
         return START_STICKY;   // system restarts the tool if the process is killed
     }
@@ -172,6 +174,7 @@ public class OverlayService extends Service {
         nextPending = false; main.removeCallbacks(nextCycle);
         if (instance == this) instance = null;
         main.removeCallbacks(ticker);
+        main.removeCallbacks(a11yGuard);
         main.removeCallbacks(findRetry);
         if (LicenseServer.configured()) {                       // tell the server the tool is no longer running
             final android.content.Context app = getApplicationContext();
@@ -192,6 +195,37 @@ public class OverlayService extends Service {
     // ---------------------------------------------------------------- license
 
     /** Keeps the notification's time-left fresh and shuts the tool down the moment the key runs out. */
+    // ---- Accessibility guard: when "Email Pool" is switched OFF in Accessibility settings (by the phone, by Close all, by mistake) it is switched ON again.
+    //      Android only lets an app do this with the WRITE_SECURE_SETTINGS permission, granted ONCE from a computer:
+    //      adb shell pm grant com.emailpool.manager android.permission.WRITE_SECURE_SETTINGS
+    private long lastA11yHint;
+    private final Runnable a11yGuard = new Runnable() {
+        @Override public void run() {
+            try { guardAccessibility(); } catch (Exception ignored) { }
+            main.postDelayed(this, 2500);
+        }
+    };
+
+    private void guardAccessibility() {
+        final String comp = new android.content.ComponentName(this, EmailAccessibilityService.class).flattenToString();
+        String cur = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        boolean listed = false;
+        if (cur != null) for (String p : cur.split(":")) if (p.equalsIgnoreCase(comp) || p.equalsIgnoreCase(getPackageName() + "/" + EmailAccessibilityService.class.getName())) listed = true;
+        if (listed && Settings.Secure.getInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1) return;      // ON
+        if (checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS") == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            String now = cur == null || cur.isEmpty() ? comp : (listed ? cur : cur + ":" + comp);
+            Settings.Secure.putString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, now);
+            Settings.Secure.putInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            Toast.makeText(this, "Accessibility was OFF - switched ON again", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        long t = SystemClock.elapsedRealtime();
+        if (t - lastA11yHint > 60_000L) {                                         // no permission: say it (once a minute)
+            lastA11yHint = t;
+            Toast.makeText(this, "Accessibility \u201cEmail Pool\u201d is OFF. Turn it on. (Auto-on needs: adb shell pm grant " + getPackageName() + " android.permission.WRITE_SECURE_SETTINGS - once)", Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void tick() {
         final android.content.Context appU = getApplicationContext();
         new Thread(() -> Updater.check(appU, false)).start();     // own update check: independent of Remote.pull and of the licence
