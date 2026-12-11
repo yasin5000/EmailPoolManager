@@ -2659,7 +2659,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (dialog) { watchBindResult(token, press, android.os.SystemClock.uptimeMillis()); return; }   // it came back: keep watching / press again
                 if (bindErrorVisible(all)) { retryBind("Bind error shown"); return; }
                 boolean inApp = isProfileScreen(all) || tabBarVisible(all);
-                final int stableTicks = Math.max(1, (int) Math.ceil(Cfg.i("bind_stable_s") * 1000.0 / 900.0));
+                final int stableTicks = Math.max(1, (int) Math.ceil(Cfg.i("bind_stable_s") * 1000.0 / Math.max(1L, Cfg.ms(900L))));   // stays ~3 s of REAL time at any speed
                 if (!inApp) { if (n >= stableTicks + 3) { retryBind("Bind result not confirmed"); return; } verifyBindDone(token, press, n + 1); return; }   // screen changing: look again
                 if (n < stableTicks) { verifyBindDone(token, press, n + 1); return; }                          // stable for bind_stable_s
                 profileBusy = false;
@@ -2693,7 +2693,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (android.os.SystemClock.uptimeMillis() - since >= Cfg.i("bind_open_ms")) { tapBindInvitation(attempt + 1); return; }
                 waitBindDialog(attempt, since);
             } catch (Exception e) { profileBusy = false; }
-        }, 120);
+        }, 60);
     }
 
     /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */
@@ -3038,7 +3038,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; genderMaleTaps = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
         pastLogin = true;                                                      // Gender screen = signed in
-        if (now - lastGenderTap < Cfg.msSafe(600L)) return true;                  // fast loop: one step every ~0.6 s
+        if (now - lastGenderTap < Math.max(120L, Cfg.ms(600L))) return true;      // Male -> Confirm right after each other (the code below still checks Male really is selected)
         lastGenderTap = now;
         AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
         // stage 0: select Male.  stage 1: press the button, but only when it is not clearly disabled (Tigo's Confirm is grey until Male is selected).

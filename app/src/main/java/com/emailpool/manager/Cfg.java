@@ -57,13 +57,12 @@ final class Cfg {
 
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
-    private static float speedPct() {
-        return clamp(sp == null ? SPEED_DEF : sp.getFloat("speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
-    }
+    /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
+    static final float FULL_SPEED = 1000f;
 
-    private static float pastePct() {   // the mail / password speed has its OWN slider; the "all" speed never changes it
-        return clamp(sp == null ? SPEED_DEF : sp.getFloat("paste_speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
-    }
+    private static float speedPct() { return FULL_SPEED; }
+
+    private static float pastePct() { return FULL_SPEED; }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
@@ -164,11 +163,6 @@ final class Cfg {
     static String json() {
         try {
             JSONArray items = new JSONArray();
-            items.put(item("speed", "Speed - ALL (everything except mail / password)",
-                    "+ = faster, - = slower. Works live. Does NOT change the mail / password speed (own card below)."));
-            JSONArray pasteIt = new JSONArray();
-            pasteIt.put(item("paste_speed", "Speed - Mail / Password",
-                    "Only COPY, PASTE and NEXT of the mail and password screens (and seeing those screens). + = faster, - = slower. Works live."));
             JSONArray msg = new JSONArray();
             msg.put(sw("m_all", "ALL messages (master switch)", "OFF = no message of the tool is shown at all. ON = the groups below decide."));
             msg.put(sw("t_toast", "Step messages", "What the tool is doing now: \"Tapped Google\", \"Gender screen: Male tapped\", \"Profile opened - scrolling down\", \"Mother code pasted\" ..."));
@@ -176,8 +170,7 @@ final class Cfg {
             msg.put(sw("m_problem", "Problem messages", "When something failed or is retried: \"Google error - Back ...\", \"... not found\", \"Timed out\", \"Bind failed ...\", \"Stuck loading ...\"."));
             msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
             return new JSONArray()
-                    .put(new JSONObject().put("title", "Speed - ALL").put("items", items))
-                    .put(new JSONObject().put("title", "Speed - Mail / Password").put("items", pasteIt))
+
                     .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
@@ -185,7 +178,7 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        if (!k.equals("speed") && !k.equals("paste_speed")) return;
+        return;   // no speed setting any more
         sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
     }
 
