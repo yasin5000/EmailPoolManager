@@ -547,6 +547,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void startUpdate() { Updater.start(MainActivity.this); }
 
+        /** One-time permission for auto-update ("Install unknown apps"). */
+        @JavascriptInterface public void enableAutoUpdate() { Updater.askPermission(MainActivity.this); }
+
+        @JavascriptInterface public void setAutoUpdate(boolean on) { Updater.setAuto(MainActivity.this, on); }
+
         @JavascriptInterface public void checkUpdate() {
             final android.content.Context app = getApplicationContext();
             new Thread(() -> Updater.check(app, true)).start();

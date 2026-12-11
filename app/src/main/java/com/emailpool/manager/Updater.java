@@ -73,13 +73,52 @@ final class Updater {
         return p.getInt("code", 0) > installedCode(c) && !p.getString("url", "").isEmpty();
     }
 
+    /** True when Android lets this app install APKs ("Install unknown apps" allowed). */
+    static boolean canInstall(Context c) {
+        return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls();
+    }
+
+    static boolean autoOn(Context c) { return sp(c).getBoolean("auto", true); }
+
+    static void setAuto(Context ctx, boolean on) {
+        final Context c = ctx.getApplicationContext();
+        sp(c).edit().putBoolean("auto", on).putInt("atry", 0).apply();
+        QueueBus.changed();
+        if (on) new Thread(() -> check(c, true)).start();
+    }
+
+    /** Opens Android's "Install unknown apps" page of this app: the one-time permission for auto-update. */
+    static void askPermission(Context c) {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                c.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.getPackageName()))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+        } catch (Exception ignored) { }
+    }
+
+    /** Auto-update: switch ON + permission given + newer version on the server -> download and install by itself (max 3 tries per version, 10 min apart). */
+    private static void autoStart(Context c) {
+        if (busy || !autoOn(c) || !canInstall(c) || !available(c)) return;
+        SharedPreferences p = sp(c);
+        int code = p.getInt("code", 0);
+        boolean same = p.getInt("acode", 0) == code;
+        int tries = same ? p.getInt("atry", 0) : 0;
+        long now = System.currentTimeMillis();
+        if (tries >= 3) return;
+        if (same && now - p.getLong("atime", 0) < 10 * 60_000L) return;
+        p.edit().putInt("acode", code).putInt("atry", tries + 1).putLong("atime", now).apply();
+        start(c);
+    }
+
     static JSONObject info(Context c) {
         SharedPreferences p = sp(c);
         try {
             return new JSONObject().put("avail", available(c)).put("cur", installedCode(c)).put("curName", installedName(c))
                     .put("code", p.getInt("code", 0)).put("name", p.getString("name", ""))
                     .put("notes", p.getString("notes", "")).put("force", p.getBoolean("force", false))
-                    .put("state", state).put("pct", pct).put("msg", msg).put("chk", lastChk);
+                    .put("state", state).put("pct", pct).put("msg", msg).put("chk", lastChk)
+                    .put("canInstall", canInstall(c)).put("auto", autoOn(c));
         } catch (Exception e) { return new JSONObject(); }
     }
 
@@ -111,6 +150,7 @@ final class Updater {
                     p.edit().putInt("notified", code).apply();
                     notifyAvailable(c);
                 }
+                autoStart(c);                                         // permission given + auto ON: install without a tap
             } else {
                 File f = apkFile(c);                                  // already up to date: remove the downloaded APK
                 if (f.exists()) f.delete();
@@ -258,6 +298,7 @@ final class Updater {
         emit("installing", 100, "Opening the installer…");
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        if (Build.VERSION.SDK_INT >= 31) sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);   // silent update when Android allows it
         int id = pi.createSession(sp);
         PackageInstaller.Session s = pi.openSession(id);
         try {

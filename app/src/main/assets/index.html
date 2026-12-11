@@ -235,6 +235,7 @@ li.next{background:linear-gradient(90deg,rgba(124,92,255,.25),rgba(34,211,238,.1
 </header>
 <div id="main">
 
+<div id="upd-auto" class="hint" style="padding:2px 6px;cursor:pointer"></div>
 <div id="upd-chk" class="hint" style="padding:2px 6px;opacity:.7"></div>
 
 <div class="card" id="upd" hidden>
@@ -818,6 +819,14 @@ function renderUpd(){
   if(!N.updateInfo) return;
   let u; try{ u=JSON.parse(N.updateInfo()); }catch(e){ return; }
   $('upd-chk').textContent=u.chk?('Update check: '+u.chk):'';
+  const ua=$('upd-auto');
+  if(u.canInstall){
+    ua.innerHTML='Auto update: <b>'+(u.auto?'ON':'OFF')+'</b> (tap to turn '+(u.auto?'off':'on')+')';
+    ua.onclick=()=>{ N.setAutoUpdate(!u.auto); setTimeout(renderUpd,400); };
+  } else {
+    ua.innerHTML='Auto update: <b>OFF</b> - tap here and allow "Install unknown apps" once';
+    ua.onclick=()=>{ N.enableAutoUpdate(); };
+  }
   $('upd').hidden=!u.avail;
   if(!u.avail) return;
   $('upd-ver').textContent='v'+(u.name||u.code);
