@@ -41,6 +41,7 @@ final class Updater {
     private static final int NOTIF_ID = 7001;
 
     // live state, read by the page through MainActivity.Bridge.updateInfo()
+    static volatile long assistUntil = 0;        // until then the accessibility service taps "Install"/"Update" on Android's installer screen
     static volatile String state = "idle";       // idle | downloading | ready | perm | installing | error
     static volatile int pct;
     static volatile String msg = "";
@@ -296,6 +297,7 @@ final class Updater {
             return;
         }
         emit("installing", 100, "Opening the installer…");
+        assistUntil = System.currentTimeMillis() + 3 * 60_000L;   // auto-tap the confirm screen (accessibility service)
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         if (Build.VERSION.SDK_INT >= 31) sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);   // silent update when Android allows it

@@ -92,8 +92,23 @@ public class EmailAccessibilityService extends AccessibilityService {
         performGlobalAction(action);
     }
 
+    /** uptime ms when the Gender screen was last on screen (0 = never). */
+    private long lastGenderSeenAt;
+
+    /** Tigo / Niko, up to 30 s after the Gender screen: the app is on (or going to) its ROOT Home page. A Back there = app thrown out. */
+    private boolean afterGenderWindow() {
+        String t = Cfg.targetApp();
+        if (!("Tigo".equalsIgnoreCase(t) || "Niko".equalsIgnoreCase(t))) return false;
+        return lastGenderSeenAt != 0 && android.os.SystemClock.uptimeMillis() - lastGenderSeenAt < 30_000L;
+    }
+
     private boolean backWouldLeaveApp() {
         try {
+            if (afterGenderWindow() && !resetBusy && !inClose) {                       // screen unreadable / loading counts as "root page" too: no Back
+                java.util.List<AccessibilityNodeInfo> g = allWindowNodes();
+                boolean sheetG = g.size() >= 3 && (strayVisible(g) || bindFieldVisible(g) || filterSheetOpen(g) || shown(g, "Cannot be bound") || shown(g, "Sensitive Content"));
+                return !sheetG;
+            }
             if (!pastLogin || resetBusy || inClose || lastCloneNo <= 0) return false;   // only while a signed-in account is being worked on
             java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
             if (wn.size() < 3) return false;
@@ -1052,7 +1067,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
         if (leaveSince == 0) { leaveSince = now; return false; }
-        if (now - leaveSince < 1500L || now - lastLeaveReopen < 8_000L || leaveReopens >= 12) return false;
+        final boolean ag = afterGenderWindow();
+        if (now - leaveSince < (ag ? 600L : 1500L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= 12) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
         toast("The app was left before the mission was finished - opening the same clone again (" + leaveReopens + "/12)");
         OverlayService.reopenAfterLeave();
@@ -3171,6 +3187,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (male.isEmpty() || female.isEmpty()) { genderStage = 0; genderBlind = 0; genderMaleTaps = 0; return false; }
         if (byLabel(all, "Gender", true).isEmpty() && byLabel(all, "Gender cannot be changed", false).isEmpty()) return false;
         pastLogin = true;                                                      // Gender screen = signed in
+        lastGenderSeenAt = now;                                                // Tigo / Niko: the next 30 s are the dangerous ones (Back on the new Home = app thrown out)
         if (now - lastGenderTap < Math.max(60L, Cfg.ms(600L))) return true;      // Male -> Confirm right after each other (the code below still checks Male really is selected)
         lastGenderTap = now;
         AccessibilityNodeInfo btn = findGenderButton(all, male.get(0));
@@ -3440,8 +3457,36 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     @Override protected void onServiceConnected() { Cfg.init(this); instance = this; h.removeCallbacks(ticker); h.post(ticker); h.removeCallbacks(pasteTicker); h.post(pasteTicker); }
 
+    private long lastInstallTap;
+
+    /** Auto-update: when Android's installer asks "Do you want to update this app?", tap Install/Update by itself. */
+    private void autoTapInstaller(AccessibilityEvent e) {
+        try {
+            if (System.currentTimeMillis() > Updater.assistUntil) return;
+            String pk = String.valueOf(e.getPackageName()).toLowerCase();
+            if (!(pk.contains("packageinstaller") || pk.contains("permissioncontroller") || pk.equals("android"))) return;
+            long now = System.currentTimeMillis();
+            if (now - lastInstallTap < 700) return;
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root == null) return;
+            String[] labels = {"install", "update", "install anyway", "update anyway", "ইনস্টল", "আপডেট", "ইনস্টল করুন", "আপডেট করুন", "install without scanning"};
+            for (String lb : labels) {
+                java.util.List<AccessibilityNodeInfo> hits = root.findAccessibilityNodeInfosByText(lb);
+                if (hits == null) continue;
+                for (AccessibilityNodeInfo n : hits) {
+                    CharSequence t = n.getText();
+                    if (t == null || !t.toString().trim().equalsIgnoreCase(lb)) continue;
+                    AccessibilityNodeInfo x = n;
+                    for (int i = 0; i < 4 && x != null && !x.isClickable(); i++) x = x.getParent();
+                    if (x != null && x.isEnabled() && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { lastInstallTap = now; return; }
+                }
+            }
+        } catch (Throwable ignored) { }
+    }
+
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) autoTapInstaller(e);
         if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {            // toasts arrive here
             try {
                 StringBuilder sb = new StringBuilder();
