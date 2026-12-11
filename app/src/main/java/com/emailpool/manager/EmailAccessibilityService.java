@@ -1693,8 +1693,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (popupGoneAt == 0) popupGoneAt = now;
             if (now - popupGoneAt < Cfg.ms(120L)) return true;
         }                                                      // no popup: NO waiting, profile is tapped at once
-        if (profileTries >= 6) {                               // tried a lot: rest a few seconds, then start the tries again
-            if (now - lastProfileTap > 3000) { profileTries = 0; profileRound++; }
+        if (profileTries >= 12) {                              // never give up: short rest, then keep trying (next spots) for as long as the home screen is still there
+            if (now - lastProfileTap > 1200) { profileTries = 0; profileRound++; }
             return true;
         }
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
@@ -2161,7 +2161,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         float W = dm.widthPixels, H = dm.heightPixels;
         AccessibilityNodeInfo tab = findProfileTab(all);
         float x, y;
-        if (tab != null && attempt % 3 != 1) {
+        if (tab != null && attempt % 4 == 0) {
             android.graphics.Rect r = new android.graphics.Rect();
             tab.getBoundsInScreen(r);
             x = r.centerX(); y = r.centerY();
@@ -2169,20 +2169,20 @@ public class EmailAccessibilityService extends AccessibilityService {
             final float px = Cfg.pct("prof_x"), py = Cfg.pct("prof_y");
             float[][] spots = {{px, py}, {px, py + 0.028f}, {px + 0.025f, py + 0.013f}, {px - 0.015f, py - 0.012f}, {px - 0.035f, py + 0.008f}};   // last spot: Niko's profile icon sits a little further left
             if ("Tigo".equalsIgnoreCase(Cfg.targetApp()))                      // Tigo: 4-tab bar (play / globe / chat / person); person icon measured at ~86.5 % across, ~89.9 % down
-                spots = new float[][]{{0.866f, 0.899f}, {0.875f, 0.902f}, {0.866f, 0.888f}, {0.866f, 0.91f}, {0.853f, 0.899f}, {0.88f, 0.895f},
-                                      {0.84f, 0.899f}, {0.90f, 0.899f}, {0.866f, 0.877f}, {0.866f, 0.92f}, {0.93f, 0.895f}, {0.833f, 0.89f}};
+                spots = new float[][]{{0.881f, 0.912f}, {0.881f, 0.922f}, {0.870f, 0.905f}, {0.892f, 0.915f}, {0.881f, 0.900f}, {0.866f, 0.920f},
+                                      {0.875f, 0.930f}, {0.90f, 0.905f}, {0.866f, 0.899f}, {0.85f, 0.912f}, {0.93f, 0.912f}, {0.833f, 0.90f}};   // measured on a real Tigo home screen: person icon at 88 % across, 91 % down
             if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: bar layout not measured -> sweep the rightmost slot of a 3 / 4 / 5-tab bar at several heights (also low bars with gesture navigation)
                 spots = new float[][]{{0.875f, 0.93f}, {0.90f, 0.93f}, {0.875f, 0.91f}, {0.90f, 0.945f}, {0.833f, 0.93f}, {0.93f, 0.93f},
                                       {0.875f, 0.95f}, {0.90f, 0.91f}, {0.875f, 0.895f}, {0.833f, 0.91f}, {0.90f, 0.96f}, {0.93f, 0.945f},
                                       {0.866f, 0.899f}, {0.833f, 0.95f}, {0.875f, 0.97f}, {0.95f, 0.92f}, {0.90f, 0.895f}, {0.80f, 0.93f}};
-            float[] sp = spots[(attempt + profileRound * 6) % spots.length];   // each new round (after the rest) continues with the next spots
+            float[] sp = spots[(attempt + profileRound * 12) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40)).build(), null, null);
-        toast("Tapped profile");
+        toast("Tapped profile (try " + (attempt + 1) + ")");
     }
 
     // ------------------------------------------------------------------ Birthday screen (Tigo / Niko): Year / Month / Day wheels -> 2000-01-01 -> Confirm
