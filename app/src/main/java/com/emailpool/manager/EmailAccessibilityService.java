@@ -810,7 +810,27 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (Cfg.on("t_gender") && handleBirthday(now)) return;                                              // Birthday (Tigo / Niko): 2000-01-01 -> Confirm
         if (Cfg.on("t_gender")) handleGender(now);                                                        // Gender: Male -> Continue
         birthdayByPicture(now);                                                   // Birthday screen the tool cannot READ: recognised by its PICTURE, arrow pressed
+        blindHome(wn, now);                                                       // Home screen the tool cannot READ: after the sign-in, tap the profile icon anyway
         screenDump(wn, now);                                                      // nothing above knew this screen: say what the tool can read here
+    }
+
+    private long unclaimedSince, lastUnclaimed, lastBlindTap;
+    private int blindTries;
+
+    /** The sign-in is done (Gender / Birthday / Home was seen: pastLogin) but the screen in front is not understood for 4 s (Home that gives no readable texts):
+     *  tap the profile icon by its position, a different spot each try, until the profile page shows (then the normal scroll -> Bind chain takes over). */
+    private void blindHome(java.util.List<AccessibilityNodeInfo> wn, long now) {
+        if (now - lastUnclaimed > 3000L) { unclaimedSince = now; blindTries = 0; }
+        lastUnclaimed = now;
+        if (!pastLogin || profileBusy || profileScrolled || !Cfg.on("t_profile")) return;
+        if (now - unclaimedSince < 4000L) return;                                   // give the normal handlers 4 s first
+        if (now - lastPicTap < 4000L) return;                                       // the Birthday arrow was just pressed: wait for the next screen
+        if (progressScreenVisible()) return;
+        if (now - lastBlindTap < Cfg.ms(1300L)) return;
+        lastBlindTap = now;
+        toast("Home not readable - tapping the profile icon by position (blind try " + (blindTries + 1) + ")");
+        profileTapAt = now;
+        tapProfile(wn, blindTries++);
     }
 
     // ------------------------------------------------------------------ Birthday screen recognised by its PICTURE (works even when the app gives no readable texts)
@@ -903,8 +923,12 @@ public class EmailAccessibilityService extends AccessibilityService {
             StringBuilder sb = new StringBuilder();
             int shown = 0;
             android.graphics.Rect r = new android.graphics.Rect();
+            String appPkg = "-"; int appItems = 0;
             for (AccessibilityNodeInfo n : wn) {
                 if (!n.isVisibleToUser()) continue;
+                String np = String.valueOf(n.getPackageName());
+                if (np.startsWith("com.android.systemui") || np.startsWith("com.vivo") || np.contains("launcher") || np.startsWith("android")) continue;   // phone's own bars: not the app
+                appItems++; if (appPkg.equals("-")) appPkg = np;
                 String t = n.getText() != null ? n.getText().toString().trim() : "";
                 if (t.isEmpty() && n.getContentDescription() != null) t = "(d)" + n.getContentDescription().toString().trim();
                 if (t.isEmpty()) continue;
@@ -912,8 +936,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 n.getBoundsInScreen(r);
                 sb.append(t.length() > 16 ? t.substring(0, 16) : t).append('@').append(Math.round(r.centerY() * 100f / realDm().heightPixels)).append("% ");
             }
-            String pkg = wn.isEmpty() ? "-" : String.valueOf(wn.get(0).getPackageName());
-            toast("UNKNOWN SCREEN  " + pkg + "  items=" + wn.size() + "  texts: " + (sb.length() == 0 ? "NONE readable" : sb.toString()));
+            toast("UNKNOWN SCREEN  app=" + appPkg + "  app items=" + appItems + " (all windows " + wn.size() + ")  texts: " + (sb.length() == 0 ? "NONE readable in the app" : sb.toString()));
         } catch (Exception ignored) { }
     }
 
