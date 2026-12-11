@@ -683,7 +683,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     scanMax = Math.max(scanMax, maxCloneNumber(all, label));
                     for (AccessibilityNodeInfo c0 : cloneItems(all, label)) beforeNums.add(cloneNumber(c0));   // first clone = no number = 1, then 2, 3, 4 ...
                     if (OverlayService.wantReadyCount()) scanPlay = Math.max(scanPlay, maxPlayStoreNumber(all));
-                    if (!scrollListTick(all)) return false;
+                    if (hasScrollable(all) && !scrollListTick(all)) return false;   // short list (fits on the screen): + is tapped at once, no scrolling
                 }
                 if (!masterMode) for (AccessibilityNodeInfo c0 : cloneItems(all, label)) beforeNums.add(cloneNumber(c0));
                 maxBefore = masterMode ? masterBadgeMax(all, cur) : Math.max(scanMax, maxCloneNumber(all, label));
@@ -2135,7 +2135,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         if (byLabel(all, "Google services", false).isEmpty()) return false;
         if (byLabel(all, "Back up device data", false).isEmpty() && byLabel(all, "Accept", false).isEmpty()) return false;
-        if (now - lastServicesTap < Cfg.msSafe(1200L)) return true;
+        if (now - lastServicesTap < 1200L) return true;
         java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
         java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
         AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
@@ -2229,7 +2229,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
         if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
-            if (now - lastFilterBack >= Cfg.msSafe(1500L)) {
+            if (now - lastFilterBack >= 1500L) {
                 lastFilterBack = now;
                 nav(GLOBAL_ACTION_BACK);
                 toast("Filter screen: pressed Back");
@@ -2243,7 +2243,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         if (popup) {
             rewardSeen = true; popupGoneAt = 0; profileTries = 0;
-            if (now - lastRewardTap < Cfg.msSafe(700L)) return true;
+            if (now - lastRewardTap < 700L) return true;
             lastRewardTap = now;
             closeRewardPopup(all, rewardTry++);
             toast("Reward popup: tapped empty area");
@@ -2275,8 +2275,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // 1st tap goes out at once (lastProfileTap = 0). A RETRY happens only if the home screen is STILL visible after this short wait,
         // i.e. the previous tap really did nothing. When the 1st tap worked, the home screen is gone and no 2nd tap is ever sent.
-        if (now - lastProfileTap < Cfg.msSafe(400L)) return true;                    // never two taps back to back
-        if (profileTries > 0 && now - lastProfileTap < Cfg.msSafe(900L)) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
+        if (now - lastProfileTap < 400L) return true;                    // never two taps back to back
+        if (profileTries > 0 && now - lastProfileTap < 900L) return true;    // retry only if the home screen is STILL there 0.9 s after the tap (the tap did nothing)
         if (!Cfg.on("t_profile")) return true;                 // profile-tab tap switched OFF in Settings
         lastProfileTap = now;
         profileTapAt = now;
@@ -2317,7 +2317,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3 || !strayVisible(all)) { strayBacks = 0; return false; }
         profileTries = 0; lastProfileTap = now;                // let it close before the profile tap
-        if (now - lastStrayBack < Cfg.msSafe(2000L)) return true;
+        if (now - lastStrayBack < 2000L) return true;
         if (strayBacks >= 3) {                                 // Back does not close it: "Sensitive Content" popup -> press its Continue button; else let the other steps try
             for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser() && !byLabel(all, "Sensitive Content", false).isEmpty()) {
                 lastStrayBack = now;
@@ -2460,7 +2460,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     // ---- "The user has already bound the invitation code" (a toast at the bottom) = this account is DONE -> next mission
-    private volatile long alreadyBoundAt;
+    private volatile long alreadyBoundAt, bindSuccessAt;
 
     private boolean alreadyBoundSeen(java.util.List<AccessibilityNodeInfo> all) {
         if (alreadyBoundAt != 0 && System.currentTimeMillis() - alreadyBoundAt < 8000) return true;
@@ -2593,6 +2593,7 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  "already bound" = bound. Confirm is pressed again only if the dialog is still there ~14 s after the press (max 3 presses). */
     private int confirmMiss;
     private void tapBindConfirm(int press) {
+        if (press == 0) bindSuccessAt = 0;                                   // an old "success" toast must never count for this bind
         bindHide();
         final int token = bindRetryToken;
         try {
@@ -2657,6 +2658,9 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
                 boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
                 if (dialog) { watchBindResult(token, press, android.os.SystemClock.uptimeMillis()); return; }   // it came back: keep watching / press again
+                if (bindSuccessAt != 0 && System.currentTimeMillis() - bindSuccessAt < 10000 && !bindErrorVisible(all)) {   // the app said "success" and the dialog is gone: SURE -> finish now
+                    bindSuccessAt = 0; profileBusy = false; toast("Bind confirmed"); OverlayService.missionDone(); return;
+                }
                 if (bindErrorVisible(all)) { retryBind("Bind error shown"); return; }
                 boolean inApp = isProfileScreen(all) || tabBarVisible(all);
                 final int stableTicks = Math.max(1, (int) Math.ceil(Cfg.i("bind_stable_s") * 1000.0 / Math.max(1L, Cfg.ms(900L))));   // stays ~3 s of REAL time at any speed
@@ -3313,7 +3317,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             try {
                 StringBuilder sb = new StringBuilder();
                 for (CharSequence c : e.getText()) if (c != null) sb.append(c).append(' ');
-                if (isAlreadyBoundText(norm(sb.toString()))) alreadyBoundAt = System.currentTimeMillis();
+                String tx = norm(sb.toString());
+                if (isAlreadyBoundText(tx)) alreadyBoundAt = System.currentTimeMillis();
+                else if (!getPackageName().equals(String.valueOf(e.getPackageName())) && (tx.contains("success") || tx.contains("bound successfully") || tx.contains("bind successful"))) bindSuccessAt = System.currentTimeMillis();
             } catch (Exception ignored) { }
             return;
         }

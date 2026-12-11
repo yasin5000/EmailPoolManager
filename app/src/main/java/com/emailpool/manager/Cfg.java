@@ -43,7 +43,7 @@ final class Cfg {
         {"bind_confirm_ms",  "Bind: pause before Confirm", "After the code is verified, the tool waits this long (keyboard / layout settles), checks the code AGAIN and only then presses Confirm.", "ms", 200f, 4000f, 100f, 900f},
         {"bind_paste_tries", "Bind: paste tries", "How many times the code is pasted until the box holds exactly the Mother code.", "tries", 1f, 20f, 1f, 8f},
         {"bind_result_s",    "Bind: wait for the result after Confirm", "After Confirm the tool only watches. It presses Confirm again only if the dialog is still there after this many seconds.", "s", 4f, 40f, 1f, 14f},
-        {"bind_stable_s",    "Bind: seconds the result must stay stable", "Bind counts as done only if the dialog stays away and no error shows for this long.", "s", 1f, 10f, 1f, 3f},
+        {"bind_stable_s",    "Bind: seconds the result must stay stable", "Bind counts as done only if the dialog stays away and no error shows for this long.", "s", 1f, 10f, 1f, 1f},
     };
 
     private static Object[] tune(String k) {
@@ -58,7 +58,7 @@ final class Cfg {
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
     /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
-    static final float FULL_SPEED = 1000f;
+    static final float FULL_SPEED = 5000f;   // 5x the previous full speed
 
     private static float speedPct() { return FULL_SPEED; }
 
@@ -82,7 +82,7 @@ final class Cfg {
             case "swipe_ms":     return clamp(300f * 100f / s, 80f, 1200f);
             case "hold_ms":      return clamp(550f * 100f / s, 200f, 2000f);
             case "drag_ms":      return clamp(650f * 100f / s, 250f, 2500f);
-            case "repeat_s":     return clamp(5f * 100f / s, 1f, 30f);
+            case "repeat_s":     return clamp(5f * 100f / s, 0f, 30f);
             // ---- fixed
             case "drag_to":      return 18f;
             case "plus_x":       return 50f;
@@ -123,7 +123,7 @@ final class Cfg {
     /** A wait scaled by the global speed (higher speed -> shorter wait). */
     static long ms(long base) {
         if (base <= 0) return base;
-        return Math.max(3L, Math.round(base * 100f / speedPct()));   // floor 3 ms so a huge speed never turns a wait into 0
+        return Math.max(8L, Math.round(base * 100f / speedPct()));   // floor 3 ms so a huge speed never turns a wait into 0
     }
 
     /** A GATE that stops the same risky action (Back, blind tap, admin / reward / profile / gender tap ...) from being repeated too soon: as fast as the speed says,
