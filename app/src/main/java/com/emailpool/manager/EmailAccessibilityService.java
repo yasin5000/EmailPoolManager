@@ -2197,17 +2197,19 @@ public class EmailAccessibilityService extends AccessibilityService {
                 spots = new float[12][];
                 for (int k = 0; k < 12; k++) spots[k] = new float[]{dx[k], yb + dy[k]};
             }
-            if ("Niko".equalsIgnoreCase(Cfg.targetApp()))                      // Niko: bar layout not measured -> sweep the rightmost slot of a 3 / 4 / 5-tab bar at several heights (also low bars with gesture navigation)
-                spots = new float[][]{{0.875f, 0.93f}, {0.90f, 0.93f}, {0.875f, 0.91f}, {0.90f, 0.945f}, {0.833f, 0.93f}, {0.93f, 0.93f},
-                                      {0.875f, 0.95f}, {0.90f, 0.91f}, {0.875f, 0.895f}, {0.833f, 0.91f}, {0.90f, 0.96f}, {0.93f, 0.945f},
-                                      {0.866f, 0.899f}, {0.833f, 0.95f}, {0.875f, 0.97f}, {0.95f, 0.92f}, {0.90f, 0.895f}, {0.80f, 0.93f}};
+            if ("Niko".equalsIgnoreCase(Cfg.targetApp())) {                    // Niko: dark 4-tab bar (home / hearts / chat / person). Measured on a real screenshot (full height incl. nav bar):
+                float[] dy = {0f, -0.008f, 0.008f, -0.016f, 0.016f, 0f, -0.004f, 0.004f, -0.024f, 0.024f, 0.030f, -0.030f};   // person icon centre = 84.7 % across, 91.6 % down; icon ~3 % tall
+                float[] dx = {0.847f, 0.847f, 0.847f, 0.847f, 0.847f, 0.835f, 0.860f, 0.835f, 0.847f, 0.847f, 0.847f, 0.847f};
+                spots = new float[12][];
+                for (int k = 0; k < 12; k++) spots[k] = new float[]{dx[k], 0.916f + dy[k]};
+            }
             float[] sp = spots[(attempt + profileRound * 12) % spots.length];   // each new round (after the rest) continues with the next spots
             x = W * sp[0]; y = H * sp[1];
         }
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40)).build(), null, null);
+                new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, Cfg.i("tap_ms") + 40 + (attempt % 3) * 70)).build(), null, null);   // press length changes every try (short / medium / long)
         toast("Tapped profile (try " + (attempt + 1) + ")");
     }
 
@@ -2334,16 +2336,20 @@ public class EmailAccessibilityService extends AccessibilityService {
         // (the arrow button of Niko: centre of the screen, ~84.8 % down, i.e. a bit above the phone's navigation bar).
         final int t = birthdayConfirmTry++;
         final boolean labelBtn = btn != null && (labelIs(btn, "Confirm", true) || labelIs(btn, "Continue", true) || labelIs(btn, "Next", true));
-        if (btn != null && t % 6 == 0) { clickNode(btn); toast("Birthday 2000-01-01: Confirm"); }
-        else if (btn != null && (t % 6 == 1 || labelBtn)) {
+        final boolean nikoArrow = btn != null && !labelBtn;                    // icon-only arrow: the node found may be the wrong one -> position taps first
+        if (btn != null && (nikoArrow ? t % 6 == 5 : t % 6 == 0)) { clickNode(btn); toast("Birthday 2000-01-01: Confirm"); }
+        else if (btn != null && labelBtn) {
             android.graphics.Rect r = new android.graphics.Rect();
             btn.getBoundsInScreen(r);
             tapAt(r.centerX(), r.centerY());
             toast("Birthday: Confirm (touch)");
         } else {
-            float[] ys = {0.848f, 0.835f, 0.862f, 0.82f, 0.875f};
-            float yy = ("Niko".equalsIgnoreCase(Cfg.targetApp()) || btn == null) ? ys[t % ys.length] : 0.55f;
-            tapAt(dm.widthPixels * 0.49f, dm.heightPixels * yy);
+            float[] ys = {0.836f, 0.826f, 0.846f, 0.816f, 0.856f, 0.836f};          // Niko arrow button: centre 48.5 % across, 83.6 % down (measured, full height incl. nav bar); the button is ~6 % tall
+            float yy = ("Niko".equalsIgnoreCase(Cfg.targetApp()) || btn == null || nikoArrow) ? ys[t % ys.length] : 0.55f;
+            android.graphics.Path bp = new android.graphics.Path();
+            bp.moveTo(dm.widthPixels * 0.485f, dm.heightPixels * yy);
+            dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
+                    new android.accessibilityservice.GestureDescription.StrokeDescription(bp, 0, Cfg.i("tap_ms") + (t % 3) * 70)).build(), null, null);
             toast("Birthday: Confirm (by position)");
         }
         return true;
