@@ -40,7 +40,11 @@ final class Cfg {
     }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
+    /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
+    private static boolean isSwitch(String k) { return k.startsWith("m_") || k.equals("t_toast"); }
+
     private static float val(String k) {
+        if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : 1f;
         float s = speedPct();
         switch (k) {
             case "speed":        return s;
@@ -113,6 +117,10 @@ final class Cfg {
                 .put("def", SPEED_DEF).put("val", val(k));
     }
 
+    private static JSONObject sw(String k, String label, String hint) throws Exception {
+        return new JSONObject().put("k", k).put("label", label).put("hint", hint).put("toggle", true).put("val", val(k));
+    }
+
     static String json() {
         try {
             JSONArray items = new JSONArray();
@@ -120,12 +128,21 @@ final class Cfg {
                     "Waits, taps, swipes, drag and screen checks. Higher = faster. If clicks start to miss, lower it."));
             items.put(item("paste_speed", "Mail / password paste speed",
                     "Only the COPY, PASTE and NEXT steps of the mail and password screens. Higher = faster."));
-            return new JSONArray().put(new JSONObject().put("title", "Speed").put("items", items)).toString();
+            JSONArray msg = new JSONArray();
+            msg.put(sw("m_all", "ALL messages (master switch)", "OFF = no message of the tool is shown at all. ON = the groups below decide."));
+            msg.put(sw("t_toast", "Step messages", "What the tool is doing now: \"Tapped Google\", \"Gender screen: Male tapped\", \"Profile opened - scrolling down\", \"Mother code pasted\" ..."));
+            msg.put(sw("m_tap", "Tap position messages", "Where every tap goes: \"TAP at 540,1959px = 50 % , 83.7 %\", \"NODE CLICK ...\", \"PROFILE tap try N\", \"Birthday arrow try N\"."));
+            msg.put(sw("m_problem", "Problem messages", "When something failed or is retried: \"Google error - Back ...\", \"... not found\", \"Timed out\", \"Bind failed ...\", \"Stuck loading ...\"."));
+            msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
+            return new JSONArray()
+                    .put(new JSONObject().put("title", "Speed").put("items", items))
+                    .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
 
     static void set(String k, double v) {
         if (sp == null) return;
+        if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
         if (!k.equals("speed") && !k.equals("paste_speed")) return;
         sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
     }

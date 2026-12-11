@@ -73,8 +73,19 @@ public class EmailAccessibilityService extends AccessibilityService {
     private String lastToastText = "";
     private long lastToastAt;
     /** Newest toast replaces the old one at once. Toasts that follow each other within 1.5 s are stacked (last 3 lines), so "what was tried" and "where the tap went" are both readable. */
+    /** Which Settings switch a message belongs to: tap positions / diagnostics / problems / normal steps. */
+    private static String toastGroup(String m) {
+        if (m.startsWith("TAP at") || m.startsWith("NODE CLICK") || m.startsWith("PROFILE tap") || m.startsWith("Birthday arrow") || m.startsWith("BIRTHDAY screen")
+                || m.startsWith("Home not readable") || m.startsWith("Tapped profile")) return "m_tap";
+        if (m.startsWith("UNKNOWN SCREEN") || m.startsWith("ERROR in") || m.startsWith("Picture check") || m.startsWith("Screenshot not")) return "m_diag";
+        String l = m.toLowerCase();
+        if (l.contains("error") || l.contains("fail") || l.contains("not found") || l.contains("timed out") || l.contains("could not") || l.contains("did not")
+                || l.contains("stuck") || l.contains("still failing") || l.contains("blocked") || l.contains("stopped") || l.contains("not confirmed") || l.contains("not readable")) return "m_problem";
+        return "t_toast";
+    }
+
     private void toast(String m) {
-        if (!Cfg.on("t_toast")) return;
+        if (!Cfg.on("m_all") || !Cfg.on(toastGroup(m))) return;
         final long nowT = android.os.SystemClock.uptimeMillis();
         String full = m;
         if (nowT - lastToastAt < 1500L && !lastToastText.isEmpty()) {
@@ -1249,8 +1260,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return;
             }
             performGlobalAction(GLOBAL_ACTION_RECENTS);                           // 2) then open Recents
-            postS(() -> recentsStep(token, 0, 0, 0, done), 1500);                 // 3) remove every Multiple App / Clone Master / Mako card
-        }, 1000);
+            postS(() -> recentsStep(token, 0, 0, 0, done), 750);                  // 3) remove every Multiple App / Clone Master / Mako card
+        }, 450);
     }
 
     private float recentsLastX = -1, recentsLastY = -1;
@@ -1282,7 +1293,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void recentsGoHome(final int token, final Done done) {
         performGlobalAction(GLOBAL_ACTION_HOME);
-        postS(() -> { resetBusy = false; if (token == closeToken) done.run(true); else OverlayService.hideForClose(false); }, 1200);
+        postS(() -> { resetBusy = false; if (token == closeToken) done.run(true); else OverlayService.hideForClose(false); }, 600);
     }
 
     /** One step of the Recents clean-up: find the card -> swipe it; not visible -> scroll / wait; give up -> Home. */
@@ -1304,7 +1315,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
             final Runnable again = () -> recentsStep(token, 0, 0, closed + 1, done);   // next card (Multiple App + several Mako clones)
             if (recentsSame == 1) {                                               // way 2: ask the card to dismiss itself
-                if (recentNode != null && dismissViaNode(recentNode)) { postS(again, 900); return; }
+                if (recentNode != null && dismissViaNode(recentNode)) { postS(again, 450); return; }
             }
             if (recentsSame == 4) {                                               // way 5 (last resort): Force Stop "Multiple App"
                 // Never "Close all": that would also kill this tool. Force stop only touches Multiple App (+ its Mako clones).
@@ -1320,14 +1331,17 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (recentsSame == 2) {                                               // way 3: short fast flick from the upper part of the card
                 float sy = Math.max(card.top + 10f, Math.min(y, card.top + card.height() * 0.3f));
                 p.moveTo(x, sy); p.lineTo(x, Math.max(1f, sy - dm.heightPixels * 0.35f)); dur = 100;
-            } else {                                                              // way 1: normal swipe up from the card centre
-                p.moveTo(x, y); p.lineTo(x, Math.max(1f, y - dm.heightPixels * 0.55f)); dur = Cfg.swipe(220);
+            } else {                                                              // way 1: FAST flick up from inside the card (lower half, to the top edge): launchers dismiss on speed, not on distance
+                float fy = Math.max(dm.heightPixels * 0.40f, Math.min(y + card.height() * 0.15f, dm.heightPixels * 0.72f));
+                if (card.height() < dm.heightPixels * 0.1f) fy = Math.max(dm.heightPixels * 0.40f, Math.min(y + dm.heightPixels * 0.15f, dm.heightPixels * 0.72f));   // only a small aim point known: go well below the title
+                p.moveTo(x, fy); p.lineTo(x, Math.max(1f, dm.heightPixels * 0.03f)); dur = 110;
+                toast("Recents: flick on the card at " + posTxt(x, fy));
             }
             boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, dur)).build(),
                     new GestureResultCallback() {
-                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
-                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 900); }
+                        @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(again, 450); }
+                        @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(again, 450); }
                     }, null);
             if (!ok) recentsFallback(token, done);
             return;
@@ -1341,8 +1355,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             recentsFallback(token, done);
             return;
         }
-        if (looks < 3) {                                                          // Recents may still be animating in: look again
-            postS(() -> recentsStep(token, looks + 1, scrolls, closed, done), 500);
+        if (looks < (closed > 0 ? 1 : 3)) {                                       // Recents may still be animating in: look again (after a card was removed one quick look is enough)
+            postS(() -> recentsStep(token, looks + 1, scrolls, closed, done), 300);
             return;
         }
         if (scrolls < 4) {                                                        // card not on screen: scroll the Recents list and look again
@@ -1540,14 +1554,14 @@ public class EmailAccessibilityService extends AccessibilityService {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
                         boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
-                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
-                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 900); }
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 500); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 500); }
                                 }, null);
-                        if (!ok2) postS(after, 900);
+                        if (!ok2) postS(after, 500);
                     }
-                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 900); }
+                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 500); }
                 }, null);
-        if (!ok) postS(after, 900);
+        if (!ok) postS(after, 500);
     }
 
     private String homePkg;
