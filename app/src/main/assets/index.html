@@ -1834,15 +1834,22 @@ function buildSettings(){
       } else {
         const vl=document.createElement('div'); vl.className='vl'; top.appendChild(vl); row.appendChild(top);
         const ctl=document.createElement('div'); ctl.className='ctl';
-        const r=document.createElement('input'); r.type='range'; r.min=it.min; r.max=it.max; r.step=it.step; r.value=it.val;
-        const show=()=>{ vl.textContent=fmtNum(r.value,it.step)+(it.unit?' '+it.unit:''); };
-        const save=()=>{ show(); N.setCfg(it.k, parseFloat(r.value)); };
-        const nudge=d=>{ r.value=Math.min(it.max,Math.max(it.min,parseFloat(r.value)+d*it.step)); save(); };
-        const m=document.createElement('button'); m.className='st'; m.textContent='−'; m.onclick=()=>nudge(-1);
+        const r=document.createElement('input'); r.type='range';
+        // log sliders (speed): the slider position 0..1000 maps to min..max exponentially, so 25 % ... 1,000,000 % fit on one bar
+        const LG=!!it.log, LR=Math.log(it.max/it.min);
+        const toPos=v=>Math.round(1000*Math.log(Math.max(it.min,Math.min(it.max,v))/it.min)/LR);
+        const toVal=p=>{ const v=it.min*Math.exp(LR*p/1000); return v<1000?Math.round(v/5)*5||it.min:Math.round(v/100)*100; };
+        if(LG){ r.min=0; r.max=1000; r.step=1; r.value=toPos(it.val); } else { r.min=it.min; r.max=it.max; r.step=it.step; r.value=it.val; }
+        const cur=()=>LG?toVal(parseFloat(r.value)):parseFloat(r.value);
+        const fmtV=v=>LG?Number(v).toLocaleString('en-US'):fmtNum(v,it.step);
+        const show=()=>{ vl.textContent=fmtV(cur())+(it.unit?' '+it.unit:''); };
+        const save=()=>{ show(); N.setCfg(it.k, cur()); };
+        const nudge=d=>{ if(LG){ r.value=Math.min(1000,Math.max(0,parseFloat(r.value)+d*25)); } else r.value=Math.min(it.max,Math.max(it.min,parseFloat(r.value)+d*it.step)); save(); };
+        const m=document.createElement('button'); m.className='st'; m.textContent='\u2212'; m.onclick=()=>nudge(-1);
         const p=document.createElement('button'); p.className='st'; p.textContent='+'; p.onclick=()=>nudge(1);
         r.oninput=save; show();
         ctl.append(m,r,p); row.appendChild(ctl);
-        const d=document.createElement('div'); d.className='sdef'; d.textContent='default '+fmtNum(it.def,it.step)+(it.unit?' '+it.unit:''); row.appendChild(d);
+        const d=document.createElement('div'); d.className='sdef'; d.textContent='default '+fmtV(it.def)+(it.unit?' '+it.unit:''); row.appendChild(d);
       }
       card.appendChild(row);
     });

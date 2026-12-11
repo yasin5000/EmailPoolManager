@@ -618,7 +618,7 @@ public class OverlayService extends Service {
         final boolean tp = tapped;
         long max = Cfg.msp(Cfg.i("paste_tap_ms") + Cfg.i("paste_focus_ms"));
         if ((tp && a.fieldFocused()) || android.os.SystemClock.uptimeMillis() - t0 >= max) { autoPasteTry(pass, 0); return; }
-        main.postDelayed(() -> autoFocusTry(pass, t0, tp), Math.max(25L, Cfg.msp(40)));
+        main.postDelayed(() -> autoFocusTry(pass, t0, tp), Math.max(8L, Cfg.msp(40)));
     }
 
     /** PASTE MAIL / PASTE PASS with verification: the moment the text is really in the box -> NEXT. If not, paste again. */
@@ -644,7 +644,7 @@ public class OverlayService extends Service {
         if (ok && sv.fieldHasText(text)) { autoNextTry(pass, 0); return; }                 // landed: NEXT right now
         long max = Cfg.msp(ok ? Cfg.i("paste_check_ms") : Cfg.i("paste_retry_ms"));
         if (android.os.SystemClock.uptimeMillis() - t0 < max) {
-            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(25L, Cfg.msp(40)));
+            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(8L, Cfg.msp(40)));
             return;
         }
         // password boxes may hide their text from accessibility, so after a few accepted pastes trust the result
@@ -673,9 +673,9 @@ public class OverlayService extends Service {
         if (s == null) return;
         if (pressed && !(pass ? s.passwordVisible() : s.signinVisible())) return;       // screen moved on: done
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - t0 >= Math.max(800L, Cfg.msp(Cfg.i("next_wait_ms")))) { autoNextTry(pass, attempt + 1); return; }
+        if (now - t0 >= Math.max(300L, Cfg.msp(Cfg.i("next_wait_ms")))) { autoNextTry(pass, attempt + 1); return; }
         boolean p = pressed || s.tapNext(attempt);                                       // NEXT button was not on screen yet: press it the moment it shows
-        main.postDelayed(() -> autoNextWatch(pass, attempt, p, p && !pressed ? android.os.SystemClock.uptimeMillis() : t0), Math.max(25L, Cfg.msp(40)));
+        main.postDelayed(() -> autoNextWatch(pass, attempt, p, p && !pressed ? android.os.SystemClock.uptimeMillis() : t0), Math.max(8L, Cfg.msp(40)));
     }
 
     private void doCopyPass() {

@@ -14,7 +14,7 @@ import org.json.JSONObject;
 final class Cfg {
     private Cfg() { }
 
-    static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 25f, SPEED_DEF = 100f;   // 10x max
+    static final float SPEED_MIN = 25f, SPEED_MAX = 1000000f, SPEED_STEP = 25f, SPEED_DEF = 100f;   // up to 10000x (slider is logarithmic)
 
     // ---- which clone app PLAY opens: "Multiple App" (default: clones Mako itself) or "Clone Master" (opens an existing Mako clone)
     static final String APP_MULTIPLE = "Multiple App", APP_MASTER = "Clone Master";
@@ -61,7 +61,9 @@ final class Cfg {
         return clamp(sp == null ? SPEED_DEF : sp.getFloat("speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
     }
 
-    private static float pastePct() { return speedPct(); }   // one slider drives everything
+    private static float pastePct() {   // the mail / password speed has its OWN slider; the "all" speed never changes it
+        return clamp(sp == null ? SPEED_DEF : sp.getFloat("paste_speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
+    }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
@@ -74,8 +76,9 @@ final class Cfg {
         float s = speedPct();
         switch (k) {
             case "speed":        return s;
+            case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(500f * 100f / s, 40f, 2000f);
+            case "poll_ms":      return clamp(500f * 100f / s, 15f, 2000f);
             case "tap_ms":       return clamp(72f * 100f / s, 30f, 300f);
             case "swipe_ms":     return clamp(300f * 100f / s, 80f, 1200f);
             case "hold_ms":      return clamp(550f * 100f / s, 200f, 2000f);
@@ -140,7 +143,7 @@ final class Cfg {
     /** A wait of the mail / password paste steps, scaled by the paste speed. */
     static long msp(long base) {
         if (base <= 0) return base;
-        return Math.max(30L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
+        return Math.max(5L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
     }
 
     /** A swipe duration: {@code base} was tuned for a 300 ms swipe. */
@@ -151,7 +154,7 @@ final class Cfg {
     private static JSONObject item(String k, String label, String hint) throws Exception {
         return new JSONObject().put("k", k).put("label", label).put("hint", hint).put("unit", "%")
                 .put("toggle", false).put("min", SPEED_MIN).put("max", SPEED_MAX).put("step", SPEED_STEP)
-                .put("def", SPEED_DEF).put("val", val(k));
+                .put("def", SPEED_DEF).put("val", val(k)).put("log", true);
     }
 
     private static JSONObject sw(String k, String label, String hint) throws Exception {
@@ -161,8 +164,11 @@ final class Cfg {
     static String json() {
         try {
             JSONArray items = new JSONArray();
-            items.put(item("speed", "Speed",
-                    "+ = faster, - = slower. Works live, even while the tool is running. If clicks start to miss, press - once or twice."));
+            items.put(item("speed", "Speed - ALL (everything except mail / password)",
+                    "+ = faster, - = slower. Works live. Does NOT change the mail / password speed (own card below)."));
+            JSONArray pasteIt = new JSONArray();
+            pasteIt.put(item("paste_speed", "Speed - Mail / Password",
+                    "Only COPY, PASTE and NEXT of the mail and password screens (and seeing those screens). + = faster, - = slower. Works live."));
             JSONArray msg = new JSONArray();
             msg.put(sw("m_all", "ALL messages (master switch)", "OFF = no message of the tool is shown at all. ON = the groups below decide."));
             msg.put(sw("t_toast", "Step messages", "What the tool is doing now: \"Tapped Google\", \"Gender screen: Male tapped\", \"Profile opened - scrolling down\", \"Mother code pasted\" ..."));
@@ -170,7 +176,8 @@ final class Cfg {
             msg.put(sw("m_problem", "Problem messages", "When something failed or is retried: \"Google error - Back ...\", \"... not found\", \"Timed out\", \"Bind failed ...\", \"Stuck loading ...\"."));
             msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
             return new JSONArray()
-                    .put(new JSONObject().put("title", "Speed").put("items", items))
+                    .put(new JSONObject().put("title", "Speed - ALL").put("items", items))
+                    .put(new JSONObject().put("title", "Speed - Mail / Password").put("items", pasteIt))
                     .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
@@ -178,7 +185,7 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        if (!k.equals("speed")) return;
+        if (!k.equals("speed") && !k.equals("paste_speed")) return;
         sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
     }
 

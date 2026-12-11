@@ -1450,7 +1450,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 && win.centerX() > dm.widthPixels * 0.15f && win.centerX() < dm.widthPixels * 0.85f) card = new android.graphics.Rect(win);
         final float x = card.centerX() + (attempt % 2 == 1 ? card.width() * 0.12f : 0f);
         final float sy = card.top + card.height() * 0.65f;
-        final float ey = Math.max(dm.heightPixels * 0.04f, card.top - dm.heightPixels * 0.2f);
+        final float ey = Math.max(1f, dm.heightPixels * 0.005f);
         final Runnable next = () -> blindFlick(token, attempt + 1, done);
         if (attempt == 0) {                                                           // way 1: like a person
             humanDragUp(card, x, card.top + card.height() * 0.55f, dm, next);
@@ -1471,7 +1471,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         android.graphics.Path bp = new android.graphics.Path();
         bp.moveTo(x, sy); bp.lineTo(x, ey);
         final long dur = attempt == 0 ? 130 : attempt == 1 ? 260 : 420;
-        toast("Recents: flick UP " + (attempt + 1) + "/5 at " + posTxt(x, sy));
+        toast("Recents: flick UP " + (attempt + 1) + "/5 at " + posTxt(x, sy) + ", " + pushTxt(sy, ey, dm));
         boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(strokeOf(bp, 0, dur)).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(next, 900); }
@@ -1616,12 +1616,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             long dur; 
             if (recentsSame == 2) {                                               // way 3: short fast flick from the upper part of the card
                 float sy = Math.max(card.top + 10f, Math.min(y, card.top + card.height() * 0.3f));
-                p.moveTo(x, sy); p.lineTo(x, Math.max(1f, sy - dm.heightPixels * 0.35f)); dur = 100;
+                p.moveTo(x, sy); p.lineTo(x, Math.max(1f, dm.heightPixels * 0.005f)); dur = 100;
+                toast("Recents: short flick at " + posTxt(x, sy) + ", " + pushTxt(sy, Math.max(1f, dm.heightPixels * 0.005f), dm));
             } else {                                                              // way 1: FAST flick up from inside the card (lower half, to the top edge): launchers dismiss on speed, not on distance
                 float fy = Math.max(dm.heightPixels * 0.40f, Math.min(y + card.height() * 0.15f, dm.heightPixels * 0.72f));
                 if (card.height() < dm.heightPixels * 0.1f) fy = Math.max(dm.heightPixels * 0.40f, Math.min(y + dm.heightPixels * 0.15f, dm.heightPixels * 0.72f));   // only a small aim point known: go well below the title
-                p.moveTo(x, fy); p.lineTo(x, Math.max(1f, dm.heightPixels * 0.03f)); dur = 110;
-                toast("Recents: flick on the card at " + posTxt(x, fy));
+                p.moveTo(x, fy); p.lineTo(x, Math.max(1f, dm.heightPixels * 0.005f)); dur = 110;
+                toast("Recents: flick on the card at " + posTxt(x, fy) + ", " + pushTxt(fy, Math.max(1f, dm.heightPixels * 0.005f), dm));
             }
             boolean ok = dispatchC(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                     strokeOf(p, 0, dur)).build(),
@@ -1828,7 +1829,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Two-part drag with a short hold, like a real finger: some ROMs ignore a one-shot straight swipe. */
     private void slowDragUp(android.graphics.Rect card, float x, float y, android.util.DisplayMetrics dm, final Runnable after) {
         final float sy = Math.max(card.top + 20f, Math.min(y, card.top + card.height() * 0.6f));
-        final float mid = Math.max(1f, sy - dm.heightPixels * 0.12f), end = Math.max(1f, sy - dm.heightPixels * 0.6f);
+        final float mid = Math.max(1f, sy - dm.heightPixels * 0.25f), end = Math.max(1f, dm.heightPixels * 0.005f);
+        toast("Recents: slow drag at " + posTxt(x, sy) + ", " + pushTxt(sy, end, dm));
         android.graphics.Path p1 = new android.graphics.Path(), p2 = new android.graphics.Path();
         p1.moveTo(x, sy); p1.lineTo(x, mid);
         p2.moveTo(x, mid); p2.lineTo(x, end);
@@ -1855,8 +1857,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void humanDragUp(android.graphics.Rect card, float x0, float y0, android.util.DisplayMetrics dm, final Runnable after) {
         final float H = dm.heightPixels;
         final float x = Math.max(dm.widthPixels * 0.12f, Math.min(x0, dm.widthPixels * 0.88f));
-        final float y = Math.max(H * 0.30f, Math.min(card.isEmpty() ? y0 : card.top + card.height() * 0.55f, H * 0.72f));   // on the card body
-        final float yMid = Math.max(H * 0.06f, y - H * 0.12f), yEnd = Math.max(1f, y - H * 0.55f);
+        final float y = Math.max(H * 0.30f, Math.min(card.isEmpty() ? y0 : card.top + card.height() * 0.70f, H * 0.80f));   // on the lower part of the card body (longer way up)
+        final float yMid = Math.max(H * 0.06f, y - H * 0.25f), yEnd = Math.max(1f, H * 0.005f);                              // push ALL the way up to the top edge
         final float drift = (y > H * 0.5f ? 1 : -1) * dm.widthPixels * 0.015f;                         // a finger never goes perfectly straight
         android.graphics.Path p0 = new android.graphics.Path(), p1 = new android.graphics.Path(), p2 = new android.graphics.Path();
         p0.moveTo(x, y); p0.lineTo(x, y - 2f);                                                           // press + hold
@@ -1865,7 +1867,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final android.accessibilityservice.GestureDescription.StrokeDescription s0 = strokeOf(p0, 0, 160, true);
         final android.accessibilityservice.GestureDescription.StrokeDescription s1 = contStroke(s0, p1, 0, 260, true);
         final android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, p2, 0, 150, false);
-        toast("Recents: pressing the card at " + posTxt(x, y) + ", pushing it up");
+        toast("Recents: pressing the card at " + posTxt(x, y) + ", " + pushTxt(y, yEnd, dm));
         final GestureResultCallback end = new GestureResultCallback() {
             @Override public void onCompleted(android.accessibilityservice.GestureDescription d) { postS(after, 450); }
             @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 450); }
@@ -1883,6 +1885,12 @@ public class EmailAccessibilityService extends AccessibilityService {
             @Override public void onCancelled(android.accessibilityservice.GestureDescription d) { postS(after, 450); }
         }, null);
         if (!ok) postS(after, 450);
+    }
+
+    /** Toast text: how far the finger really pushes the card up (px and % of the screen height). */
+    private String pushTxt(float y0, float y1, android.util.DisplayMetrics dm) {
+        float d = Math.abs(y0 - y1);
+        return "pushing UP " + Math.round(d) + " px = " + Math.round(d * 1000f / dm.heightPixels) / 10f + "% of the screen (from y=" + Math.round(y0) + " to y=" + Math.round(y1) + ")";
     }
 
     private String homePkg;
@@ -2048,7 +2056,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 boolean ok = false;
                 try { ok = cond.getAsBoolean(); } catch (Exception ignored) { }
                 if (ok || android.os.SystemClock.uptimeMillis() - t0 >= Cfg.ms(maxMs)) { done.accept(ok); return; }
-                h.postDelayed(this, Math.max(25L, Cfg.ms(40L)));
+                h.postDelayed(this, Math.max(10L, Cfg.ms(40L)));
             }
         });
     }
@@ -3287,7 +3295,17 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
     };
 
-    @Override protected void onServiceConnected() { Cfg.init(this); instance = this; h.removeCallbacks(ticker); h.post(ticker); }
+    /** Looks for the Google mail / password screen on its OWN clock (the "Mail / Password" speed slider, live), so the ALL speed never changes it. */
+    private final Runnable pasteTicker = new Runnable() {
+        @Override public void run() {
+            try {
+                if (OverlayService.running && OverlayService.autoOn && !resetBusy && !inClose && !inCheck) handleSignIn();
+            } catch (Throwable ignored) { }
+            h.postDelayed(this, Math.max(15L, Cfg.msp(60L)));
+        }
+    };
+
+    @Override protected void onServiceConnected() { Cfg.init(this); instance = this; h.removeCallbacks(ticker); h.post(ticker); h.removeCallbacks(pasteTicker); h.post(pasteTicker); }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type = e.getEventType();
@@ -3329,9 +3347,9 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     @Override public void onInterrupt() { }
 
-    @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacks(ticker); instance = null; lastEditable = null; OverlayService.guardNow(); return super.onUnbind(i); }
+    @Override public boolean onUnbind(android.content.Intent i) { h.removeCallbacks(ticker); h.removeCallbacks(pasteTicker); instance = null; lastEditable = null; OverlayService.guardNow(); return super.onUnbind(i); }
 
-    @Override public void onDestroy() { h.removeCallbacks(ticker); instance = null; super.onDestroy(); }
+    @Override public void onDestroy() { h.removeCallbacks(ticker); h.removeCallbacks(pasteTicker); instance = null; super.onDestroy(); }
 
     /**
      * Pastes {@code text} into the currently focused editable field. The caller must already
