@@ -1092,6 +1092,7 @@ public class OverlayService extends Service {
         main.removeCallbacks(watchdog);
         playing = false;
         main.removeCallbacks(findRetry);
+        openTries = 0;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s != null) { s.userStop(); s.cancelClose(); s.cancelFind(); s.resetAuto(); }
         updatePlayState();
@@ -1220,18 +1221,36 @@ public class OverlayService extends Service {
         if (!playing) return;
         final EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null || pkg == null || pkg.equals(s.frontPkg())) { startClone(pkg); return; }
-        if (n < 6) {
-            if (n == 3) { try { startActivity(launch); } catch (Exception ignored) { } }
+        if (n < 18) {                                           // up to 9 s: a cold start of a clone app with many clones is slow - pressing Home
+            if (n == 5 || n == 11) { try { startActivity(launch); } catch (Exception ignored) { } }   // while it is still starting throws it out again
             main.postDelayed(() -> startVerified(launch, pkg, n + 1), 500);
             return;
         }
         Toast.makeText(this, target() + " did not open by itself - tapping its icon", Toast.LENGTH_SHORT).show();
         s.openAppByLabel(target(), ok -> main.post(() -> {
             if (!playing) return;
-            if (ok) { startClone(pkg); return; }
-            Toast.makeText(this, target() + " not found on the home screen", Toast.LENGTH_LONG).show();
-            startClone(pkg);                                    // last chance: the clone loop keeps waiting for the app (it may be opened by hand)
+            waitFront(pkg, 0, stopSeq);                         // a tap is not proof: check that the app really came to the front
         }));
+    }
+
+    private int openTries;
+    private static final int MAX_OPEN_TRIES = 3;
+
+    /** After the icon tap: wait up to 5 s for the app to be in front. Still not there -> the whole open (launch + wait + icon) runs again,
+     *  up to MAX_OPEN_TRIES times. After that the clone step starts anyway; it re-launches the app by itself while it is not in front. */
+    private void waitFront(final String pkg, final int n, final int seq) {
+        if (!playing || seq != stopSeq) return;
+        final EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null || pkg.equals(s.frontPkg())) { startClone(pkg); return; }
+        if (n < 10) { main.postDelayed(() -> waitFront(pkg, n + 1, seq), 500); return; }
+        if (openTries < MAX_OPEN_TRIES) {
+            openTries++;
+            Toast.makeText(this, target() + " did not open - trying again (" + openTries + "/" + MAX_OPEN_TRIES + ")", Toast.LENGTH_SHORT).show();
+            main.postDelayed(() -> { if (playing && seq == stopSeq) findAndOpen(); }, 1500);
+            return;
+        }
+        Toast.makeText(this, target() + " still not open - the clone step keeps re-opening it", Toast.LENGTH_LONG).show();
+        startClone(pkg);
     }
 
     /** What happens when the clone / open step ends (also used by RESUME). */
@@ -1267,6 +1286,7 @@ public class OverlayService extends Service {
 
     /** Inside Multiple App: clone the target app (Mako / Tigo / Niko) and open the new clone. Inside Clone Master: open the existing clone (no cloning). */
     private void startClone(String pkg) {
+        openTries = 0;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) {
             Toast.makeText(this, "Turn on Email Pool in Accessibility to clone " + cloneApp(), Toast.LENGTH_LONG).show();

@@ -7,8 +7,8 @@ android {
         applicationId 'com.emailpool.manager'
         minSdk 26
         targetSdk 34
-        versionCode 156
-        versionName '2.149'
+        versionCode 159
+        versionName '2.152'
     }
     // One fixed signing key for every build. Without it GitHub creates a new random key each run,
     // Android then treats each build as a different app and hands out a new device id every time,

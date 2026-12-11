@@ -97,11 +97,11 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (!pastLogin || resetBusy || inClose || lastCloneNo <= 0) return false;   // only while a signed-in account is being worked on
             java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
             if (wn.size() < 3) return false;
-            if (!homeVisible(wn)) return false;                                         // not on the root Home screen: Back only goes one page back
-            if (strayVisible(wn) || bindFieldVisible(wn)) return false;                  // a sheet / dialog is open: Back closes it, the app stays
-            if (!byLabel(wn, "Video Resolution", false).isEmpty() || !byLabel(wn, "Cannot be bound", false).isEmpty()) return false;
-            if (!byLabel(wn, "Sensitive Content", false).isEmpty()) return false;
-            return true;
+            boolean sheet = strayVisible(wn) || bindFieldVisible(wn) || filterSheetOpen(wn) || shown(wn, "Cannot be bound") || shown(wn, "Sensitive Content");
+            if (sheet) return false;                                                    // a sheet / dialog is open: Back closes it, the app stays
+            String t = Cfg.targetApp();
+            if ("Tigo".equalsIgnoreCase(t) || "Niko".equalsIgnoreCase(t)) return true;   // Tigo / Niko: every page after the sign-in is a ROOT page, Back there always leaves the app
+            return homeVisible(wn);                                                     // Mako: only the root Home screen
         } catch (Exception e) { return false; }
     }
 
@@ -199,6 +199,25 @@ public class EmailAccessibilityService extends AccessibilityService {
         java.util.List<AccessibilityNodeInfo> r = new java.util.ArrayList<>();
         for (AccessibilityNodeInfo n : all) if (!isField(n) && labelIs(n, label, exact)) r.add(n);
         return r;
+    }
+
+    /** true only when a node with this text is REALLY on screen (visible + has a size). Apps (Tigo) keep hidden / off-screen nodes such as the Filter
+     *  sheet's "Video Resolution": byLabel() alone sees them too, and that made the tool press Back on the Home screen = the app was thrown out. */
+    private boolean shown(java.util.List<AccessibilityNodeInfo> all, String label) {
+        android.graphics.Rect r = new android.graphics.Rect();
+        for (AccessibilityNodeInfo n : byLabel(all, label, false)) {
+            if (!n.isVisibleToUser()) continue;
+            n.getBoundsInScreen(r);
+            if (r.width() > 0 && r.height() > 0) return true;
+        }
+        return false;
+    }
+
+    /** The Filter bottom sheet is REALLY open: its title "Video Resolution" AND at least one more of its texts ("Country" / "Confirm") are visible, inside the screen.
+     *  One label alone is not enough: Tigo keeps a "Video Resolution" node on its Home screen that is flagged visible, and Back on Home throws the app out. */
+    private boolean filterSheetOpen(java.util.List<AccessibilityNodeInfo> all) {
+        if (!shown(all, "Video Resolution")) return false;
+        return shown(all, "Country") || shown(all, "Confirm");
     }
 
     /** The blue bottom button: "Clone Apps" before ticking, "Clone (1)" / "Clone (2)"… after. */
@@ -615,6 +634,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
         pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
+        awaySince = 0; relaunches = 0;
         cloneClickTry = 0; openWaitSince = 0; googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
@@ -637,10 +657,44 @@ public class EmailAccessibilityService extends AccessibilityService {
                 // step 6 (Google tapped, Google's own screens are loading / I agree / Google services ...) has its own limits inside poll()
                 // (signinBy / signinHard = up to 10 min, then it HANDS OVER). A late tick (slow node scan on Google's heavy screens, gesture in progress)
                 // must never turn that wait into a failure: a failure closes the app and Force stops it before I agree / MORE are even pressed.
+                try { relaunchIfAway(pkg); } catch (Exception ignored) { }
                 try { if (poll(label, pkg, done)) return; } catch (Exception e) { toast("Error: " + e.getMessage()); }
                 postS(this, 600);
             }
         }, 2500);
+    }
+
+    private long awaySince;
+    private int relaunches;
+    private static final int MAX_RELAUNCHES = 6;
+
+    /** Steps 0-4 need the clone app (Multiple App / Clone Master) in front. Before, the loop only WAITED for it (up to the 150 s timeout) when the
+     *  launch was dropped or the app was thrown out to Home. Now: not in front for 5 s (real time) -> launch it again; every 3rd try goes Home and
+     *  taps its icon instead. Never while a close runs or while a later screen (Google / Mako login ...) is already in front. */
+    private void relaunchIfAway(String pkg) {
+        if (step >= 5 || pkg == null || inClose) { awaySince = 0; return; }
+        String cur = activePkg();
+        if (cur.isEmpty() || pkg.equals(cur)) { awaySince = 0; return; }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (awaySince == 0) { awaySince = now; return; }
+        if (now - awaySince < 5000L || relaunches >= MAX_RELAUNCHES) return;
+        if (knownScreen(allWindowNodes()) || progressScreenVisible() || googleDialogVisible()) return;
+        awaySince = now;
+        relaunches++;
+        deadlineAt = Math.max(deadlineAt, now + 30_000L);                          // a relaunch always gets time to show up before the timeout
+        final String lbl = Cfg.cloneApp();
+        if (relaunches % 3 == 0) {
+            toast(lbl + " not in front - tapping its icon (" + relaunches + "/" + MAX_RELAUNCHES + ")");
+            nav(GLOBAL_ACTION_HOME);
+            final int g = stopGen, tok = findToken;
+            h.postDelayed(() -> { if (g == stopGen && tok == findToken) tapLabel(lbl); }, 1200);
+            return;
+        }
+        android.content.Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) return;
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+        toast(lbl + " not in front - opening it again (" + relaunches + "/" + MAX_RELAUNCHES + ")");
     }
 
     /** Takes the next email from the pool and types it into the "Work email" field. The pair stays in the pool
@@ -1352,7 +1406,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Screens that one of the handlers (sign-in, agree, services, gender, reward, profile, bind, errors ...) knows how to work on. */
     private boolean knownScreen(java.util.List<AccessibilityNodeInfo> all) {
         return progressScreenVisible() || googleDialogVisible() || googleErrorVisible(all) || adminBlockVisible(all) || strayVisible(all)
-                || !byLabel(all, "Video Resolution", false).isEmpty() || !byLabel(all, "Email or phone", false).isEmpty()
+                || shown(all, "Video Resolution") || !byLabel(all, "Email or phone", false).isEmpty()
                 || !byLabel(all, "Show password", false).isEmpty() || !byLabel(all, "Forgot password", false).isEmpty()
                 || !byLabel(all, "Create account", false).isEmpty();
     }
@@ -1618,9 +1672,18 @@ public class EmailAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    /** Real time (NOT scaled by the speed) between Home after a close and the next launch: a card swiped from Recents / a killed app needs
+     *  this long to really die, a launch sent while it is still dying is silently dropped by many phones (Vivo, Oppo ...). */
+    private static final long AFTER_CLOSE_MS = 1800L;
+
     private void recentsGoHome(final int token, final Done done) {
         nav(GLOBAL_ACTION_HOME);
-        postS(() -> { resetBusy = false; if (token == closeToken) done.run(true); else OverlayService.hideForClose(false); }, 600);
+        final int g = stopGen;
+        h.postDelayed(() -> {
+            if (g != stopGen) return;                                             // STOP pressed meanwhile
+            resetBusy = false;
+            if (token == closeToken) done.run(true); else OverlayService.hideForClose(false);
+        }, AFTER_CLOSE_MS);
     }
 
     /** One step of the Recents clean-up: find the card -> swipe it; not visible -> scroll / wait; give up -> Home. */
@@ -2200,6 +2263,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean rewardSeen;            // popup was shown during this visit of the home screen
     private int rewardTry, profileTries, profileRound;
     private long popupGoneAt, lastProfileTap, lastFilterBack, profileTapAt, lastHomeSeen;
+    private int filterBacks;
 
     /** Package of the clone app (Multiple App / Clone Master): its own screens are never the app's home screen. */
     private volatile String cloneAppPkg;
@@ -2270,9 +2334,11 @@ public class EmailAccessibilityService extends AccessibilityService {
             return true;
         }
         // "Filter" bottom sheet (Video Resolution / Country / Confirm) is open over the home screen -> press BACK once, then go on to the profile tab
-        if (Cfg.on("t_filter") && !byLabel(all, "Video Resolution", false).isEmpty()) {
+        if (!filterSheetOpen(all)) filterBacks = 0;
+        if (Cfg.on("t_filter") && filterSheetOpen(all) && filterBacks < 2) {
             if (now - lastFilterBack >= 1500L) {
                 lastFilterBack = now;
+                filterBacks++;                                  // never more than 2 Backs per appearance: a stale label must not push the app out
                 nav(GLOBAL_ACTION_BACK);
                 toast("Filter screen: pressed Back");
             }

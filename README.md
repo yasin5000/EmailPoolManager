@@ -755,3 +755,9 @@ Version bump only (versionCode 146).
 ## v2.150 (the app is no longer left before the mission is finished)
 * **Back guard**: while a signed-in account is being worked on (code not bound yet), Back is refused when the app is on its root Home screen with no sheet / popup / Bind dialog in front (that Back is what threw the app out to the phone's Home screen). Back still works to close the Filter sheet, My Props / Sensitive Content popups and the Bind dialog.
 * **Faster re-entry**: if the phone's Home screen still shows up before the mission is finished (crash, gesture, other app), the SAME clone is opened again after 1.5 s (before 3.5 s), up to 12 times per account, 8 s apart (before 4 times, 20 s apart). Nothing is closed and no new clone is made.
+
+## v2.151 (Tigo: app no longer thrown out after Gender -> Home)
+* The Filter sheet check ("Video Resolution") and the Back guard counted HIDDEN / off-screen nodes too. Tigo keeps such a node on its Home screen, so the tool thought a Filter sheet was open, pressed Back on the Home screen (and the Back guard let it through) = the app was thrown out to the phone's Home. Now only a node that is really visible counts (Video Resolution, Cannot be bound, Sensitive Content), and the Filter Back is pressed at most 2 times per appearance.
+
+## v2.152 (Tigo: Back never pressed on a Tigo / Niko root page; Filter sheet needs 2 texts)
+* The Filter-sheet check now needs "Video Resolution" AND ("Country" or "Confirm") visible; the Back guard refuses every Back on a Tigo / Niko page after sign-in unless a real sheet / dialog is open.
