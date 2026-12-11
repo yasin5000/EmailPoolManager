@@ -397,7 +397,19 @@ public class EmailAccessibilityService extends AccessibilityService {
     private int cloneNumber(AccessibilityNodeInfo card) {
         StringBuilder sb = new StringBuilder();
         collectText(card, sb, 0);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,4})\\s*$").matcher(norm(sb));
+        String t = norm(sb);
+        String lb = norm(Cfg.targetApp());
+        // The FIRST clone has NO number at all ("Tigo") = clone 1. Only a number that comes right AFTER the app name
+        // ("Tigo 2", "Tigo (2)", "Tigo2") counts; any other digits in the card text must never be read as the clone number.
+        if (!lb.isEmpty()) {
+            int i = t.indexOf(lb);
+            if (i >= 0) {
+                String rest = t.substring(i + lb.length());
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*\\(?\\s*(\\d{1,4})\\s*\\)?(?:\\s|$)").matcher(rest);
+                return m.find() ? Integer.parseInt(m.group(1)) : 1;
+            }
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d{1,4})\\s*$").matcher(t);
         return m.find() ? Integer.parseInt(m.group(1)) : 1;
     }
 
@@ -1919,6 +1931,16 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception e) { return false; }
     }
 
+    /** True only when the focused / only text field holds EXACTLY {@code text} (nothing before / after it). Used by Bind so a wrong or half code is never confirmed. */
+    boolean fieldIsExactly(String text) {
+        try {
+            AccessibilityNodeInfo t = findInputTarget();
+            if (t == null || text == null) return false;
+            t.refresh();
+            return norm(t.getText()).equals(norm(text));
+        } catch (Exception e) { return false; }
+    }
+
     /** Google Sign in screen still showing (Forgot email? + Create account)? */
     boolean signinVisible() {
         return isSigninScreen(allWindowNodes());
@@ -2411,22 +2433,29 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  does not react to touches while another app's window is drawn over the screen). Shown again when the mission is done / failed / stopped. */
     private void bindHide() { if (!OverlayService.isHidden()) OverlayService.hideForClose(true); }
 
-    private void fillBindCode(int attempt) {
+    private int bindRefill;
+    private void fillBindCode(final int attempt) {
         pastLogin = true;
         bindHide();
         if (alreadyBoundSeen(null)) { finishAlreadyBound(); return; }
         final String code = Codes.mother(this);
         if (code.isEmpty()) { toast("No Mother code saved in the app"); profileBusy = false; OverlayService.hideForClose(false); return; }
+        if (attempt >= 2) {                                    // the dialog vanished while pasting: do not paste into nothing - redo Bind from the profile page
+            java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+            if (byLabel(all, "Cannot be bound", false).isEmpty() && !bindFieldVisible(all)) { retryBind("Bind dialog closed before the code was pasted"); return; }
+        }
         focusEmailField();                                     // taps the only text box (node click + real tap)
         postS(() -> {
             try { pasteIntoFocused(code); } catch (Exception ignored) { }
             postS(() -> {
-                boolean ok = fieldHasText(code);
-                if (!ok && attempt < 8) fillBindCode(attempt + 1);
-                else if (ok) { toast("Mother code pasted"); if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 400); else { profileBusy = false; OverlayService.hideForClose(false); } }
-                else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
-            }, 500);
-        }, 600);
+                boolean ok = fieldIsExactly(code);             // EXACTLY the Mother code in the box (not just "contains")
+                if (!ok && attempt < Cfg.i("bind_paste_tries") - 1) fillBindCode(attempt + 1);
+                else if (ok) {
+                    toast("Mother code pasted");
+                    if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), Cfg.i("bind_confirm_ms")); else { profileBusy = false; OverlayService.hideForClose(false); }
+                } else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
+            }, Cfg.i("bind_check_ms"));
+        }, Cfg.i("bind_focus_ms"));
     }
 
     /** Presses Confirm in the Bind dialog ONCE (only after the code really is in the box), then only WATCHES: the dialog closing = bound,
@@ -2443,6 +2472,10 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (press == 0) { retryBind("Bind dialog gone before Confirm"); return; }   // no dialog and nothing pressed: NOT sure -> never leave the app, walk back and redo Bind
                 verifyBindDone(token, press, 0);                                   // dialog closed after Confirm: make SURE before the mission counts as done
                 return;
+            }
+            if (press == 0 && bindRefill < 3) {                                   // last check BEFORE the first press: the box must still hold exactly the Mother code
+                String mc = Codes.mother(this);
+                if (!mc.isEmpty() && !fieldIsExactly(mc)) { bindRefill++; toast("Code not in the box - pasting again"); fillBindCode(0); return; }
             }
             if (press >= 3) { retryBind("Confirm did not work"); return; }          // not sure it is bound: stay in the app, redo Bind from the profile page
             AccessibilityNodeInfo cn = null;
@@ -2495,8 +2528,9 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (dialog) { watchBindResult(token, press, android.os.SystemClock.uptimeMillis()); return; }   // it came back: keep watching / press again
                 if (bindErrorVisible(all)) { retryBind("Bind error shown"); return; }
                 boolean inApp = isProfileScreen(all) || tabBarVisible(all);
-                if (!inApp) { if (n >= 6) { retryBind("Bind result not confirmed"); return; } verifyBindDone(token, press, n + 1); return; }   // screen changing: look again
-                if (n < 3) { verifyBindDone(token, press, n + 1); return; }                                    // stable for ~3 s
+                final int stableTicks = Math.max(1, (int) Math.ceil(Cfg.i("bind_stable_s") * 1000.0 / 900.0));
+                if (!inApp) { if (n >= stableTicks + 3) { retryBind("Bind result not confirmed"); return; } verifyBindDone(token, press, n + 1); return; }   // screen changing: look again
+                if (n < stableTicks) { verifyBindDone(token, press, n + 1); return; }                          // stable for bind_stable_s
                 profileBusy = false;
                 toast("Bind confirmed");
                 OverlayService.missionDone();
@@ -2513,14 +2547,27 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
                 boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
                 if (!dialog) { verifyBindDone(token, press, 0); return; }
-                if (android.os.SystemClock.uptimeMillis() - since >= 9_000L) { tapBindConfirm(press + 1); return; }
+                if (android.os.SystemClock.uptimeMillis() - since >= Cfg.i("bind_result_s") * 1000L) { tapBindConfirm(press + 1); return; }
                 watchBindResult(token, press, since);
             } catch (Exception e) { profileBusy = false; }
         }, 700);
     }
 
+    private void waitBindDialog(final int attempt, final long since) {
+        postS(() -> {
+            try {
+                java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
+                if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
+                if (!byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all)) { fillBindCode(0); return; }   // dialog is up: paste now
+                if (android.os.SystemClock.uptimeMillis() - since >= Cfg.i("bind_open_ms")) { tapBindInvitation(attempt + 1); return; }
+                waitBindDialog(attempt, since);
+            } catch (Exception e) { profileBusy = false; }
+        }, 300);
+    }
+
     /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */
     private void tapBindInvitation(int attempt) {
+        if (attempt == 0) bindRefill = 0;
         bindHide();
         try {
             java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
@@ -2542,7 +2589,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (attempt % 2 == 0) { try { clickNode(row); clicked = true; } catch (Exception ignored) { } }   // node click, real touch, node click ... until the dialog opens
             if (!clicked) tapAt(Math.min(dm.widthPixels * 0.5f, Math.max(r.centerX(), dm.widthPixels * 0.3f)), r.centerY());
             toast("Tapped Bind Invitation Code");
-            postS(() -> tapBindInvitation(attempt + 1), 1300);   // the dialog normally opens within ~1 s: if it is still not there, click again
+            waitBindDialog(attempt, android.os.SystemClock.uptimeMillis());   // only WATCH for the dialog; tap the row again only if it never came
         } catch (Exception e) { profileBusy = false; }
     }
 

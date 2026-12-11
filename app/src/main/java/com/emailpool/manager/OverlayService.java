@@ -599,8 +599,8 @@ public class OverlayService extends Service {
                 if (root == null) return;
                 EmailAccessibilityService a = EmailAccessibilityService.instance;
                 if (a != null) a.focusEmailField();              // 2) tap the text box
-                main.postDelayed(() -> autoPasteTry(pass, 0), Cfg.msp(250));   // 3) wait until the box has focus, then PASTE
-            }, Cfg.msp(150));
+                main.postDelayed(() -> autoPasteTry(pass, 0), Cfg.msp(Cfg.i("paste_focus_ms")));   // 3) wait until the box has focus, then PASTE
+            }, Cfg.msp(Cfg.i("paste_tap_ms")));
         }, Cfg.msp(wasHidden ? 200 : 0));
     }
 
@@ -621,12 +621,12 @@ public class OverlayService extends Service {
             EmailAccessibilityService sv = EmailAccessibilityService.instance;
             if (sv == null) return;
             // password boxes may hide their text from accessibility, so after 3 accepted pastes trust the result
-            if (ok && (sv.fieldHasText(text) || (pass && attempt >= 2))) { autoNextTry(pass, 0); return; }
+            if (ok && (sv.fieldHasText(text) || (pass && attempt >= Cfg.i("paste_pass_trust") - 1))) { autoNextTry(pass, 0); return; }
             // never gives up while the screen is still there: only STOP (autoOn false) or the screen moving on ends it
-            if (attempt >= 19 && !(pass ? sv.passwordVisible() : sv.signinVisible())) return;
-            if (attempt % 2 == 1) sv.focusEmailField();                         // tap the box again every second retry
-            autoPasteTry(pass, attempt >= 19 ? 12 : attempt + 1);
-        }, Cfg.msp(ok ? 200 : 300));
+            if (attempt >= Cfg.i("paste_max_tries") - 1 && !(pass ? sv.passwordVisible() : sv.signinVisible())) return;
+            if ((attempt + 1) % Cfg.i("paste_refocus_every") == 0) sv.focusEmailField();                         // tap the box again every second retry
+            autoPasteTry(pass, attempt >= Cfg.i("paste_max_tries") - 1 ? Math.max(0, Cfg.i("paste_max_tries") - 8) : attempt + 1);
+        }, Cfg.msp(ok ? Cfg.i("paste_check_ms") : Cfg.i("paste_retry_ms")));
     }
 
     /** After a verified paste: press NEXT; if the same screen is still showing afterwards, press it again (max 4 times). */
@@ -635,9 +635,9 @@ public class OverlayService extends Service {
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
         if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
-        if (attempt >= 4) { autoPasteTry(pass, 0); return; }            // NEXT did nothing 4 times: paste again and keep going (STOP ends it)
+        if (attempt >= Cfg.i("next_tries")) { autoPasteTry(pass, 0); return; }            // NEXT did nothing 4 times: paste again and keep going (STOP ends it)
         if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
-        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Math.max(1500L, Cfg.msp(1200)));
+        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Math.max(800L, Cfg.msp(Cfg.i("next_wait_ms"))));
     }
 
     private void doCopyPass() {
