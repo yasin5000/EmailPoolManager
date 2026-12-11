@@ -383,6 +383,11 @@ public class OverlayService extends Service {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
+        if (a.pastLogin) {                               // signed in already: the app is NEVER closed
+            a.errorResetFinished();
+            Toast.makeText(this, "Signed in - not closing the app", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (a.progressScreenVisible()) {                 // Google services / I agree / Gender / home ... is on screen: the sign-in is moving on, do NOT close the app
             a.errorResetFinished();
             Toast.makeText(this, "Sign-in is still moving - not closing the app", Toast.LENGTH_SHORT).show();
@@ -877,7 +882,7 @@ public class OverlayService extends Service {
     /** What happens when the clone / open step ends (also used by RESUME). */
     private EmailAccessibilityService.Done cloneCallback() {
         return ok -> main.post(() -> {
-            if (!ok && EmailAccessibilityService.instance != null && EmailAccessibilityService.instance.progressScreenVisible()) {
+            if (!ok && EmailAccessibilityService.instance != null && (EmailAccessibilityService.instance.pastLogin || EmailAccessibilityService.instance.progressScreenVisible())) {
                 updatePlayState();                               // timed out, but the sign-in screens are clearly moving: keep running, never close the app
                 return;
             }

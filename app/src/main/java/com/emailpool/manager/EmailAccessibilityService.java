@@ -1807,7 +1807,10 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean homeVisible(java.util.List<AccessibilityNodeInfo> all) {
         for (AccessibilityNodeInfo n : byLabel(all, "Start Random Call", false)) if (n.isVisibleToUser()) return true;
         String cp = cloneAppPkg;
-        if (cp != null && cp.equals(activePkg())) return false;
+        // The cloned app (Tigo / Niko) runs INSIDE the clone app's package (com.multipleapp.clonespace), so the package alone cannot tell them apart.
+        // The clone app's OWN screens (its list / Clone buttons) are the ones to ignore.
+        if (cp != null && cp.equals(activePkg())
+                && (!byLabel(all, "Multiple", false).isEmpty() || !byLabel(all, "Clone", false).isEmpty() || !byLabel(all, "Add App", false).isEmpty())) return false;
         android.util.DisplayMetrics dm = realDm();
         android.graphics.Rect r = new android.graphics.Rect();
         boolean start = false, startFree = false;
