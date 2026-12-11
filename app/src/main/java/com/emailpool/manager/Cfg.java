@@ -7,15 +7,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Only two things are editable on the Settings page, both are speed %:
- *   "speed"       - every wait, tap, swipe, drag and screen check of the automation
- *   "paste_speed" - the mail / password COPY - PASTE - NEXT steps only
- * Higher % = faster. Everything else is fixed (values below, same as the old defaults).
+ * ONE slider on the Settings page: "speed" (%). Plus (+) = faster, minus (-) = slower, applied LIVE (every wait / poll reads it again each time).
+ * It drives everything: screen checks, taps, swipes, and the mail / password PASTE - NEXT steps and the Bind steps.
+ * The detail values (TUNE) are no longer shown; they are only the MAX time a step may wait - every step moves on the moment its screen is ready.
  */
 final class Cfg {
     private Cfg() { }
 
-    static final float SPEED_MIN = 25f, SPEED_MAX = 10000f, SPEED_STEP = 25f, SPEED_DEF = 65f;   // up to 100x
+    static final float SPEED_MIN = 25f, SPEED_MAX = 1000f, SPEED_STEP = 25f, SPEED_DEF = 100f;   // 10x max
 
     // ---- which clone app PLAY opens: "Multiple App" (default: clones Mako itself) or "Clone Master" (opens an existing Mako clone)
     static final String APP_MULTIPLE = "Multiple App", APP_MASTER = "Clone Master";
@@ -34,7 +33,7 @@ final class Cfg {
         {"paste_retry_ms", "Wait before pasting again", "Pause before the next paste try when the text did not land.", "ms", 0f, 3000f, 50f, 300f},
         {"paste_refocus_every", "Tap the box again every N tries", "1 = tap the box before every new paste try, 2 = every second try ...", "tries", 1f, 10f, 1f, 2f},
         {"paste_max_tries", "Paste tries before the tool re-checks the screen", "After this many tries without the text landing, it only goes on while the mail / password screen is still there.", "tries", 3f, 60f, 1f, 20f},
-        {"paste_pass_trust", "Password: trust the paste after N accepted pastes", "Password boxes hide their text, so after this many accepted pastes the tool trusts it and presses NEXT.", "pastes", 1f, 8f, 1f, 3f},
+        {"paste_pass_trust", "Password: trust the paste after N accepted pastes", "Password boxes hide their text, so after this many accepted pastes the tool trusts it and presses NEXT.", "pastes", 1f, 8f, 1f, 2f},
         {"next_wait_ms",   "Wait after NEXT before checking again", "How long the tool waits after pressing NEXT to see if the screen moved on (minimum 800 ms).", "ms", 500f, 8000f, 100f, 1200f},
         {"next_tries",     "NEXT presses before pasting again", "If NEXT did nothing this many times, the text is pasted again.", "times", 1f, 12f, 1f, 4f},
         {"bind_tries",       "Bind: whole-bind retries", "The Bind Invitation Code is redone from the profile page this many times (app stays open), then the tool STOPS.", "tries", 1f, 50f, 1f, 12f},
@@ -62,9 +61,7 @@ final class Cfg {
         return clamp(sp == null ? SPEED_DEF : sp.getFloat("speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
     }
 
-    private static float pastePct() {
-        return clamp(sp == null ? SPEED_DEF : sp.getFloat("paste_speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
-    }
+    private static float pastePct() { return speedPct(); }   // one slider drives everything
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
@@ -73,13 +70,12 @@ final class Cfg {
     private static float val(String k) {
         if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : 1f;
         Object[] tn = tune(k);
-        if (tn != null) { float d = (Float) tn[7]; return clamp(sp == null ? d : sp.getFloat(k, d), (Float) tn[4], (Float) tn[5]); }
+        if (tn != null) return (Float) tn[7];   // fixed maximum wait / count (not editable any more)
         float s = speedPct();
         switch (k) {
             case "speed":        return s;
-            case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(975f * 100f / s, 25f, 3000f);
+            case "poll_ms":      return clamp(500f * 100f / s, 40f, 2000f);
             case "tap_ms":       return clamp(72f * 100f / s, 30f, 300f);
             case "swipe_ms":     return clamp(300f * 100f / s, 80f, 1200f);
             case "hold_ms":      return clamp(550f * 100f / s, 200f, 2000f);
@@ -165,16 +161,8 @@ final class Cfg {
     static String json() {
         try {
             JSONArray items = new JSONArray();
-            items.put(item("speed", "Speed (everything)",
-                    "Waits, taps, swipes, drag and screen checks. Higher = faster. If clicks start to miss, lower it."));
-            items.put(item("paste_speed", "Mail / password paste speed",
-                    "Only the COPY, PASTE and NEXT steps of the mail and password screens. Higher = faster."));
-            JSONArray pasteIt = new JSONArray(), bindIt = new JSONArray();
-            for (Object[] t : TUNE) {
-                JSONObject o = new JSONObject().put("k", t[0]).put("label", t[1]).put("hint", t[2]).put("unit", t[3]).put("toggle", false)
-                        .put("min", (double) (Float) t[4]).put("max", (double) (Float) t[5]).put("step", (double) (Float) t[6]).put("def", (double) (Float) t[7]).put("val", val((String) t[0]));
-                if (((String) t[0]).startsWith("bind_")) bindIt.put(o); else pasteIt.put(o);
-            }
+            items.put(item("speed", "Speed",
+                    "+ = faster, - = slower. Works live, even while the tool is running. If clicks start to miss, press - once or twice."));
             JSONArray msg = new JSONArray();
             msg.put(sw("m_all", "ALL messages (master switch)", "OFF = no message of the tool is shown at all. ON = the groups below decide."));
             msg.put(sw("t_toast", "Step messages", "What the tool is doing now: \"Tapped Google\", \"Gender screen: Male tapped\", \"Profile opened - scrolling down\", \"Mother code pasted\" ..."));
@@ -183,8 +171,6 @@ final class Cfg {
             msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
             return new JSONArray()
                     .put(new JSONObject().put("title", "Speed").put("items", items))
-                    .put(new JSONObject().put("title", "Mail / password paste - details").put("items", pasteIt))
-                    .put(new JSONObject().put("title", "Bind invitation code").put("items", bindIt))
                     .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
@@ -192,9 +178,7 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        Object[] tn = tune(k);
-        if (tn != null) { sp.edit().putFloat(k, clamp((float) v, (Float) tn[4], (Float) tn[5])).apply(); return; }
-        if (!k.equals("speed") && !k.equals("paste_speed")) return;
+        if (!k.equals("speed")) return;
         sp.edit().putFloat(k, clamp((float) v, SPEED_MIN, SPEED_MAX)).apply();
     }
 

@@ -924,7 +924,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (inCheck || now - lastGenderCheck < Math.max(250L, Cfg.msSafe(400L))) return;                      // throttle
+        if (inCheck || now - lastGenderCheck < Math.max(40L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
         inCheck = true;
         try { runScreenChecks(now); }
         catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
@@ -2029,6 +2029,30 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception e) { return false; }
     }
 
+    /** True when a visible text box already has input focus (keyboard ready) - the paste can go in right now. */
+    boolean fieldFocused() {
+        try {
+            for (AccessibilityNodeInfo n : allWindowNodes()) if (isField(n) && n.isVisibleToUser() && n.isFocused()) return true;
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    /** Checks {@code cond} again and again (every ~40 ms, scaled by the speed slider LIVE) and runs {@code done} the moment it is true -
+     *  or after {@code maxMs} (also scaled) at the latest. {@code done} gets true when the condition was met. STOP drops it. */
+    private void pollUntil(final java.util.function.BooleanSupplier cond, final long maxMs, final java.util.function.Consumer<Boolean> done) {
+        final int g = stopGen;
+        final long t0 = android.os.SystemClock.uptimeMillis();
+        h.post(new Runnable() {
+            @Override public void run() {
+                if (g != stopGen) return;
+                boolean ok = false;
+                try { ok = cond.getAsBoolean(); } catch (Exception ignored) { }
+                if (ok || android.os.SystemClock.uptimeMillis() - t0 >= Cfg.ms(maxMs)) { done.accept(ok); return; }
+                h.postDelayed(this, Math.max(25L, Cfg.ms(40L)));
+            }
+        });
+    }
+
     /** True only when the focused / only text field holds EXACTLY {@code text} (nothing before / after it). Used by Bind so a wrong or half code is never confirmed. */
     boolean fieldIsExactly(String text) {
         try {
@@ -2543,17 +2567,18 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (byLabel(all, "Cannot be bound", false).isEmpty() && !bindFieldVisible(all)) { retryBind("Bind dialog closed before the code was pasted"); return; }
         }
         focusEmailField();                                     // taps the only text box (node click + real tap)
-        postS(() -> {
+        pollUntil(this::fieldFocused, Cfg.i("bind_focus_ms"), gotFocus -> {            // paste the moment the box has focus (or after the max wait)
             try { pasteIntoFocused(code); } catch (Exception ignored) { }
-            postS(() -> {
-                boolean ok = fieldIsExactly(code);             // EXACTLY the Mother code in the box (not just "contains")
+            pollUntil(() -> fieldIsExactly(code), Cfg.i("bind_check_ms"), ok -> {      // EXACTLY the Mother code in the box (not just "contains")
+                if (!ok) ok = fieldIsExactly(code);
                 if (!ok && attempt < Cfg.i("bind_paste_tries") - 1) fillBindCode(attempt + 1);
                 else if (ok) {
                     toast("Mother code pasted");
-                    if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), Cfg.i("bind_confirm_ms")); else { profileBusy = false; OverlayService.hideForClose(false); }
+                    // short settle, then tapBindConfirm checks the code AGAIN and only then presses Confirm
+                    if (Cfg.on("t_confirm")) postS(() -> tapBindConfirm(0), 200); else { profileBusy = false; OverlayService.hideForClose(false); }
                 } else { toast("Mother code did not paste - Confirm not pressed"); OverlayService.missionFailed("Mother code did not paste"); }
-            }, Cfg.i("bind_check_ms"));
-        }, Cfg.i("bind_focus_ms"));
+            });
+        });
     }
 
     /** Presses Confirm in the Bind dialog ONCE (only after the code really is in the box), then only WATCHES: the dialog closing = bound,
@@ -2648,7 +2673,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (android.os.SystemClock.uptimeMillis() - since >= Cfg.i("bind_result_s") * 1000L) { tapBindConfirm(press + 1); return; }
                 watchBindResult(token, press, since);
             } catch (Exception e) { profileBusy = false; }
-        }, 700);
+        }, 300);
     }
 
     private void waitBindDialog(final int attempt, final long since) {
@@ -2660,7 +2685,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (android.os.SystemClock.uptimeMillis() - since >= Cfg.i("bind_open_ms")) { tapBindInvitation(attempt + 1); return; }
                 waitBindDialog(attempt, since);
             } catch (Exception e) { profileBusy = false; }
-        }, 300);
+        }, 120);
     }
 
     /** After the scroll: tap the "Bind Invitation Code" row (real touch across the row, retried up to 3 times while it is still on screen). */

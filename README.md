@@ -714,3 +714,12 @@ The "already bound" message was only recognised as the exact text "already bound
 
 ## v2.128 (Niko: profile icon sweep)
 Niko's bottom bar was never measured. Its profile icon (rightmost tab) is now tried at 18 spots: the rightmost slot of a 3 / 4 / 5-tab bar (~83 / 87.5 / 90 % across) at 89-97 % down (also low bars with gesture navigation), 6 spots per round, a new spot every 0.9 s while the home screen is still shown. Tigo keeps its measured spots.
+
+## v2.138 (clone number, bind, speed, timer, READY count, human Recents close)
+* **Clone number**: the FIRST clone has only the name (Mako / Tigo / Niko), the next ones 2, 3, 4 ... The new clone is the card whose number was not in the list before; only small app cards count (not whole rows). Clone Master: a first clone without a badge is found (the icon above the first badge) instead of tapping the lowest icon.
+* **Bind in one go**: waits for the dialog, pastes, checks the box holds EXACTLY the Mother code, pauses, checks again, then presses Confirm once and only watches. New Settings group "Bind invitation code" (waits, tries, result time).
+* **Settings**: new group "Mail / password paste - details".
+* **Speed up to 100x** (slider max 10000 %, step 25). Gates against repeated risky taps keep 350 ms at least, loading waits keep half of their base time; Back / Home / Recents keep 300 ms between them and steps wait ~0.5 s after them.
+* **Mission timer** under the STOP button (time of the running mission, then the last mission time).
+* **READY + REPEAT**: counts the "Google Play Store" clones in Multiple App at the start and repeats exactly that many times, then stops (shown as 3/10 in the timer).
+* **Recents**: Home, Recents, then the Multiple App card is pressed, held and pushed up like a finger; only that card.

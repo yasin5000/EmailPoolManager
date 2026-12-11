@@ -604,16 +604,24 @@ public class OverlayService extends Service {
                         .setPrimaryClip(ClipData.newPlainText(pass ? "password" : "email", pass ? sp.password : sp.email));
             } catch (Exception ignored) { }
             if (pass) flash(copyPassBtn, "COPIED", "COPY\nPASS"); else flash(copyMailBtn, "COPIED", "COPY\nMAIL");
-            main.postDelayed(() -> {
-                if (root == null) return;
-                EmailAccessibilityService a = EmailAccessibilityService.instance;
-                if (a != null) a.focusEmailField();              // 2) tap the text box
-                main.postDelayed(() -> autoPasteTry(pass, 0), Cfg.msp(Cfg.i("paste_focus_ms")));   // 3) wait until the box has focus, then PASTE
-            }, Cfg.msp(Cfg.i("paste_tap_ms")));
+            // 2) tap the text box right away (the clipboard is already set), 3) PASTE the moment the box has focus
+            autoFocusTry(pass, android.os.SystemClock.uptimeMillis(), false);
         }, Cfg.msp(wasHidden ? 200 : 0));
     }
 
-    /** PASTE MAIL / PASTE PASS with verification: if the text is not in the box afterwards, paste again (max 20 tries). */
+    /** Taps the box (once it exists) and goes on to PASTE as soon as it has focus - or after the max wait at the latest. All waits follow the ONE speed slider live. */
+    private void autoFocusTry(final boolean pass, final long t0, boolean tapped) {
+        if (root == null || !autoOn) return;
+        EmailAccessibilityService a = EmailAccessibilityService.instance;
+        if (a == null) return;
+        if (!tapped) tapped = a.focusEmailField();
+        final boolean tp = tapped;
+        long max = Cfg.msp(Cfg.i("paste_tap_ms") + Cfg.i("paste_focus_ms"));
+        if ((tp && a.fieldFocused()) || android.os.SystemClock.uptimeMillis() - t0 >= max) { autoPasteTry(pass, 0); return; }
+        main.postDelayed(() -> autoFocusTry(pass, t0, tp), Math.max(25L, Cfg.msp(40)));
+    }
+
+    /** PASTE MAIL / PASTE PASS with verification: the moment the text is really in the box -> NEXT. If not, paste again. */
     private void autoPasteTry(final boolean pass, final int attempt) {
         if (root == null || !autoOn) return;                    // STOP pressed: only then does it end
         EmailAccessibilityService s = EmailAccessibilityService.instance;
@@ -625,28 +633,49 @@ public class OverlayService extends Service {
         } catch (Exception ignored) { }
         final boolean ok = s.pasteIntoFocused(text) == EmailAccessibilityService.OK;
         if (ok) { if (pass) flash(pastePassBtn, "PASTED", "PASTE\nPASS"); else flash(pasteMailBtn, "PASTED", "PASTE\nMAIL"); }
-        main.postDelayed(() -> {
-            if (root == null) return;
-            EmailAccessibilityService sv = EmailAccessibilityService.instance;
-            if (sv == null) return;
-            // password boxes may hide their text from accessibility, so after 3 accepted pastes trust the result
-            if (ok && (sv.fieldHasText(text) || (pass && attempt >= Cfg.i("paste_pass_trust") - 1))) { autoNextTry(pass, 0); return; }
-            // never gives up while the screen is still there: only STOP (autoOn false) or the screen moving on ends it
-            if (attempt >= Cfg.i("paste_max_tries") - 1 && !(pass ? sv.passwordVisible() : sv.signinVisible())) return;
-            if ((attempt + 1) % Cfg.i("paste_refocus_every") == 0) sv.focusEmailField();                         // tap the box again every second retry
-            autoPasteTry(pass, attempt >= Cfg.i("paste_max_tries") - 1 ? Math.max(0, Cfg.i("paste_max_tries") - 8) : attempt + 1);
-        }, Cfg.msp(ok ? Cfg.i("paste_check_ms") : Cfg.i("paste_retry_ms")));
+        autoPasteWatch(pass, attempt, ok, text, android.os.SystemClock.uptimeMillis());
     }
 
-    /** After a verified paste: press NEXT; if the same screen is still showing afterwards, press it again (max 4 times). */
+    /** Looks at the box every ~40 ms after a paste: text there -> NEXT at once. Only when it is still not there after the max wait, decide to paste again. */
+    private void autoPasteWatch(final boolean pass, final int attempt, final boolean ok, final String text, final long t0) {
+        if (root == null || !autoOn) return;
+        EmailAccessibilityService sv = EmailAccessibilityService.instance;
+        if (sv == null) return;
+        if (ok && sv.fieldHasText(text)) { autoNextTry(pass, 0); return; }                 // landed: NEXT right now
+        long max = Cfg.msp(ok ? Cfg.i("paste_check_ms") : Cfg.i("paste_retry_ms"));
+        if (android.os.SystemClock.uptimeMillis() - t0 < max) {
+            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(25L, Cfg.msp(40)));
+            return;
+        }
+        // password boxes may hide their text from accessibility, so after a few accepted pastes trust the result
+        if (ok && pass && attempt >= Cfg.i("paste_pass_trust") - 1) { autoNextTry(pass, 0); return; }
+        // never gives up while the screen is still there: only STOP (autoOn false) or the screen moving on ends it
+        if (attempt >= Cfg.i("paste_max_tries") - 1 && !(pass ? sv.passwordVisible() : sv.signinVisible())) return;
+        if ((attempt + 1) % Cfg.i("paste_refocus_every") == 0) sv.focusEmailField();                         // tap the box again every second retry
+        autoPasteTry(pass, attempt >= Cfg.i("paste_max_tries") - 1 ? Math.max(0, Cfg.i("paste_max_tries") - 8) : attempt + 1);
+    }
+
+    /** After a verified paste: press NEXT at once, then watch; the moment the screen moves on we stop. Same screen after ~0.8 s = NEXT did nothing: press again. */
     private void autoNextTry(final boolean pass, final int attempt) {
         if (root == null || !autoOn) return;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
         if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
-        if (attempt >= Cfg.i("next_tries")) { autoPasteTry(pass, 0); return; }            // NEXT did nothing 4 times: paste again and keep going (STOP ends it)
-        if (s.tapNext(attempt)) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
-        main.postDelayed(() -> autoNextTry(pass, attempt + 1), Math.max(800L, Cfg.msp(Cfg.i("next_wait_ms"))));
+        if (attempt >= Cfg.i("next_tries")) { autoPasteTry(pass, 0); return; }            // NEXT did nothing several times: paste again and keep going (STOP ends it)
+        boolean pressed = s.tapNext(attempt);
+        if (pressed) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
+        autoNextWatch(pass, attempt, pressed, android.os.SystemClock.uptimeMillis());
+    }
+
+    private void autoNextWatch(final boolean pass, final int attempt, final boolean pressed, final long t0) {
+        if (root == null || !autoOn) return;
+        EmailAccessibilityService s = EmailAccessibilityService.instance;
+        if (s == null) return;
+        if (pressed && !(pass ? s.passwordVisible() : s.signinVisible())) return;       // screen moved on: done
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - t0 >= Math.max(800L, Cfg.msp(Cfg.i("next_wait_ms")))) { autoNextTry(pass, attempt + 1); return; }
+        boolean p = pressed || s.tapNext(attempt);                                       // NEXT button was not on screen yet: press it the moment it shows
+        main.postDelayed(() -> autoNextWatch(pass, attempt, p, p && !pressed ? android.os.SystemClock.uptimeMillis() : t0), Math.max(25L, Cfg.msp(40)));
     }
 
     private void doCopyPass() {
