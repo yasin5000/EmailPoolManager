@@ -58,7 +58,7 @@ final class Cfg {
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
     /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
-    static final float FULL_SPEED = 5000f;   // 5x the previous full speed
+    static final float FULL_SPEED = 10000f;   // v2.143: 2x the previous full speed (loading waits use msLoad: never below half of their base, so they stay as they were)
 
     private static float speedPct() { return FULL_SPEED; }
 
@@ -77,11 +77,11 @@ final class Cfg {
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(500f * 100f / s, 15f, 2000f);
-            case "tap_ms":       return clamp(72f * 100f / s, 30f, 300f);
-            case "swipe_ms":     return clamp(300f * 100f / s, 80f, 1200f);
-            case "hold_ms":      return clamp(550f * 100f / s, 200f, 2000f);
-            case "drag_ms":      return clamp(650f * 100f / s, 250f, 2500f);
+            case "poll_ms":      return clamp(500f * 100f / s, 8f, 2000f);
+            case "tap_ms":       return clamp(72f * 100f / s, 20f, 300f);
+            case "swipe_ms":     return clamp(300f * 100f / s, 40f, 1200f);
+            case "hold_ms":      return clamp(550f * 100f / s, 100f, 2000f);
+            case "drag_ms":      return clamp(650f * 100f / s, 125f, 2500f);
             case "repeat_s":     return clamp(5f * 100f / s, 0f, 30f);
             // ---- fixed
             case "drag_to":      return 18f;
@@ -123,7 +123,7 @@ final class Cfg {
     /** A wait scaled by the global speed (higher speed -> shorter wait). */
     static long ms(long base) {
         if (base <= 0) return base;
-        return Math.max(8L, Math.round(base * 100f / speedPct()));   // floor 3 ms so a huge speed never turns a wait into 0
+        return Math.max(4L, Math.round(base * 100f / speedPct()));   // floor 3 ms so a huge speed never turns a wait into 0
     }
 
     /** A GATE that stops the same risky action (Back, blind tap, admin / reward / profile / gender tap ...) from being repeated too soon: as fast as the speed says,

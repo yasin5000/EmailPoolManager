@@ -723,3 +723,15 @@ Niko's bottom bar was never measured. Its profile icon (rightmost tab) is now tr
 * **Mission timer** under the STOP button (time of the running mission, then the last mission time).
 * **READY + REPEAT**: counts the "Google Play Store" clones in Multiple App at the start and repeats exactly that many times, then stops (shown as 3/10 in the timer).
 * **Recents**: Home, Recents, then the Multiple App card is pressed, held and pushed up like a finger; only that card.
+
+## v2.142 (READY + REPEAT count starts after the existing clones; app is re-opened if it is thrown out)
+* **READY + REPEAT count**: the total is still the number of "Google Play Store" clones, but counting now starts AFTER the Mako / Tigo / Niko clones that already exist in the list. Example: 10 Play Store clones and 4 Niko clones already there -> READY makes 6 more (timer 5/10 ... 10/10), then stops. If the existing clones already reach the Play Store number, nothing is started.
+* **App left too early**: when the account is signed in (Home / profile / gender / birthday seen) but the launcher Home screen has been in front for 3.5 s before the code is bound, the SAME clone is opened again (max 4 times per account, 20 s apart). Nothing is closed and no new clone is made.
+
+## v2.143 (2x speed, loading waits unchanged)
+Full speed doubled (5000 % -> 10000 %): every wait, poll, tap / swipe / hold / drag time is half of before (floors lowered too). Waits for loading screens (msLoad: "Checking info", lists, etc.) are NOT shortened. The 300 ms gap between Back / Home / Recents and the 350 ms gate against repeated risky taps stay, so the app is not left by a double press.
+
+## v2.144 (REPEAT fix, PLAY and READY)
+* A finished mission reported twice no longer cancels / duplicates the next account (second report is ignored).
+* The next account now starts after the pause even if a late callback cleared the running flags; only a real STOP (button or volume key) or REPEAT OFF prevents it.
+* Self-heal: if 6 s after the pause the next account is still not running, it is started ("next account did not start by itself - starting it now"). Same after a failed attempt with REPEAT on.

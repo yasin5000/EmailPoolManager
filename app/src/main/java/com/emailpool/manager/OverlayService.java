@@ -479,6 +479,7 @@ public class OverlayService extends Service {
         final OverlayService s = instance;
         if (s == null) { autoOn = false; return; }
         s.main.post(() -> {
+            if (!s.playing || s.nextPending) return;            // the same finished mission reported twice: the 2nd report must never start a 2nd next account / cancel the running one
             EmailAccessibilityService a = EmailAccessibilityService.instance;
             hideForClose(false);                                // the tool was hidden during Bind: show it again
             s.main.removeCallbacks(s.findRetry);
@@ -500,6 +501,7 @@ public class OverlayService extends Service {
                 s.nextPending = true; s.persistRun();
                 Toast.makeText(s, "Mission finished in " + fmtTime(s.lastMissionMs) + " - next account in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
                 s.main.postDelayed(s.nextCycle, Cfg.i("repeat_s") * 1000L);
+                s.scheduleRepeatHeal();
                 return;
             }
             Toast.makeText(s, "Mission finished in " + fmtTime(s.lastMissionMs) + " - code bound", Toast.LENGTH_LONG).show();
@@ -857,11 +859,37 @@ public class OverlayService extends Service {
     // ---- READY + REPEAT: the number of "Google Play Store" clones found in Multiple App = how many accounts to do; then the tool stops by itself
     private static volatile int readyTotal = -1, readyDone = 0;
     static boolean wantReadyCount() { final OverlayService s = instance; return s != null && readyMode && s.repeatOn && readyTotal < 0; }
-    static void setReadyTotal(final int n) {
+    /** READY + REPEAT start: {@code n} = "Google Play Store" clones (= the last number), {@code existing} = target clones (Mako / Tigo / Niko) that are ALREADY in the list.
+     *  Counting starts after the existing ones (existing + 1 ... n). Returns true when there is nothing left to do (the tool is stopped). */
+    static boolean setReadyTotal(final int n, final int existing) {
         final OverlayService s = instance;
-        if (s == null || n <= 0 || readyTotal >= 0) return;
+        if (s == null || n <= 0 || readyTotal >= 0) return false;
         readyTotal = n;
-        s.main.post(() -> Toast.makeText(s, "Google Play Store clones: " + n + " - READY will repeat " + n + " times, then stop", Toast.LENGTH_LONG).show());
+        readyDone = Math.max(0, existing);
+        if (readyDone >= n) {
+            s.main.post(() -> {
+                s.doStop();
+                Toast.makeText(s, "Google Play Store clones: " + n + ", " + cloneApp() + " clones already: " + existing + " - nothing left to do", Toast.LENGTH_LONG).show();
+            });
+            return true;
+        }
+        s.main.post(() -> Toast.makeText(s, "Google Play Store clones: " + n + ", " + cloneApp() + " clones already: " + existing
+                + " - READY will do " + (n - existing) + " more (" + (existing + 1) + " to " + n + "), then stop", Toast.LENGTH_LONG).show());
+        return false;
+    }
+
+    /** The target app was left (Home screen in front) before the code was bound: open the SAME clone again (nothing is closed, no new clone). */
+    static void reopenAfterLeave() {
+        final OverlayService s = instance;
+        if (s == null) return;
+        s.main.post(() -> {
+            final EmailAccessibilityService a = EmailAccessibilityService.instance;
+            if (a == null || !s.playing || !autoOn || a.lastCloneNo <= 0) return;
+            s.reopenSame = true;
+            s.findTries = 0;
+            s.updatePlayState();
+            s.findAndOpen();
+        });
     }
 
     // ---- mission timer (shown under the STOP button): counts from PLAY / READY / RESUME / next REPEAT account until the mission ends or STOP
@@ -965,6 +993,7 @@ public class OverlayService extends Service {
 
     /** Runs on the fast-stop thread: flags are flipped at once (volatile), the rest of STOP follows on the main thread. */
     private void fastStopClicked() {
+        stopSeq++;
         autoOn = false; playing = false; nextPending = false;
         EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a != null) a.userStop();
@@ -1018,7 +1047,22 @@ public class OverlayService extends Service {
         return new android.graphics.Rect(s.lp.x, s.lp.y, s.lp.x + w, s.lp.y + h);
     }
 
+    // ---- REPEAT self-heal: a finished mission with REPEAT on MUST be followed by the next account. If nothing started it a few seconds after the pause
+    //      (the flags were cleared by some late callback), it is started here - unless the user pressed STOP meanwhile (stopSeq changed).
+    private static volatile int stopSeq;
+    private void scheduleRepeatHeal() {
+        final int seq = stopSeq;
+        main.postDelayed(() -> {
+            if (seq != stopSeq || !repeatOn) return;             // STOP pressed / REPEAT switched off
+            if (playing && autoOn) return;                       // the next account is already running
+            if (!nextPending) { nextPending = true; persistRun(); }
+            Toast.makeText(this, "Repeat: next account did not start by itself - starting it now", Toast.LENGTH_SHORT).show();
+            startNextCycle();
+        }, Cfg.i("repeat_s") * 1000L + 6000L);
+    }
+
     private void doStop() {                                     // never debounced: STOP must always work
+        stopSeq++;
         autoOn = false;                                         // every screen handler stops at once
         readyMode = false;
         hideForClose(false);
@@ -1068,7 +1112,12 @@ public class OverlayService extends Service {
         Toast.makeText(this, "Repeat: starting the next account", Toast.LENGTH_SHORT).show();
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) { findAndOpen(); return; }
-        a.closeAppViaRecents(ok -> main.post(() -> { if (playing && autoOn) findAndOpen(); }));
+        final int seq = stopSeq;
+        a.closeAppViaRecents(ok -> main.post(() -> {
+            if (seq != stopSeq || !repeatOn) return;             // the user pressed STOP (or switched REPEAT off) meanwhile
+            if (!playing || !autoOn) { playing = true; autoOn = true; updatePlayState(); }   // some late callback cleared the flags: the next account still starts
+            findAndOpen();
+        }));
     }
 
     /** A job is running (or REPEAT is waiting to start the next account): the panel is hidden, only the STOP button shows. */
@@ -1187,6 +1236,7 @@ public class OverlayService extends Service {
                     nextPending = true; persistRun();
                     Toast.makeText(this, "Attempt failed - retrying in " + Cfg.i("repeat_s") + " s (STOP to cancel)", Toast.LENGTH_LONG).show();
                     main.postDelayed(nextCycle, Cfg.i("repeat_s") * 1000L);
+                    scheduleRepeatHeal();
                 }
             }
             updatePlayState();

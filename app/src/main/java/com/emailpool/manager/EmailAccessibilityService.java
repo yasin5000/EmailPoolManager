@@ -689,7 +689,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 maxBefore = masterMode ? masterBadgeMax(all, cur) : Math.max(scanMax, maxCloneNumber(all, label));
                 if (!masterMode && OverlayService.wantReadyCount()) {          // READY + REPEAT: as many Play Store clones as exist = as many accounts to do
                     scanPlay = Math.max(scanPlay, maxPlayStoreNumber(all));
-                    if (scanPlay > 0) OverlayService.setReadyTotal(scanPlay);
+                    if (scanPlay > 0 && OverlayService.setReadyTotal(scanPlay, maxBefore)) { done.run(true); return true; }   // counting starts after the clones that already exist; nothing left = stop
                 }
                 scanMax = 0; scanPlay = 0; scrollUp = false;
                 if (masterMode) beforeSig = masterSig(all, cur);
@@ -944,6 +944,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             homeNow = homeVisible(wn);
             if (homeNow || isProfileScreen(wn)) pastLogin = true;
         }
+        if (pastLogin && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
         final boolean agreeBusy = Cfg.on("t_agree") && handleAgree(now);                                   // "I agree" FIRST: tapped, checked, tapped again (another way) until the screen is gone
         if (!cloneLoopActive() && !pastLogin) handleMakoLoginIdle(now);                                    // Mako login in front and no clone step running (user skipped steps): tap Google from here
@@ -962,6 +963,23 @@ public class EmailAccessibilityService extends AccessibilityService {
         birthdayByPicture(now);                                                   // Birthday screen the tool cannot READ: recognised by its PICTURE, arrow pressed
         blindHome(wn, now);                                                       // Home screen the tool cannot READ: after the sign-in, tap the profile icon anyway
         screenDump(wn, now);                                                      // nothing above knew this screen: say what the tool can read here
+    }
+
+    private long leaveSince, lastLeaveReopen;
+    private int leaveReopens;
+
+    /** Signed in, code not bound yet, and the launcher (Home) has been in front for 3.5 s = the app was thrown out (crash / stray Back / gesture).
+     *  The SAME clone is opened again (at most 4 times per account, 20 s apart). Nothing is closed and no new clone is made. */
+    private boolean guardLeftApp(long now) {
+        String ap = activePkg();
+        boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
+        if (!home || lastCloneNo <= 0) { leaveSince = 0; return false; }
+        if (leaveSince == 0) { leaveSince = now; return false; }
+        if (now - leaveSince < 3500L || now - lastLeaveReopen < 20_000L || leaveReopens >= 4) return false;
+        leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
+        toast("The app was left before the code was bound - opening the same clone again (" + leaveReopens + "/4)");
+        OverlayService.reopenAfterLeave();
+        return true;
     }
 
     private long unclaimedSince, lastUnclaimed, lastBlindTap;
@@ -1133,6 +1151,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         OverlayService.restoreAfterDrag();
         sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0; nextRetries = 0;
         genderBusy = false; genderStage = 0;
+        leaveSince = 0; lastLeaveReopen = 0; leaveReopens = 0;
         lastCloneNo = 0; pastLogin = false; bindRetryToken++; profileBusy = false; bindRetries = 0;   // STOP / mission over: forget the bind retry too
         profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
         rewardSeen = false; rewardTry = 0; popupGoneAt = 0; strayBacks = 0; alreadyBoundAt = 0; confirmMiss = 0;
