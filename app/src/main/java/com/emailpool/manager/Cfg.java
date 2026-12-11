@@ -62,10 +62,6 @@ final class Cfg {
         return clamp(sp == null ? SPEED_DEF : sp.getFloat("speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
     }
 
-    /** SAFE speed: up to 100 % the slider counts 1:1 (the default 65 % behaves exactly as before). Above 100 % every extra % only counts 40 %,
-     *  capped at 280 %, so a very high slider value can no longer shrink the waits / taps / swipes to nothing (clicks missing, screens not ready). */
-    private static float safe(float s) { return s <= 100f ? s : Math.min(280f, 100f + (s - 100f) * 0.4f); }
-
     private static float pastePct() {
         return clamp(sp == null ? SPEED_DEF : sp.getFloat("paste_speed", SPEED_DEF), SPEED_MIN, SPEED_MAX);
     }
@@ -78,16 +74,16 @@ final class Cfg {
         if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : 1f;
         Object[] tn = tune(k);
         if (tn != null) { float d = (Float) tn[7]; return clamp(sp == null ? d : sp.getFloat(k, d), (Float) tn[4], (Float) tn[5]); }
-        float s = safe(speedPct());
+        float s = speedPct();
         switch (k) {
-            case "speed":        return speedPct();   // the slider shows what was set
+            case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(975f * 100f / s, 350f, 3000f);
-            case "tap_ms":       return clamp(72f * 100f / s, 80f, 300f);
-            case "swipe_ms":     return clamp(300f * 100f / s, 200f, 1200f);
-            case "hold_ms":      return clamp(550f * 100f / s, 450f, 2000f);
-            case "drag_ms":      return clamp(650f * 100f / s, 500f, 2500f);
+            case "poll_ms":      return clamp(975f * 100f / s, 80f, 3000f);
+            case "tap_ms":       return clamp(72f * 100f / s, 50f, 300f);
+            case "swipe_ms":     return clamp(300f * 100f / s, 100f, 1200f);
+            case "hold_ms":      return clamp(550f * 100f / s, 250f, 2000f);
+            case "drag_ms":      return clamp(650f * 100f / s, 300f, 2500f);
             case "repeat_s":     return clamp(5f * 100f / s, 1f, 30f);
             // ---- fixed
             case "drag_to":      return 18f;
@@ -129,13 +125,13 @@ final class Cfg {
     /** A wait scaled by the global speed (higher speed -> shorter wait). */
     static long ms(long base) {
         if (base <= 0) return base;
-        return Math.max(60L, Math.round(base * 100f / safe(speedPct())));   // floor 60 ms so a high speed never turns a wait into 0
+        return Math.max(10L, Math.round(base * 100f / speedPct()));   // floor 10 ms so 1000 % never turns a wait into 0
     }
 
     /** A wait of the mail / password paste steps, scaled by the paste speed. */
     static long msp(long base) {
         if (base <= 0) return base;
-        return Math.max(120L, Math.round(base * 100f / safe(pastePct())));   // floor: the field needs a moment to take focus
+        return Math.max(60L, Math.round(base * 100f / pastePct()));   // floor: the field needs a moment to take focus
     }
 
     /** A swipe duration: {@code base} was tuned for a 300 ms swipe. */
