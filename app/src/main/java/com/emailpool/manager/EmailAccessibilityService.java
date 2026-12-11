@@ -77,9 +77,32 @@ public class EmailAccessibilityService extends AccessibilityService {
         final long now = android.os.SystemClock.uptimeMillis();
         final long at = Math.max(now, navAt + 300);
         navAt = at;
-        if (at <= now) { performGlobalAction(action); return; }
+        if (at <= now) { doNav(action); return; }
         final int g = stopGen;
-        h.postDelayed(() -> { if (g == stopGen) performGlobalAction(action); }, at - now);
+        h.postDelayed(() -> { if (g == stopGen) doNav(action); }, at - now);
+    }
+
+    /** The real press. BACK is refused when it would throw the app out: the account is signed in (mission not finished) and the app is on its
+     *  ROOT Home screen with no sheet / popup / Bind dialog in front (Back there = Android Home = app left before the code is bound). */
+    private void doNav(int action) {
+        if (action == GLOBAL_ACTION_BACK && backWouldLeaveApp()) {
+            toast("Back skipped: it would leave the app before the mission is finished");
+            return;
+        }
+        performGlobalAction(action);
+    }
+
+    private boolean backWouldLeaveApp() {
+        try {
+            if (!pastLogin || resetBusy || inClose || lastCloneNo <= 0) return false;   // only while a signed-in account is being worked on
+            java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
+            if (wn.size() < 3) return false;
+            if (!homeVisible(wn)) return false;                                         // not on the root Home screen: Back only goes one page back
+            if (strayVisible(wn) || bindFieldVisible(wn)) return false;                  // a sheet / dialog is open: Back closes it, the app stays
+            if (!byLabel(wn, "Video Resolution", false).isEmpty() || !byLabel(wn, "Cannot be bound", false).isEmpty()) return false;
+            if (!byLabel(wn, "Sensitive Content", false).isEmpty()) return false;
+            return true;
+        } catch (Exception e) { return false; }
     }
 
     private void postS(final Runnable r, long d) {
@@ -968,16 +991,16 @@ public class EmailAccessibilityService extends AccessibilityService {
     private long leaveSince, lastLeaveReopen;
     private int leaveReopens;
 
-    /** Signed in, code not bound yet, and the launcher (Home) has been in front for 3.5 s = the app was thrown out (crash / stray Back / gesture).
-     *  The SAME clone is opened again (at most 4 times per account, 20 s apart). Nothing is closed and no new clone is made. */
+    /** Signed in, code not bound yet, and the launcher (Home) has been in front for 1.5 s = the app was thrown out (crash / stray Back / gesture).
+     *  The SAME clone is opened again (at most 12 times per account, 8 s apart). Nothing is closed and no new clone is made. */
     private boolean guardLeftApp(long now) {
         String ap = activePkg();
         boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
-        if (!home || lastCloneNo <= 0) { leaveSince = 0; return false; }
+        if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
         if (leaveSince == 0) { leaveSince = now; return false; }
-        if (now - leaveSince < 3500L || now - lastLeaveReopen < 20_000L || leaveReopens >= 4) return false;
+        if (now - leaveSince < 1500L || now - lastLeaveReopen < 8_000L || leaveReopens >= 12) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
-        toast("The app was left before the code was bound - opening the same clone again (" + leaveReopens + "/4)");
+        toast("The app was left before the mission was finished - opening the same clone again (" + leaveReopens + "/12)");
         OverlayService.reopenAfterLeave();
         return true;
     }

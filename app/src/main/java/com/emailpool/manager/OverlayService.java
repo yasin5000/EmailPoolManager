@@ -479,7 +479,8 @@ public class OverlayService extends Service {
         final OverlayService s = instance;
         if (s == null) { autoOn = false; return; }
         s.main.post(() -> {
-            if (!s.playing || s.nextPending) return;            // the same finished mission reported twice: the 2nd report must never start a 2nd next account / cancel the running one
+            if (s.nextPending) return;                          // the same finished mission reported twice: the 2nd report must never start a 2nd next account / cancel the running one
+            if (!s.playing && !autoOn) return;                  // really stopped (STOP clears both flags). If only 'playing' was cleared by a late callback while autoOn is still set, the finish still counts -> REPEAT goes on
             EmailAccessibilityService a = EmailAccessibilityService.instance;
             hideForClose(false);                                // the tool was hidden during Bind: show it again
             s.main.removeCallbacks(s.findRetry);

@@ -745,3 +745,13 @@ The speed setting is global, but several fixed real-time waits only slowed Mako 
 
 ## v2.147 (mission finishes right after the bind)
 The "bind stays confirmed" check counted TICKS (bind_stable_s / ms(900)). After the 2x speed a tick is only a few ms long, so it needed ~110 ticks, and every tick is a full screen scan (0.1-0.3 s) -> the check lasted tens of seconds instead of ~1 s, and the mission (and with it REPEAT, the Recents close of the finished app) was delayed or ran into the "not confirmed" retry. The check now uses the real clock: bind_stable_s seconds (1 s), whatever the speed.
+
+## v2.148 (version bump)
+Version bump only (versionCode 146).
+
+## v2.149 (REPEAT starts the next account after every finished mission)
+* `missionDone()` ignored a finished mission whenever the `playing` flag had been cleared by a late callback, so with REPEAT ON nothing started the next account. Now it is ignored only if the mission was really stopped (STOP clears both `playing` and `autoOn`) or the next account is already pending. versionCode 147.
+
+## v2.150 (the app is no longer left before the mission is finished)
+* **Back guard**: while a signed-in account is being worked on (code not bound yet), Back is refused when the app is on its root Home screen with no sheet / popup / Bind dialog in front (that Back is what threw the app out to the phone's Home screen). Back still works to close the Filter sheet, My Props / Sensitive Content popups and the Bind dialog.
+* **Faster re-entry**: if the phone's Home screen still shows up before the mission is finished (crash, gesture, other app), the SAME clone is opened again after 1.5 s (before 3.5 s), up to 12 times per account, 8 s apart (before 4 times, 20 s apart). Nothing is closed and no new clone is made.
