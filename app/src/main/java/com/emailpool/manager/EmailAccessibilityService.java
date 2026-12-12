@@ -102,6 +102,10 @@ public class EmailAccessibilityService extends AccessibilityService {
         return lastGenderSeenAt != 0 && android.os.SystemClock.uptimeMillis() - lastGenderSeenAt < 30_000L;
     }
 
+    /** uptime ms when the Bind dialog / its code box was last seen on screen. */
+    private volatile long bindDialogAt;
+    private boolean bindDialogSeenRecently() { return android.os.SystemClock.uptimeMillis() - bindDialogAt < 2500L; }
+
     private boolean backWouldLeaveApp() {
         try {
             if (afterGenderWindow() && !resetBusy && !inClose) {                       // screen unreadable / loading counts as "root page" too: no Back
@@ -109,9 +113,10 @@ public class EmailAccessibilityService extends AccessibilityService {
                 boolean sheetG = g.size() >= 3 && (strayVisible(g) || bindFieldVisible(g) || filterSheetOpen(g) || shown(g, "Cannot be bound") || shown(g, "Sensitive Content"));
                 return !sheetG;
             }
-            if (!pastLogin || resetBusy || inClose || lastCloneNo <= 0) return false;   // only while a signed-in account is being worked on
+            if (!pastLogin || resetBusy || inClose) return false;                        // only while a signed-in account is being worked on (lastCloneNo is NOT checked: it is 0 after RESUME / manual start and used to switch this guard off)
             java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
-            if (wn.size() < 3) return false;
+            // v3.12: a screen that cannot be read right now (keyboard opening, dialog animating) = Back REFUSED (it used to be allowed = app thrown out during Bind)
+            if (wn.size() < 3) return !(profileBusy && bindDialogSeenRecently());
             boolean sheet = strayVisible(wn) || bindFieldVisible(wn) || filterSheetOpen(wn) || shown(wn, "Cannot be bound") || shown(wn, "Sensitive Content");
             if (sheet) return false;                                                    // a sheet / dialog is open: Back closes it, the app stays
             // v3.11: mission not finished + signed in = Back is allowed ONLY when a sheet / popup / Bind dialog is in front (checked above).
@@ -326,7 +331,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** While a signed-in mission is unfinished, a tap is never allowed to land on the phone's own navigation bar (Back / Home / Recents buttons). */
     private float safeY(float y) {
         try {
-            if (pastLogin && !resetBusy && !inClose && lastCloneNo > 0) {
+            if (pastLogin && !resetBusy && !inClose) {
                 float H = realDm().heightPixels;
                 return Math.min(y, navBarTop(H) - H * 0.012f);
             }
@@ -1048,6 +1053,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             homeNow = homeVisible(wn);
             if (homeNow || isProfileScreen(wn)) pastLogin = true;
         }
+        if (pastLogin && (bindFieldVisible(wn) || !byLabel(wn, "Cannot be bound", false).isEmpty())) bindDialogAt = now;
         if (pastLogin && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
         final boolean agreeBusy = Cfg.on("t_agree") && handleAgree(now);                                   // "I agree" FIRST: tapped, checked, tapped again (another way) until the screen is gone
@@ -1069,6 +1075,19 @@ public class EmailAccessibilityService extends AccessibilityService {
         screenDump(wn, now);                                                      // nothing above knew this screen: say what the tool can read here
     }
 
+    /** True when some window other than the launcher / System UI / this tool shows real content (>= 3 nodes): the target app is still on screen. */
+    private boolean realAppWindowVisible() {
+        try {
+            int cnt = 0;
+            for (AccessibilityNodeInfo n : allWindowNodes()) {
+                String pk = String.valueOf(n.getPackageName());
+                if (isRecentsPkg(pk) || pk.toLowerCase().startsWith("com.android.systemui")) continue;
+                if (++cnt >= 3) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     private long leaveSince, lastLeaveReopen;
     private int leaveReopens;
 
@@ -1077,6 +1096,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean guardLeftApp(long now) {
         String ap = activePkg();
         boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
+        if (home && (profileBusy || bindDialogSeenRecently() || realAppWindowVisible())) home = false;   // v3.12: Bind running or a real app screen (Mako / dialog / keyboard) is up = the app was NOT left
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
         if (leaveSince == 0) { leaveSince = now; return false; }
         final boolean ag = afterGenderWindow();
@@ -2729,7 +2749,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** Presses Confirm in the Bind dialog ONCE (only after the code really is in the box), then only WATCHES: the dialog closing = bound,
      *  "already bound" = bound. Confirm is pressed again only if the dialog is still there ~14 s after the press (max 3 presses). */
-    private int confirmMiss;
+    private int confirmMiss, confirmGone;
     private void tapBindConfirm(int press) {
         if (press == 0) bindSuccessAt = 0;                                   // an old "success" toast must never count for this bind
         bindHide();
@@ -2739,10 +2759,14 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (alreadyBoundSeen(all)) { finishAlreadyBound(); return; }
             boolean dialog = !byLabel(all, "Cannot be bound", false).isEmpty() || bindFieldVisible(all);
             if (!dialog) {
-                if (press == 0) { retryBind("Bind dialog gone before Confirm"); return; }   // no dialog and nothing pressed: NOT sure -> never leave the app, walk back and redo Bind
+                if (press == 0) {
+                    if (confirmGone++ < 5) { postS(() -> tapBindConfirm(0), 400); return; }   // v3.12: the screen may just be re-drawing (keyboard): look again before walking back
+                    confirmGone = 0; retryBind("Bind dialog gone before Confirm"); return;
+                }   // no dialog and nothing pressed: NOT sure -> never leave the app, walk back and redo Bind
                 verifyBindDone(token, press, 0);                                   // dialog closed after Confirm: make SURE before the mission counts as done
                 return;
             }
+            confirmGone = 0;
             if (press == 0 && bindRefill < 3) {                                   // last check BEFORE the first press: the box must still hold exactly the Mother code
                 String mc = Codes.mother(this);
                 if (!mc.isEmpty() && !fieldIsExactly(mc)) { bindRefill++; toast("Code not in the box - pasting again"); fillBindCode(0); return; }

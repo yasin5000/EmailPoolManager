@@ -765,3 +765,9 @@ Version bump only (versionCode 146).
 ## v3.11
 Mission not finished + signed in: Back is pressed ONLY when a sheet / popup / Bind dialog is in front (all apps). Taps never land on the phone navigation bar.
 If the app is still thrown out before the mission ends (crash / anything else), the tool removes the Multiple App / clone cards from Recents, opens the SAME clone again and carries on from the screen it sees. Tries: Cfg "leave_retries" (default 12).
+
+## v3.12 (app no longer leaves during Bind)
+* Back guard no longer switches itself off when the clone number is unknown (RESUME / manual start) or when the screen cannot be read for a moment (keyboard opening): Back is refused there, unless the Bind dialog was just seen.
+* Taps are kept off the phone navigation bar in the same cases.
+* "App was left" detection (which closes Recents and reopens the clone) is ignored while Bind is running, while the Bind dialog is up, or while any real app window is still visible.
+* "Bind dialog gone before Confirm" is re-checked 5 times (0.4 s apart) before the tool walks back and redoes Bind.
