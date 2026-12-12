@@ -761,3 +761,7 @@ Version bump only (versionCode 146).
 
 ## v2.152 (Tigo: Back never pressed on a Tigo / Niko root page; Filter sheet needs 2 texts)
 * The Filter-sheet check now needs "Video Resolution" AND ("Country" or "Confirm") visible; the Back guard refuses every Back on a Tigo / Niko page after sign-in unless a real sheet / dialog is open.
+
+## v3.11
+Mission not finished + signed in: Back is pressed ONLY when a sheet / popup / Bind dialog is in front (all apps). Taps never land on the phone navigation bar.
+If the app is still thrown out before the mission ends (crash / anything else), the tool removes the Multiple App / clone cards from Recents, opens the SAME clone again and carries on from the screen it sees. Tries: Cfg "leave_retries" (default 12).

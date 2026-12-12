@@ -114,9 +114,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             if (wn.size() < 3) return false;
             boolean sheet = strayVisible(wn) || bindFieldVisible(wn) || filterSheetOpen(wn) || shown(wn, "Cannot be bound") || shown(wn, "Sensitive Content");
             if (sheet) return false;                                                    // a sheet / dialog is open: Back closes it, the app stays
-            String t = Cfg.targetApp();
-            if ("Tigo".equalsIgnoreCase(t) || "Niko".equalsIgnoreCase(t)) return true;   // Tigo / Niko: every page after the sign-in is a ROOT page, Back there always leaves the app
-            return homeVisible(wn);                                                     // Mako: only the root Home screen
+            // v3.11: mission not finished + signed in = Back is allowed ONLY when a sheet / popup / Bind dialog is in front (checked above).
+            // Anywhere else (Home, profile page, unknown / loading screen, any app) it is skipped, so a stray Back can never throw the app out.
+            return true;
         } catch (Exception e) { return false; }
     }
 
@@ -323,7 +323,19 @@ public class EmailAccessibilityService extends AccessibilityService {
         return true;
     }
 
+    /** While a signed-in mission is unfinished, a tap is never allowed to land on the phone's own navigation bar (Back / Home / Recents buttons). */
+    private float safeY(float y) {
+        try {
+            if (pastLogin && !resetBusy && !inClose && lastCloneNo > 0) {
+                float H = realDm().heightPixels;
+                return Math.min(y, navBarTop(H) - H * 0.012f);
+            }
+        } catch (Exception ignored) { }
+        return y;
+    }
+
     private void tapAt(float x, float y) {
+        y = safeY(y);
         toast("TAP at " + posTxt(x, y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
@@ -1068,9 +1080,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
         if (leaveSince == 0) { leaveSince = now; return false; }
         final boolean ag = afterGenderWindow();
-        if (now - leaveSince < (ag ? 600L : 1500L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= 12) return false;
+        if (now - leaveSince < (ag ? 600L : 1500L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
-        toast("The app was left before the mission was finished - opening the same clone again (" + leaveReopens + "/12)");
+        toast("The app was left before the mission was finished - closing it in Recents and opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
         OverlayService.reopenAfterLeave();
         return true;
     }
@@ -1168,7 +1180,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         pastLogin = true;
         toast("BIRTHDAY screen recognised by picture - arrow seen at " + Math.round(cx) + "," + Math.round(cy) + "px (try " + (k + 1) + ")");
         android.graphics.Path path = new android.graphics.Path();
-        path.moveTo(jx, jy);
+        path.moveTo(jx, safeY(jy));
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 strokeOf(path, 0, Cfg.i("tap_ms") + (k % 3) * 70)).build(), null, null);
         toast("TAP at " + posTxt(jx, jy));
@@ -1479,6 +1491,8 @@ public class EmailAccessibilityService extends AccessibilityService {
     private volatile boolean inClose;          // a close (Recents / Force stop) is running
     private volatile boolean closeGesture;     // the gesture being dispatched belongs to the close itself
     private String closeModeNow = Cfg.CLOSE_BOTH;
+
+    boolean isClosing() { return inClose; }
 
     /** STOP pressed: a close that is still running must end (it would otherwise go on pressing buttons). */
     void cancelClose() { closeToken++; inClose = false; resetBusy = false; OverlayService.hideForClose(false); }
@@ -3098,6 +3112,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             float yy = ys[t % ys.length];
             android.graphics.Path bp = new android.graphics.Path();
             float bx = dm.widthPixels * 0.485f, by = dm.heightPixels * yy;
+            by = safeY(by);
             bp.moveTo(bx, by);
             toast("Birthday arrow try " + (t + 1) + ": position tap at " + posTxt(bx, by) + (btn == null ? " (no button node found)" : " (found node was NOT used)"));
             dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(

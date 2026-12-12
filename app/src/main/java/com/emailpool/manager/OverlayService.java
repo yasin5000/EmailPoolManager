@@ -907,10 +907,13 @@ public class OverlayService extends Service {
         s.main.post(() -> {
             final EmailAccessibilityService a = EmailAccessibilityService.instance;
             if (a == null || !s.playing || !autoOn || a.lastCloneNo <= 0) return;
+            if (a.isClosing()) return;                              // a close is already running
             s.reopenSame = true;
             s.findTries = 0;
             s.updatePlayState();
-            s.findAndOpen();
+            // v3.11: remove the Multiple App / clone cards from Recents first (a half-dead app is cleaned), then open the SAME clone again.
+            // The account stays signed in inside the clone, so the screen checks go on from whatever the interface shows.
+            a.closeAppViaRecents(ok -> s.main.post(() -> { if (s.playing && autoOn) { s.reopenSame = a.lastCloneNo > 0; s.findAndOpen(); } }));
         });
     }
 

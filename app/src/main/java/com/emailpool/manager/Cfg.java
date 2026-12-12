@@ -107,6 +107,7 @@ final class Cfg {
             case "signin_s":     return 30f;
             case "back_retries": return 3f;
             case "app_restarts": return 6f;
+            case "leave_retries": return 12f;   // app thrown out before the mission ended: Recents clean + same clone again, this many times
             default:             return 1f;   // every automatic step (t_*) is always ON
         }
     }
