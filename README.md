@@ -771,3 +771,8 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 * Taps are kept off the phone navigation bar in the same cases.
 * "App was left" detection (which closes Recents and reopens the clone) is ignored while Bind is running, while the Bind dialog is up, or while any real app window is still visible.
 * "Bind dialog gone before Confirm" is re-checked 5 times (0.4 s apart) before the tool walks back and redoes Bind.
+
+## v3.13 (app no longer thrown out / no other app opened after Tigo Home)
+* **Blind taps never hit the launcher**: the profile-icon tap (also the "Home not readable" blind tap) is skipped while the phone's launcher is the top window. Its fixed spot (88 % across, 91 % down) is a launcher dock icon, so after the app was thrown out each blind tap opened ANOTHER app.
+* **"App was left" detection is window based and slower**: the launcher must be the topmost application window (not just the first node of the active window) for 3 s (after Gender) / 4 s (before it 0.6 s / 1.5 s), so the short launcher flash while Tigo switches from Gender to its Home page no longer counts.
+* **No Recents sweep on re-entry**: when the app really was left, the same clone is just opened again (the Recents clean-up killed the app and its swipes / taps could land on another app).

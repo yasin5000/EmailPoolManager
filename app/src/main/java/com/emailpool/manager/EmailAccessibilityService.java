@@ -1088,6 +1088,24 @@ public class EmailAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    /** v3.13: true when the TOPMOST application window belongs to the phone's launcher / System UI = the target app is NOT in front (it was thrown out).
+     *  Window based (z-order), so a notification shade / keyboard / our own overlay can not be mistaken for the launcher. An unreadable top window = false (assume the app). */
+    private boolean launcherInFront() {
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws == null) return false;
+            for (android.view.accessibility.AccessibilityWindowInfo w : ws) {                 // top window first
+                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r == null) return false;
+                String pk = String.valueOf(r.getPackageName());
+                if (pk.equals(getPackageName())) continue;
+                return isRecentsPkg(pk);
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     private long leaveSince, lastLeaveReopen;
     private int leaveReopens;
 
@@ -1096,13 +1114,14 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean guardLeftApp(long now) {
         String ap = activePkg();
         boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
+        if (home && !launcherInFront()) home = false;                                  // v3.13: the launcher must really be the top window (not just the first node of the active window)
         if (home && (profileBusy || bindDialogSeenRecently() || realAppWindowVisible())) home = false;   // v3.12: Bind running or a real app screen (Mako / dialog / keyboard) is up = the app was NOT left
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
         if (leaveSince == 0) { leaveSince = now; return false; }
         final boolean ag = afterGenderWindow();
-        if (now - leaveSince < (ag ? 600L : 1500L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
+        if (now - leaveSince < (ag ? 3000L : 4000L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
-        toast("The app was left before the mission was finished - closing it in Recents and opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
+        toast("The app was left before the mission was finished - opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
         OverlayService.reopenAfterLeave();
         return true;
     }
@@ -1116,7 +1135,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (now - lastUnclaimed > 3000L) { unclaimedSince = now; blindTries = 0; }
         lastUnclaimed = now;
         if (!pastLogin || profileBusy || profileScrolled || !Cfg.on("t_profile")) return;
-        if (now - unclaimedSince < 4000L) return;                                   // give the normal handlers 4 s first
+        if (now - unclaimedSince < 4000L) return;
+        if (launcherInFront()) return;                                              // v3.13: the app is not in front: a blind tap would open another app from the launcher                                   // give the normal handlers 4 s first
         if (now - lastPicTap < 4000L) return;                                       // the Birthday arrow was just pressed: wait for the next screen
         if (progressScreenVisible()) return;
         if (now - lastBlindTap < Cfg.msSafe(1300L)) return;
@@ -2955,6 +2975,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void tapProfile(java.util.List<AccessibilityNodeInfo> all, int attempt) {
+        if (launcherInFront()) { toast("Profile tap skipped: the phone's Home screen is in front, not the app"); return; }   // v3.13: this spot is a launcher dock icon = another app opens
         android.util.DisplayMetrics dm = realDm();
         float W = dm.widthPixels, H = dm.heightPixels;
         AccessibilityNodeInfo tab = findProfileTab(all);

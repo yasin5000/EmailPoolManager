@@ -913,7 +913,8 @@ public class OverlayService extends Service {
             s.updatePlayState();
             // v3.11: remove the Multiple App / clone cards from Recents first (a half-dead app is cleaned), then open the SAME clone again.
             // The account stays signed in inside the clone, so the screen checks go on from whatever the interface shows.
-            a.closeAppViaRecents(ok -> s.main.post(() -> { if (s.playing && autoOn) { s.reopenSame = a.lastCloneNo > 0; s.findAndOpen(); } }));
+            // v3.13: NO Recents sweep any more (it killed the app and the swipes / taps could land on another app): just open the same clone again.
+            s.main.postDelayed(() -> { if (s.playing && autoOn) { s.reopenSame = a.lastCloneNo > 0; s.findAndOpen(); } }, 300);
         });
     }
 
