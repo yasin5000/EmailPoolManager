@@ -21,7 +21,10 @@ final class LicenseServer {
     static boolean configured() { return URL.startsWith("https://"); }
 
     /** Blocking GET -> JSON. Call from a background thread only. */
-    static JSONObject get(Map<String, String> params) throws IOException {
+    static JSONObject get(Map<String, String> params) throws IOException { return get(params, 15_000); }
+
+    /** Same, with its own read timeout (Apps Script can need 20-40 s when it starts cold or waits for its lock). */
+    static JSONObject get(Map<String, String> params, int readTimeoutMs) throws IOException {
         StringBuilder q = new StringBuilder(URL).append(URL.contains("?") ? '&' : '?');
         boolean first = true;
         for (Map.Entry<String, String> e : params.entrySet()) {
@@ -33,7 +36,7 @@ final class LicenseServer {
         HttpURLConnection c = (HttpURLConnection) new URL(q.toString()).openConnection();
         try {
             c.setConnectTimeout(10_000);
-            c.setReadTimeout(15_000);
+            c.setReadTimeout(readTimeoutMs);
             c.setInstanceFollowRedirects(true);          // Apps Script answers through a redirect
             c.setRequestProperty("Accept", "application/json");
             int code = c.getResponseCode();

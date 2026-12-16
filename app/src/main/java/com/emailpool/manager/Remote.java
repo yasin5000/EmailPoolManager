@@ -686,7 +686,7 @@ final class Remote {
         Map<String, String> q = new LinkedHashMap<>();
         q.put("a", "r_gget");
         q.put("ak", adminKey(c));
-        return LicenseServer.get(q);
+        return LicenseServer.get(q, 60_000);
     }
 
     /** Admin: save the host / mother codes of every app, the sheet link and the tab for every user. Empty = not managed by the admin.
@@ -706,7 +706,7 @@ final class Remote {
         }
         q.put("sheet", sh);
         q.put("tab", tab == null ? "" : tab.trim());
-        JSONObject r = LicenseServer.get(q);
+        JSONObject r = LicenseServer.get(q, 60_000);       // v3.16: admin save may wait for the server lock
         JSONObject sg = r.optJSONObject("g");
         if (r.optBoolean("ok") && sg != null) {
             applyGlobal(c, sg);                                    // this phone too

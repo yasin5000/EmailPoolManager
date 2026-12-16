@@ -784,3 +784,10 @@ If the app's Home page was not recognised by its texts (Tigo / Niko), `pastLogin
 * **Speed**: `norm()` (used by every label check, hundreds of times per screen scan) no longer uses regex; results are identical (checked on 200 000 random strings) and the label text is cached. Ticks are noticeably shorter at the same safety gates.
 * "App left" re-entry wait is 1.2 s (after Gender) / 2 s (v3.13/3.14: 3 s / 4 s), still window based.
 * **Diagnostic**: when the app is thrown out, a toast "UNKNOWN SCREEN - the app was left. Last actions:" lists the last 6 Back / Home / Recents / tap actions with the method (and line) that asked for them.
+
+## v3.16 (admin "Save for all users" / load: "No connection to the server")
+The admin Global load / save used the normal 15 s read timeout; Apps Script can need longer (cold start / script lock), so it ended in a catch-all "No connection". They now wait up to 60 s, and the message shows the real reason, e.g. "(SocketTimeoutException: ...)" or "(IOException: HTTP 500)".
+
+## v3.17 (Tigo: app thrown out right after the birthday)
+* Birthday wheel drags are now clamped so they END inside the app (before, up to 9 rows x row height could end past the screen edge / over the navigation bar). 20 drags allowed instead of 12.
+* **Live toasts of every action**: every tap and swipe ("TAP at x,y px = a% , b%", "SWIPE from .. TO .. (ms)") and every Back / Home / Recents press ("NAV BACK pressed by method:line"). They are sent from one place (dispatchG / doNav), so nothing is missed (wheel drags, profile taps, position taps used to be silent). They follow the "Tap position messages" switch in Settings.

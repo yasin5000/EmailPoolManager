@@ -515,7 +515,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 String json;
                 try { json = Remote.globalGet(app).toString(); }
-                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":" + org.json.JSONObject.quote("No connection to the server (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")") + "}"; }
                 sendToWeb("onGlobal", json);
             }).start();
         }
@@ -526,7 +526,7 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 String json;
                 try { json = Remote.globalSet(app, codes, sheet, tab).toString(); }
-                catch (Exception e) { json = "{\"ok\":false,\"msg\":\"No connection to the server\"}"; }
+                catch (Exception e) { json = "{\"ok\":false,\"msg\":" + org.json.JSONObject.quote("No connection to the server (" + e.getClass().getSimpleName() + ": " + e.getMessage() + ")") + "}"; }
                 sendToWeb("onGlobalSaved", json);
             }).start();
         }

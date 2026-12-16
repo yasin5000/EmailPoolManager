@@ -107,7 +107,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Back skipped: it would leave the app before the mission is finished");
             return;
         }
-        logAct(action == GLOBAL_ACTION_BACK ? "BACK" : action == GLOBAL_ACTION_HOME ? "HOME" : action == GLOBAL_ACTION_RECENTS ? "RECENTS" : "nav" + action);
+        String navName = action == GLOBAL_ACTION_BACK ? "BACK" : action == GLOBAL_ACTION_HOME ? "HOME" : action == GLOBAL_ACTION_RECENTS ? "RECENTS" : "nav" + action;
+        logAct(navName);
+        try { StackTraceElement[] st = new Throwable().getStackTrace(); toast("NAV " + navName + " pressed by " + (st.length > 1 ? st[1].getMethodName() + ":" + st[1].getLineNumber() : "?")); } catch (Exception ignored) { }
         performGlobalAction(action);
     }
 
@@ -167,7 +169,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Newest toast replaces the old one at once. Toasts that follow each other within 1.5 s are stacked (last 3 lines), so "what was tried" and "where the tap went" are both readable. */
     /** Which Settings switch a message belongs to: tap positions / diagnostics / problems / normal steps. */
     private static String toastGroup(String m) {
-        if (m.startsWith("TAP at") || m.startsWith("NODE CLICK") || m.startsWith("PROFILE tap") || m.startsWith("Birthday arrow") || m.startsWith("BIRTHDAY screen")
+        if (m.startsWith("TAP at") || m.startsWith("SWIPE") || m.startsWith("NAV ") || m.startsWith("NODE CLICK") || m.startsWith("PROFILE tap") || m.startsWith("Birthday arrow") || m.startsWith("BIRTHDAY screen")
                 || m.startsWith("Home not readable") || m.startsWith("Tapped profile")) return "m_tap";
         if (m.startsWith("UNKNOWN SCREEN") || m.startsWith("ERROR in") || m.startsWith("Picture check") || m.startsWith("Screenshot not")) return "m_diag";
         String l = m.toLowerCase();
@@ -349,8 +351,27 @@ public class EmailAccessibilityService extends AccessibilityService {
         try { return dispatchG(g, cb, hh); } finally { closeGesture = false; }
     }
 
+    /** v3.17: EVERY tap / swipe the tool sends is shown at once (start and end in px and %), so the one that throws the app out can be seen. */
+    private void describeGesture(android.accessibilityservice.GestureDescription g) {
+        try {
+            for (int i = 0; i < g.getStrokeCount(); i++) {
+                android.accessibilityservice.GestureDescription.StrokeDescription st = g.getStroke(i);
+                android.graphics.Path pth = strokePaths.get(st);
+                if (pth == null) continue;
+                android.graphics.PathMeasure pm = new android.graphics.PathMeasure(pth, false);
+                float[] a = new float[2], b = new float[2];
+                pm.getPosTan(0, a, null);
+                pm.getPosTan(pm.getLength(), b, null);
+                if (pm.getLength() < 4f) { logAct("tap " + Math.round(a[0]) + "," + Math.round(a[1])); toast("TAP at " + posTxt(a[0], a[1])); }
+                else { logAct("swipe " + Math.round(a[0]) + "," + Math.round(a[1]) + ">" + Math.round(b[0]) + "," + Math.round(b[1]));
+                       toast("SWIPE " + posTxt(a[0], a[1]) + "  TO  " + posTxt(b[0], b[1]) + "  (" + st.getDuration() + " ms)"); }
+            }
+        } catch (Exception ignored) { }
+    }
+
     private boolean dispatchG(final android.accessibilityservice.GestureDescription g, final GestureResultCallback cb, final android.os.Handler h) {
         if (inClose && !closeGesture) return true;                           // a close is running: every other tap / swipe is dropped
+        describeGesture(g);
         if (!gestureHitsTool(g)) {                                         // does not touch the STOP button: dispatch at once, the tool stays touchable
             return dispatchGesture(g, cb, h);
         }
@@ -384,8 +405,6 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void tapAt(float x, float y) {
         y = safeY(y);
-        logAct("tap " + Math.round(x) + "," + Math.round(y));
-        toast("TAP at " + posTxt(x, y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
@@ -3062,7 +3081,6 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // NEVER touch the phone's own navigation bar: a tap there (Back / Home button) throws the app out of the home screen.
         y = Math.min(y, navBarTop(H) - H * 0.012f);
-        logAct("profile tap " + Math.round(x) + "," + Math.round(y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
@@ -3116,7 +3134,11 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void wheelDrag(float x, float y, float rows, float pitch) {
         android.graphics.Path p = new android.graphics.Path();
         p.moveTo(x, y);
-        p.lineTo(x, y + rows * pitch);
+        // v3.17: the drag must END inside the app (never past the screen edge / navigation bar: that can act as a system gesture and throw the app out)
+        float H = realDm().heightPixels, y2 = y + rows * pitch;
+        y2 = Math.max(H * 0.12f, Math.min(y2, navBarTop(H) - H * 0.04f));
+        if (Math.abs(y2 - y) < H * 0.01f) y2 = y + (rows >= 0 ? 1 : -1) * H * 0.02f;
+        p.lineTo(x, y2);
         long dur = 450 + (long) (Math.abs(rows) * 60);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 strokeOf(p, 0, dur)).build(), null, null);
@@ -3173,7 +3195,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Birthday: " + names[i] + " " + cur + " -> " + want[i]);
             return true;
         }
-        if (!allOk && birthdayDrags < 12) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
+        if (!allOk && birthdayDrags < 20) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
         if (now - birthdayConfirmAt < Cfg.msSafe(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
         AccessibilityNodeInfo btn = null;
