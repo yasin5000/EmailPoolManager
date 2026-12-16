@@ -70,6 +70,24 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Bumped by every user STOP: every delayed step that was queued BEFORE the STOP is dropped (so STOP really ends Recents / Force stop / clone loops at once). */
     private volatile int stopGen;
 
+    /** v3.14: the last actions the tool did (Back / Home / Recents / taps) with the method that asked for them. When the app is thrown out this is shown in a toast,
+     *  so the exact cause can be read from the screen. */
+    private final java.util.ArrayDeque<String> actLog = new java.util.ArrayDeque<>();
+    private void logAct(String what) {
+        try {
+            StackTraceElement[] st = new Throwable().getStackTrace();
+            StringBuilder c = new StringBuilder();
+            for (int i = 2; i < Math.min(st.length, 5); i++) c.append(i > 2 ? "<" : "").append(st[i].getMethodName()).append(':').append(st[i].getLineNumber());
+            synchronized (actLog) {
+                actLog.addLast((android.os.SystemClock.uptimeMillis() / 1000 % 1000) + "s " + what + " @" + c);
+                while (actLog.size() > 6) actLog.removeFirst();
+            }
+        } catch (Exception ignored) { }
+    }
+    private String actLogText() {
+        synchronized (actLog) { return android.text.TextUtils.join("\n", actLog); }
+    }
+
     private long navAt;
     /** Back / Home / Recents: every navigation press keeps at least 300 ms from the one before (in the same order), so a very high speed can never
      *  push Back twice or Home -> Recents too fast (that is what leaves the app or opens the wrong one). A STOP drops the ones still waiting. */
@@ -89,6 +107,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Back skipped: it would leave the app before the mission is finished");
             return;
         }
+        logAct(action == GLOBAL_ACTION_BACK ? "BACK" : action == GLOBAL_ACTION_HOME ? "HOME" : action == GLOBAL_ACTION_RECENTS ? "RECENTS" : "nav" + action);
         performGlobalAction(action);
     }
 
@@ -198,14 +217,38 @@ public class EmailAccessibilityService extends AccessibilityService {
         return n.isEditable() || String.valueOf(n.getClassName()).contains("EditText");
     }
 
+    private static final java.util.HashMap<String, String> NORM_LABELS = new java.util.HashMap<>();
+
+    /** v3.14: same result as the old regex version (nbsp / zero-width -> space, curly ' -> ', whitespace runs -> one space, trim, lower case), but without
+     *  regex: it runs hundreds of times per screen scan and was the main CPU cost of every tick. */
     private static String norm(CharSequence c) {
         if (c == null) return "";
-        return c.toString().replace('\u00a0', ' ').replace('\u200b', ' ').replace('\u2019', '\'')
-                .replaceAll("\\s+", " ").trim().toLowerCase();
+        final int n = c.length();
+        StringBuilder sb = new StringBuilder(n);
+        boolean sp = true;                                              // true at the start: leading blanks are dropped (= trim)
+        for (int i = 0; i < n; i++) {
+            char ch = c.charAt(i);
+            if (ch == '\u00a0' || ch == '\u200b') ch = ' ';
+            else if (ch == '\u2019') ch = '\'';
+            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\u000B' || ch == '\f' || ch == '\r') {
+                if (!sp) { sb.append(' '); sp = true; }
+            } else { sb.append(Character.toLowerCase(ch)); sp = false; }
+        }
+        int len = sb.length();
+        if (len > 0 && sb.charAt(len - 1) == ' ') sb.setLength(len - 1);
+        return sb.toString();
+    }
+
+    private static String normLabel(String label) {
+        synchronized (NORM_LABELS) {
+            String v = NORM_LABELS.get(label);
+            if (v == null) { v = norm(label); if (NORM_LABELS.size() < 500) NORM_LABELS.put(label, v); }
+            return v;
+        }
     }
 
     private static boolean labelIs(AccessibilityNodeInfo n, String label, boolean exact) {
-        String l = norm(label);
+        String l = normLabel(label);
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
             String t = norm(c);
             if (t.isEmpty()) continue;
@@ -341,6 +384,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void tapAt(float x, float y) {
         y = safeY(y);
+        logAct("tap " + Math.round(x) + "," + Math.round(y));
         toast("TAP at " + posTxt(x, y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
@@ -1123,9 +1167,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (home && !launcherInFront()) home = false;                                  // v3.13: the launcher must really be the top window (not just the first node of the active window)
         if (home && (profileBusy || bindDialogSeenRecently() || realAppWindowVisible())) home = false;   // v3.12: Bind running or a real app screen (Mako / dialog / keyboard) is up = the app was NOT left
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
-        if (leaveSince == 0) { leaveSince = now; return false; }
+        if (leaveSince == 0) { leaveSince = now; toast("UNKNOWN SCREEN - the app was left. Last actions:\n" + actLogText()); return false; }
         final boolean ag = afterGenderWindow();
-        if (now - leaveSince < (ag ? 3000L : 4000L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
+        if (now - leaveSince < (ag ? 1200L : 2000L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
         toast("The app was left before the mission was finished - opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
         OverlayService.reopenAfterLeave();
@@ -3018,6 +3062,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         }
         // NEVER touch the phone's own navigation bar: a tap there (Back / Home button) throws the app out of the home screen.
         y = Math.min(y, navBarTop(H) - H * 0.012f);
+        logAct("profile tap " + Math.round(x) + "," + Math.round(y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(

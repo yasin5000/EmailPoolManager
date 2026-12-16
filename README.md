@@ -779,3 +779,8 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 
 ## v3.14 (the app is never closed after Google sign-in, even when Home is not recognised)
 If the app's Home page was not recognised by its texts (Tigo / Niko), `pastLogin` stayed false, so the "Stuck for 10 min" watchdog, the Google-error retry and the attempt-failed retry still CLOSED the app (Recents / Force stop) on the Home page. Now, after "I agree" / "Google services", a page with the app's bottom tab bar counts as signed in (toast "App home page detected"), which switches on every "never close / never Back before the code is bound" guard.
+
+## v3.15 (faster + "why was the app left" report)
+* **Speed**: `norm()` (used by every label check, hundreds of times per screen scan) no longer uses regex; results are identical (checked on 200 000 random strings) and the label text is cached. Ticks are noticeably shorter at the same safety gates.
+* "App left" re-entry wait is 1.2 s (after Gender) / 2 s (v3.13/3.14: 3 s / 4 s), still window based.
+* **Diagnostic**: when the app is thrown out, a toast "UNKNOWN SCREEN - the app was left. Last actions:" lists the last 6 Back / Home / Recents / tap actions with the method (and line) that asked for them.
