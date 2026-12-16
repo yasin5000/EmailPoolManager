@@ -804,3 +804,13 @@ The admin Global load / save used the normal 15 s read timeout; Apps Script can 
     (re-opening the clone through its icon, the Recents / Force stop close) are allowed.
 * If the app still leaves after Birthday, the toast "NAV ... pressed by method:line" / "UNKNOWN SCREEN - the app was left. Last actions" (v3.15 / v3.17) now names the real trigger.
 * versionCode 170 / 3.18.
+
+## v3.19 (Tigo / Niko: app thrown out while the Birthday is set and right after, on Home)
+* **Cause = speed, not position.** At the fixed full speed (10000) every wait was ~4 ms, a tap 20 ms, a swipe 40 ms and the screen scan ran ~25x / s. The Birthday handler's
+  "busy" gate used `msSafe()` = only 350 ms, but one wheel drag takes 510-990 ms: the next drag (which cancels the one still running), the wheel read (mid-scroll, so the
+  direction was flipped wrongly) and the Confirm arrow were fired while the finger was still moving. Confirm was also re-pressed every 350 ms (node click, touch, 3 position taps),
+  plus the screenshot (picture) tap at the same time - the 2nd / 3rd press landed on the next screen (Home) and the blind Home / profile tap started right after it.
+* Fix: the Birthday busy gate is now REAL time (drag length + 750 ms); Confirm is re-pressed at most every 1.8 s; the picture tap never runs while the readable handler works the
+  Birthday screen; every Confirm press also holds back the picture tap and the blind Home tap for 4 s.
+* Floors that speed can no longer go under: tap 60 ms (was 20), swipe 220 ms (was 40, a fling), poll 60 ms (was 8), `msSafe` 600 ms (was 350), screen-check throttle 150 ms (was 40).
+* versionCode 171 / 3.19.

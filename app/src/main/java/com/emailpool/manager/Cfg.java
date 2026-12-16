@@ -77,9 +77,9 @@ final class Cfg {
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(500f * 100f / s, 8f, 2000f);
-            case "tap_ms":       return clamp(72f * 100f / s, 20f, 300f);
-            case "swipe_ms":     return clamp(300f * 100f / s, 40f, 1200f);
+            case "poll_ms":      return clamp(500f * 100f / s, 60f, 2000f);   // v3.19: floor 60 (was 8)
+            case "tap_ms":       return clamp(72f * 100f / s, 60f, 300f);    // v3.19: floor 60 ms (was 20 ms: too short a touch, ignored / double-fired by the app)
+            case "swipe_ms":     return clamp(300f * 100f / s, 220f, 1200f); // v3.19: floor 220 ms (was 40 ms = a fling that the phone can read as a system gesture)
             case "hold_ms":      return clamp(550f * 100f / s, 100f, 2000f);
             case "drag_ms":      return clamp(650f * 100f / s, 125f, 2500f);
             case "repeat_s":     return clamp(5f * 100f / s, 0f, 30f);
@@ -131,7 +131,7 @@ final class Cfg {
      *  but never shorter than 350 ms (or the base itself when that is smaller) - the screen needs that long to react, otherwise one tap becomes two and the app is left / a wrong app opens. */
     static long msSafe(long base) {
         if (base <= 0) return base;
-        return Math.max(ms(base), Math.min(base, 350L));
+        return Math.max(ms(base), Math.min(base, 600L));   // v3.19: 600 (was 350)
     }
 
     /** A wait for a screen / list that is still LOADING or rendering: speed may shorten it, but never below half of the base time. */

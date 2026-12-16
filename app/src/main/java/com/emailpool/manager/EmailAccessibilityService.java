@@ -1123,7 +1123,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (inCheck || now - lastGenderCheck < Math.max(40L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
+        if (inCheck || now - lastGenderCheck < Math.max(150L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
         inCheck = true;
         try { runScreenChecks(now); }
         catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
@@ -1309,7 +1309,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!(band && pill)) return;                                            // not the Birthday screen (the Gender screen has the pill but no grey band)
         final float cx = (minX + maxX) / 2f, cy = (y1 + y2) / 2f;
         final long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastPicTap < 1400L) return;
+        if (now - lastPicTap < 2500L) return;
+        if (now - lastBirthdayHandled < 3000L || now < birthdayBusyUntil) return;   // v3.19: the readable handler is working this screen: no 2nd finger
         lastPicTap = now;
         final int k = picTaps++;
         final float jx = cx + ((k % 3) - 1) * w * 0.03f, jy = cy + (((k / 3) % 3) - 1) * h * 0.008f;     // each try a little different, still inside the pill
@@ -3118,7 +3119,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ------------------------------------------------------------------ Birthday screen (Tigo / Niko): Year / Month / Day wheels -> 2000-01-01 -> Confirm
 
     private static final int BDAY_YEAR = 2000, BDAY_MONTH = 1, BDAY_DAY = 1;
-    private long birthdayBusyUntil, birthdayConfirmAt;
+    private long birthdayBusyUntil, birthdayConfirmAt, lastBirthdayHandled;
     private int birthdayDir = 1;            // 1: a finger drag DOWN lowers the value, -1: it raises it (found out by looking at the result)
     private int birthdayLast = Integer.MIN_VALUE, birthdayStuck, birthdayBlind, birthdayConfirmTry, birthdayDrags;
     private String birthdayLastCol = "";
@@ -3169,7 +3170,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         long dur = 450 + (long) (Math.abs(rows) * 60);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 strokeOf(p, 0, dur)).build(), null, null);
-        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.msSafe(dur + 900);
+        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + dur + 750L;     // v3.19: REAL time (drag length + wheel settle). msSafe() shrank it to 350 ms = the next drag / Confirm started while the finger was still moving
     }
 
     /** True while the Birthday screen is on: sets Year 2000, Month 01, Day 01 (whatever the wheels show first), then presses Confirm. */
@@ -3178,6 +3179,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDrags = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
         pastLogin = true;                                                      // Birthday screen = signed in
+        lastBirthdayHandled = now;
         if (now < birthdayBusyUntil) return true;
         android.util.DisplayMetrics dm = realDm();
         String[] names = {"Year", "Month", "Day"};
@@ -3223,8 +3225,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             return true;
         }
         if (!allOk && birthdayDrags < 20) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
-        if (now - birthdayConfirmAt < Cfg.msSafe(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
+        if (now - birthdayConfirmAt < 1800L) return true;                               // v3.19: real 1.8 s (was 350 ms at full speed): the app needs time to leave the Birthday screen, a 2nd / 3rd press hits the NEXT screen                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
+        lastPicTap = now;                                                    // v3.19: the picture tap and the blind Home tap wait after every Confirm press
         AccessibilityNodeInfo btn = null;
         for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
         if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser()) { btn = n; break; }
