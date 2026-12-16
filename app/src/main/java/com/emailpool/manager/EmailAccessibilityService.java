@@ -1052,6 +1052,12 @@ public class EmailAccessibilityService extends AccessibilityService {
             boolean homeNow = false;
             homeNow = homeVisible(wn);
             if (homeNow || isProfileScreen(wn)) pastLogin = true;
+            // v3.14: Tigo / Niko Home that the label check does not recognise: after Google's "I agree" / "Google services" a screen with the app's bottom tab bar
+            // (3+ icons spread over the bottom) in front of the app = signed in. Without this pastLogin stayed false and the 10-min watchdog / error retries CLOSED the app.
+            if (!pastLogin && (agreedOnce || servicesTry > 0) && tabBarVisible(wn) && !launcherInFront() && !cloneOwnScreen(wn)) {
+                pastLogin = true;
+                toast("App home page detected (tab bar) - the app stays open until the mission is finished");
+            }
         }
         if (pastLogin && (bindFieldVisible(wn) || !byLabel(wn, "Cannot be bound", false).isEmpty())) bindDialogAt = now;
         if (pastLogin && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
@@ -2357,6 +2363,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             cnt++; minX = Math.min(minX, r.centerX()); maxX = Math.max(maxX, r.centerX());
         }
         return cnt >= 3 && minX < dm.widthPixels * 0.35f && maxX > dm.widthPixels * 0.65f;
+    }
+
+    /** The clone app's OWN screens (Multiple App list / Clone buttons): never the target app's pages. */
+    private boolean cloneOwnScreen(java.util.List<AccessibilityNodeInfo> all) {
+        String cp = cloneAppPkg;
+        return cp != null && cp.equals(activePkg())
+                && (!byLabel(all, "Multiple", false).isEmpty() || !byLabel(all, "Clone", false).isEmpty() || !byLabel(all, "Add App", false).isEmpty());
     }
 
     /** The home screen of the app: Mako ("Start Random Call"), Tigo ("Start" + "Free"), Niko ("Start" with a camera icon). The Start button must be in the
