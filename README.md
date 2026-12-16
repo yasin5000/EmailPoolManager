@@ -791,3 +791,16 @@ The admin Global load / save used the normal 15 s read timeout; Apps Script can 
 ## v3.17 (Tigo: app thrown out right after the birthday)
 * Birthday wheel drags are now clamped so they END inside the app (before, up to 9 rows x row height could end past the screen edge / over the navigation bar). 20 drags allowed instead of 12.
 * **Live toasts of every action**: every tap and swipe ("TAP at x,y px = a% , b%", "SWIPE from .. TO .. (ms)") and every Back / Home / Recents press ("NAV BACK pressed by method:line"). They are sent from one place (dispatchG / doNav), so nothing is missed (wheel drags, profile taps, position taps used to be silent). They follow the "Tap position messages" switch in Settings.
+
+## v3.18 (clone attempt no longer "fails" while the list loads; app can never be left before the mission ends)
+* **Cause 1 - "Attempt failed - closing the app and trying again (1/4)" ~10 s after PLAY**: the clone steps (Multiple App: + screen, search, tick the app, Clone Apps,
+  wait for the new clone) ended the attempt after a number of TICKS (`tries > 30`, `rescans > 25` ...). At high speed a tick is only a few ms of waiting + one screen scan, so 30 ticks
+  were ~10 s of real time - while Multiple App was still loading its list after typing "tigo" (spinner) or still creating the clone. The attempt was then declared failed and the app was closed.
+  Now those failures are only allowed after **100 s of real time** in the clone loop (`CLONE_MIN_FAIL_MS`); the 150 s overall deadline is unchanged.
+* **Cause 2 - SMS / other app opened after the Birthday step**: once the target app was left (for whatever reason), the automatic taps (Bind walk-back "Home tab" at 37.5 % across /
+  90 % down, blind profile taps, Birthday arrow taps) landed on the PHONE's launcher, i.e. on its dock icons (Messages, Camera, Chrome).
+  * `dispatchG` now DROPS every tap / swipe while a signed-in mission is unfinished and the launcher / Recents is the top window (toast "Tap BLOCKED ..."). The same clone is re-opened by `guardLeftApp`.
+  * `doNav` now also refuses **Home** and **Recents** while signed in, the mission is not finished and the app is in front (it already refused Back). The only legit exceptions
+    (re-opening the clone through its icon, the Recents / Force stop close) are allowed.
+* If the app still leaves after Birthday, the toast "NAV ... pressed by method:line" / "UNKNOWN SCREEN - the app was left. Last actions" (v3.15 / v3.17) now names the real trigger.
+* versionCode 170 / 3.18.

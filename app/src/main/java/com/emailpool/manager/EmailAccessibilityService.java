@@ -27,6 +27,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Goes to the home screen, then looks for an icon/label with this text and taps it. */
     void openAppByLabel(final String label, final Done done) {
         final int token = ++findToken;
+        homeOkUntil = android.os.SystemClock.uptimeMillis() + 3000L;                // re-opening the clone through its icon: Home is allowed here
         nav(GLOBAL_ACTION_HOME);
         final int[] tries = {0};
         postS(new Runnable() {
@@ -102,7 +103,16 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** The real press. BACK is refused when it would throw the app out: the account is signed in (mission not finished) and the app is on its
      *  ROOT Home screen with no sheet / popup / Bind dialog in front (Back there = Android Home = app left before the code is bound). */
+    /** uptime ms until which a Home press is allowed even while signed in (the re-open of the same clone through the launcher icon). */
+    private volatile long homeOkUntil;
+
     private void doNav(int action) {
+        // v3.18: Home / Recents pressed while a signed-in account is on screen and the code is not bound yet = the app is thrown out. Refused.
+        if ((action == GLOBAL_ACTION_HOME || action == GLOBAL_ACTION_RECENTS) && pastLogin && !resetBusy && !inClose
+                && android.os.SystemClock.uptimeMillis() > homeOkUntil && !launcherInFront()) {
+            toast("Home / Recents skipped: the mission is not finished - the app stays open");
+            return;
+        }
         if (action == GLOBAL_ACTION_BACK && backWouldLeaveApp()) {
             toast("Back skipped: it would leave the app before the mission is finished");
             return;
@@ -369,8 +379,17 @@ public class EmailAccessibilityService extends AccessibilityService {
         } catch (Exception ignored) { }
     }
 
+    private long lastBlockToast;
     private boolean dispatchG(final android.accessibilityservice.GestureDescription g, final GestureResultCallback cb, final android.os.Handler h) {
         if (inClose && !closeGesture) return true;                           // a close is running: every other tap / swipe is dropped
+        // v3.18: signed in, mission not finished, and the phone's launcher / Recents is in front = the app was thrown out. A tap now would land on a launcher icon
+        // (dock: Messages, Camera, Chrome ...) and open ANOTHER app. Every gesture is dropped until the app is in front again (guardLeftApp opens the same clone).
+        if (!closeGesture && pastLogin && !resetBusy && !inClose && launcherInFront()) {
+            long tb = android.os.SystemClock.uptimeMillis();
+            if (tb - lastBlockToast > 4000L) { lastBlockToast = tb; toast("Tap BLOCKED: the app is not in front (phone Home / Recents). Opening the same clone again - nothing is tapped meanwhile"); }
+            if (cb != null) { try { final android.accessibilityservice.GestureDescription gg = g; (h != null ? h : new android.os.Handler(android.os.Looper.getMainLooper())).post(() -> cb.onCancelled(gg)); } catch (Exception ignored) { } }
+            return true;
+        }
         describeGesture(g);
         if (!gestureHitsTool(g)) {                                         // does not touch the STOP button: dispatch at once, the tool stays touchable
             return dispatchGesture(g, cb, h);
@@ -733,6 +752,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         cloneClickTry = 0; openWaitSince = 0; googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
+        loopStartAt = android.os.SystemClock.uptimeMillis();
         postS(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
@@ -758,6 +778,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
         }, 2500);
     }
+
+    /** v3.18: tick counters (tries / rescans) used to end a clone attempt after a few seconds at high speed (a tick can be only ~10 ms of waiting + one scan),
+     *  while Multiple App was still loading its app list after typing the name ("tigo" + spinner) or still creating the clone. Now such a failure is only allowed
+     *  when the clone loop has been running for CLONE_MIN_FAIL_MS of REAL time. The 150 s deadline stays as the final limit. */
+    private static final long CLONE_MIN_FAIL_MS = 100_000L;
+    private long loopStartAt;
+    private boolean failTooEarly() { return android.os.SystemClock.uptimeMillis() - loopStartAt < CLONE_MIN_FAIL_MS; }
 
     private long awaySince;
     private int relaunches;
@@ -871,7 +898,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             case 1:                                             // wait for the add-apps screen, type the name
                 if (!onSearch) {
-                    if (++tries > 5) { tries = 0; if (plusTaps >= (masterMode ? 8 : 3)) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
+                    if (++tries > 5) { tries = 0; if (plusTaps >= (masterMode ? 8 : 3) && !failTooEarly()) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
                     return false;
                 }
                 if (masterMode) {                                // Clone Master: tap the magnifier, then type the name into the search box
@@ -879,7 +906,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     for (AccessibilityNodeInfo n : all) if (isField(n)) { f = n; break; }
                     if (f == null) {
                         if (tries % 4 == 0) tapSearchIcon(all, cur);
-                        if (++tries > 24) { toast("Search box not found in Clone Master"); done.run(false); return true; }
+                        if (++tries > 24 && !failTooEarly()) { toast("Search box not found in Clone Master"); done.run(false); return true; }
                         return false;
                     }
                     Bundle a = new Bundle();
@@ -908,7 +935,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 }
                 if (hit.isEmpty()) {
                     if (tries >= 2 && hasScrollable(all) && scrollListTick(all)) { scrollUp = !scrollUp; resetListScroll(); }   // not on screen: look further down, then back up
-                    if (++tries > 30) { toast(label + " not found in the list"); done.run(false); return true; }
+                    if (++tries > 30 && !failTooEarly()) { toast(label + " not found in the list"); done.run(false); return true; }
                     return false;
                 }
                 scrollUp = false; resetListScroll();
@@ -929,7 +956,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (b.isEmpty()) {
                         if (!masterAddScreen(all, cur)) { tries = 0; step = 4; return false; }   // left the add screen: the clone is being made
                         if (tries % 5 == 4 && tries < 14) { java.util.List<AccessibilityNodeInfo> again = byLabel(all, label, true); again.removeIf(h -> !cur.equals(String.valueOf(h.getPackageName()))); if (!again.isEmpty()) { clickNode(again.get(0)); } }   // the tap did not register: tap the Mako row again
-                        if (++tries > 15) { toast("Clone button not found after ticking " + label + " | " + masterSig(all, cur)); done.run(false); return true; }
+                        if (++tries > 15 && !failTooEarly()) { toast("Clone button not found after ticking " + label + " | " + masterSig(all, cur)); done.run(false); return true; }
                         return false;
                     }
                 }
@@ -946,7 +973,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (reuseNo == 0) {                          // a NEW clone must appear first (existing clones are never reused)
                         boolean fresh = badge > maxBefore || (badge == 0 && maxBefore == 0 && !masterSig(all, cur).equals(beforeSig));
                         if (!fresh) {
-                            if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }
+                            if (++rescans > 25 && !failTooEarly()) { toast("New " + label + " clone not found"); done.run(false); return true; }
                             resetListScroll();
                             return false;
                         }
@@ -956,7 +983,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (icon == null && (reuseNo == 0 || badge == 0)) icon = masterLowestIcon(all, cur, label);   // number not exposed: newest = lowest
                     if (icon == null && reuseNo > 0 && badge > 0 && !scrollUp) { scrollUp = true; resetListScroll(); return false; }   // the wanted clone is above: scroll up to it
                     if (icon == null) {
-                        if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; }
+                        if (++rescans > 25 && !failTooEarly()) { toast(label + " clone not found"); done.run(false); return true; }
                         resetListScroll();
                         return false;
                     }
@@ -983,7 +1010,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                         int mx = maxCloneNumber(all, label);          // bottom reached and not seen: the newest clone is the one we made
                         int top = Integer.MIN_VALUE; android.graphics.Rect rr = new android.graphics.Rect();
                         for (AccessibilityNodeInfo c : cloneItems(all, label)) { if (cloneNumber(c) != mx) continue; c.getBoundsInScreen(rr); if (rr.top >= top) { top = rr.top; hit = c; } }
-                        if (hit == null) { if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
+                        if (hit == null) { if (++rescans > 25 && !failTooEarly()) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
                         reuseNo = mx; lastCloneNo = mx;
                     }
                     openCard(hit);
@@ -1005,7 +1032,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (!scrollListTick(all)) return false;
                     if (!scrollUp) { scrollUp = true; resetListScroll(); return false; }
                     scrollUp = false;
-                    if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }   // still being created: look again
+                    if (++rescans > 25 && !failTooEarly()) { toast("New " + label + " clone not found"); done.run(false); return true; }   // still being created: look again
                     resetListScroll();
                     return false;
                 }
