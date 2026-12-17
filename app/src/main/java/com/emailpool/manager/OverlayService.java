@@ -362,12 +362,18 @@ public class OverlayService extends Service {
      *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
     static void autoCopyMail() {
         final OverlayService s = instance;
+        autoBusyAt = SystemClock.uptimeMillis();
         if (s != null && !readyMode) s.main.post(() -> s.runAuto(false));
     }
+
+    /** v3.20: heartbeat of the mail / password fill chain (set at every step of it). The screen handler starts the chain again only when this is old = the chain died. */
+    static volatile long autoBusyAt;
+    static boolean autoChainAlive() { return SystemClock.uptimeMillis() - autoBusyAt < 1200L; }
 
     /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
     static void autoCopyPass() {
         final OverlayService s = instance;
+        autoBusyAt = SystemClock.uptimeMillis();
         if (s != null && !readyMode) s.main.post(() -> s.runAuto(true));
     }
 
@@ -631,6 +637,7 @@ public class OverlayService extends Service {
 
     /** Taps the box (once it exists) and goes on to PASTE as soon as it has focus - or after the max wait at the latest. All waits follow the ONE speed slider live. */
     private void autoFocusTry(final boolean pass, final long t0, boolean tapped) {
+        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
@@ -643,6 +650,7 @@ public class OverlayService extends Service {
 
     /** PASTE MAIL / PASTE PASS with verification: the moment the text is really in the box -> NEXT. If not, paste again. */
     private void autoPasteTry(final boolean pass, final int attempt) {
+        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;                    // STOP pressed: only then does it end
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         final String text = pass ? QueueStore.lastPassword : QueueStore.lastEmail;
@@ -658,6 +666,7 @@ public class OverlayService extends Service {
 
     /** Looks at the box every ~40 ms after a paste: text there -> NEXT at once. Only when it is still not there after the max wait, decide to paste again. */
     private void autoPasteWatch(final boolean pass, final int attempt, final boolean ok, final String text, final long t0) {
+        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService sv = EmailAccessibilityService.instance;
         if (sv == null) return;
@@ -681,6 +690,7 @@ public class OverlayService extends Service {
 
     /** After a verified paste: press NEXT at once, then watch; the moment the screen moves on we stop. Same screen after ~0.8 s = NEXT did nothing: press again. */
     private void autoNextTry(final boolean pass, final int attempt) {
+        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
@@ -692,6 +702,7 @@ public class OverlayService extends Service {
     }
 
     private void autoNextWatch(final boolean pass, final int attempt, final boolean pressed, final long t0) {
+        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;

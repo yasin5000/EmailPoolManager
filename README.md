@@ -804,3 +804,13 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 * The "box has focus?" check used the 60 ms scan cache (an old snapshot) and the paste wait was capped at 5 ms, so the first paste always went into a box that was not ready, was wiped, and the tool had to look, wait and paste again. Now: the focus is read LIVE, the first paste goes out the moment the cursor is in the box (up to 0.12 s wait at most), so the first paste lands.
 * After the node click the tool looks at the live node: the extra real tap (20 ms gesture + dispatch) is only sent when the box really did not take focus.
 * Paste watch loop every 10 ms (was 15 ms). Mail and password use the same code.
+
+## v3.20 (screen first, box fill never stalls)
+* SCREEN FIRST: the clone loop no longer walks its steps one after the other. At every tick it looks at the screen in front and acts on THAT: Google sign-in / password box in front -> handed over at once (all earlier steps skipped); Mako login in front -> "Google" is pressed at once (no waiting for steps 0-4). "Screen is already further on" now needs 2 looks (was 3).
+* The mail / password box is the FIRST thing every screen pass does (before I agree, Gender, reward ...).
+* Box detection is FAST: each app window is asked "is this text here?" (one call) instead of the tool walking the whole tree node by node every 60 ms. A "Work email" / "Email or phone" labelled text box also counts as the sign-in screen even when the title texts are not readable.
+* Box fill self-heals: the fill chain (tap box -> paste -> check -> NEXT) now sends a heartbeat; if the screen is still there 1.5 s after the start and the chain has died, it is started again. Before, a screen was marked "done" after the first start and a dropped step meant the box was never filled.
+
+## v3.20b (I agree fast)
+* "I agree" is looked for right after the mail / password box (before the full screen scan) and found by the window itself (no tree walk).
+* 1st try = node click at once: no floating-bubble drag, no hiding the tool, no waits. Only if the screen does not react the old careful way (bubble drag + hidden tool + real touch) follows, first after 0.6 s (was 1.2 s).
