@@ -814,3 +814,13 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 ## v3.20b (I agree fast)
 * "I agree" is looked for right after the mail / password box (before the full screen scan) and found by the window itself (no tree walk).
 * 1st try = node click at once: no floating-bubble drag, no hiding the tool, no waits. Only if the screen does not react the old careful way (bubble drag + hidden tool + real touch) follows, first after 0.6 s (was 1.2 s).
+
+## v3.20c (password box never gets the mail)
+* The password screen is recognised by ANY of "Show password" / "Forgot password" / "Enter your password" or a visible password-type box (was: both of the first two). A screen that showed only one was not recognised and the MAIL was pasted into the password box.
+* Safety: the mail chain stops at once when the password screen is in front (and the password chain when the sign-in screen is), before every paste / NEXT. The screen handler then starts the right chain.
+
+## v3.20d (wait for the box, bubble drag back, lighter scans)
+* Mail / password box: if the box is not on screen yet, the chain WAITS for it (looks every 30 ms, up to 10 s) instead of pasting into nothing and retrying slowly.
+* The other handlers' full screen scans no longer run while the box fill chain is alive (they starved the chain on the main thread = slow retries); the scan pass floor is 50 ms (was 20 ms). The chain heartbeat is cleared the moment the chain ends.
+* I agree: the fast node click is used only when nothing covers the button. When Mako's bubble / popup covers it, it is dragged away first (as before; the tool's slide-up wait is 260 ms, was 500 ms).
+* Sign-in screen: a plain text box inside a Google / Chrome / WebView window before sign-in also counts as the mail box when the labels cannot be read.

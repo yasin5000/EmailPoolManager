@@ -1042,7 +1042,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (inCheck || now - lastGenderCheck < Math.max(20L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
+        if (inCheck || now - lastGenderCheck < Math.max(50L, Cfg.ms(120L))) return;   // v3.20: 50 ms floor (was 20): the full scans must not starve the paste chain on the main thread                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
         inCheck = true;
         try { runScreenChecks(now); }
         catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
@@ -1057,6 +1057,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         handleSignIn();                                                           // v3.20: mail / password box FIRST (fast detection) - whatever else is on screen waits for the next pass
+        if (OverlayService.autoChainAlive()) return;                              // the box fill is running: the heavy full scans below would only slow its retries down
         final boolean agreeBusy = Cfg.on("t_agree") && handleAgree(now);                                   // v3.20: "I agree" right after the box, BEFORE the full screen scan below (fast path: node click at once)
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
         if (bdayHomeWaitUntil != 0 && (homeVisible(wn) || isProfileScreen(wn))) { bdayHomeWaitUntil = 0; bdayPresses = 0; }   // Home / profile is here: the wait is over
@@ -1317,7 +1318,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void handleFinish(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return;
-        boolean pass = !byLabel(all, "Show password", false).isEmpty() && !byLabel(all, "Forgot password", false).isEmpty();
+        boolean pass = passQuick();                                              // v3.20: same wider password-screen test as the box fill
         if (pass) { sawPass = true; clearSince = 0; return; }
         if (!sawPass) return;
         boolean busy = (!byLabel(all, "Forgot email", false).isEmpty() && !byLabel(all, "Create account", false).isEmpty())
@@ -2306,7 +2307,26 @@ public class EmailAccessibilityService extends AccessibilityService {
         return quickShown("Sign in with your work account", "Work email") || (quickShown("Forgot email") && quickShown("Create account"));
     }
 
-    private boolean passQuick() { return quickShown("Show password") && quickShown("Forgot password"); }
+    private long lastFullPass; private boolean lastFullPassRes;
+
+    /** Password screen: ANY of "Show password" / "Forgot password" / "Enter your password" is on screen (v3.20: was both of the first two, so a screen that shows only one
+     *  was not recognised and the MAIL was pasted into the password box), or a visible password-type box exists (full scan, at most every 150 ms). */
+    private boolean passQuick() {
+        if (quickShown("Show password", "Forgot password", "Enter your password")) return true;
+        long t = android.os.SystemClock.uptimeMillis();
+        if (t - lastFullPass < 150) return lastFullPassRes;
+        lastFullPass = t;
+        boolean r = false;
+        try { for (AccessibilityNodeInfo n : allWindowNodes()) if (isField(n) && n.isVisibleToUser() && n.isPassword()) { r = true; break; } } catch (Exception ignored) { }
+        lastFullPassRes = r;
+        return r;
+    }
+
+    /** true when the screen in front is NOT the one this paste chain is for (mail chain on the password screen, or password chain on the sign-in screen). */
+    boolean wrongScreenFor(boolean pass) {
+        boolean onPass = passQuick();
+        return pass ? (!onPass && signinNow()) : onPass;
+    }
 
     private long lastFullSignin; private boolean lastFullSigninRes;
 
@@ -2338,6 +2358,13 @@ public class EmailAccessibilityService extends AccessibilityService {
             String hint = "";
             try { CharSequence hc = n.getHintText(); hint = norm(hc); } catch (Throwable ignored) { }
             if (labelIs(n, "work email", false) || labelIs(n, "email or phone", false) || hint.contains("work email") || hint.contains("email or phone")) return true;
+        }
+        if (!pastLogin) {                                                          // labels unreadable: a plain text box inside a Google / Chrome / WebView window, before the account is signed in = the mail box
+            for (AccessibilityNodeInfo n : all) {
+                if (!isField(n) || !n.isVisibleToUser() || n.isPassword()) continue;
+                String pk = String.valueOf(n.getPackageName()).toLowerCase();
+                if (pk.contains("google") || pk.contains("gms") || pk.contains("chrome") || pk.contains("webview")) return true;
+            }
         }
         return false;
     }
@@ -3627,7 +3654,9 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
         if (agreeTaps > 0 && now - agreeLastTap < (agreeTaps == 1 ? 600 : 1200)) return true;   // v3.20: 2nd try after 0.6 s (was 1.2 s)                 // v3.18: re-tap after 1.2 s (was 2 s) if the screen did not react                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
         if (now < agreeBusyUntil) return true;
-        if (agreeTaps == 0) {                                                        // v3.20: 1st try = node click RIGHT NOW (no bubble drag, no hiding the tool, no waits)
+        final android.graphics.Rect ar = new android.graphics.Rect();
+        agree.get(0).getBoundsInScreen(ar);
+        if (agreeTaps == 0 && (!Cfg.on("t_drag") || findBlocker(ar) == null)) {      // v3.20: nothing (Mako bubble / popup) covers the button: node click RIGHT NOW. If something covers it, the drag-away below runs first, as before.
             agreeTaps++;
             agreeLastTap = now;
             agreeBusyUntil = now + 350L;
@@ -3635,9 +3664,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Tapped I agree (fast)");
             return true;
         }
-        final android.graphics.Rect ar = new android.graphics.Rect();
-        agree.get(0).getBoundsInScreen(ar);
-        final long wait = OverlayService.dragToTop() ? 500 : 0;
+        final long wait = OverlayService.dragToTop() ? 260 : 0;                      // v3.20: our tool slides up in ~240 ms (was a fixed 500 ms wait)
         agreeBusyUntil = now + Cfg.msSafe(wait + 2300);                                   // one sequence at a time
         final int tryNo = agreeTaps++;
         agreeLastTap = now;
