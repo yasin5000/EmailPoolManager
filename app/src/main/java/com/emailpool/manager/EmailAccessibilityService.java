@@ -108,6 +108,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private boolean backWouldLeaveApp() {
         try {
+            if (bdayHomeWaitUntil != 0 && android.os.SystemClock.uptimeMillis() < bdayHomeWaitUntil && !resetBusy && !inClose) return true;   // v3.14: waiting for Home after Birthday: NO Back
             if (afterGenderWindow() && !resetBusy && !inClose) {                       // screen unreadable / loading counts as "root page" too: no Back
                 java.util.List<AccessibilityNodeInfo> g = allWindowNodes();
                 boolean sheetG = g.size() >= 3 && (strayVisible(g) || bindFieldVisible(g) || filterSheetOpen(g) || shown(g, "Cannot be bound") || shown(g, "Sensitive Content"));
@@ -1048,6 +1049,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
+        if (bdayHomeWaitUntil != 0 && (homeVisible(wn) || isProfileScreen(wn))) { bdayHomeWaitUntil = 0; bdayPresses = 0; }   // Home / profile is here: the wait is over
         if (!pastLogin) {                                                           // Mako home / profile on screen = signed in: from now on the app is NEVER closed before the code is bound
             boolean homeNow = false;
             homeNow = homeVisible(wn);
@@ -1088,6 +1090,23 @@ public class EmailAccessibilityService extends AccessibilityService {
         return false;
     }
 
+    /** v3.15: true when the TOP application window belongs to the app (not the launcher / Recents), even if it is a splash or loading screen that gives no readable nodes.
+     *  The "active window" can be the launcher for a moment while Tigo loads its Home after Birthday, which used to look like "app thrown out" and closed the app. */
+    private boolean appWindowOnTop() {
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws == null) return false;
+            for (android.view.accessibility.AccessibilityWindowInfo w : ws) {                  // top-most first
+                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                AccessibilityNodeInfo r = w.getRoot();
+                String pk = r == null ? "" : String.valueOf(r.getPackageName());
+                if (pk.equals(getPackageName())) continue;                                      // our own tool
+                return pk.isEmpty() || !isRecentsPkg(pk);
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
     private long leaveSince, lastLeaveReopen;
     private int leaveReopens;
 
@@ -1096,11 +1115,12 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean guardLeftApp(long now) {
         String ap = activePkg();
         boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
-        if (home && (profileBusy || bindDialogSeenRecently() || realAppWindowVisible())) home = false;   // v3.12: Bind running or a real app screen (Mako / dialog / keyboard) is up = the app was NOT left
+        if (home && (profileBusy || bindDialogSeenRecently() || realAppWindowVisible() || appWindowOnTop())) home = false;   // v3.15: a loading / splash screen with no readable nodes is NOT "the app was left"   // v3.12: Bind running or a real app screen (Mako / dialog / keyboard) is up = the app was NOT left
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
         if (leaveSince == 0) { leaveSince = now; return false; }
         final boolean ag = afterGenderWindow();
-        if (now - leaveSince < (ag ? 600L : 1500L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
+        final boolean bw = bdayHomeWaitUntil != 0 && now < bdayHomeWaitUntil;     // v3.14: just after Birthday -> Confirm: give the app time to show Home
+        if (now - leaveSince < (bw ? 8000L : ag ? 600L : 1500L) || now - lastLeaveReopen < (bw ? 15_000L : ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
         toast("The app was left before the mission was finished - closing it in Recents and opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
         OverlayService.reopenAfterLeave();
@@ -1118,7 +1138,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!pastLogin || profileBusy || profileScrolled || !Cfg.on("t_profile")) return;
         if (now - unclaimedSince < 4000L) return;                                   // give the normal handlers 4 s first
         if (now - lastPicTap < 4000L) return;                                       // the Birthday arrow was just pressed: wait for the next screen
-        if (progressScreenVisible()) return;
+        if (progressScreenVisible() && !(bdayHomeWaitUntil != 0 && now < bdayHomeWaitUntil && now - bdayConfirmedAt > 4000L)) return;   // stale Birthday / Gender nodes must not block the profile tap
         if (now - lastBlindTap < Cfg.msSafe(1300L)) return;
         lastBlindTap = now;
         toast("Home not readable - tapping the profile icon by position (blind try " + (blindTries + 1) + ")");
@@ -1281,6 +1301,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
         rewardSeen = false; rewardTry = 0; popupGoneAt = 0; strayBacks = 0; alreadyBoundAt = 0; confirmMiss = 0;
         genderMaleTaps = 0; genderBlind = 0; genderTry = 0; servicesTry = 0; servicesBlind = 0;
+        bdayConfirmedAt = 0; bdayHomeWaitUntil = 0; bdayPresses = 0; bdayProfileTries = 0; bdayDoneThisAccount = false;
     }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
@@ -2360,6 +2381,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (startFree) return true;
         for (AccessibilityNodeInfo n : byLabel(all, "Free", true)) if (n.isVisibleToUser()) return true;
         if (tabBarVisible(all)) return true;
+        if ("Tigo".equalsIgnoreCase(Cfg.targetApp()) && bdayDoneThisAccount) return true;   // v3.14: Tigo after Birthday -> Confirm: "Start" in the lower part is enough (Free / tab bar are not always readable)
         return "Niko".equalsIgnoreCase(Cfg.targetApp());                       // Niko: "Start" alone
     }
 
@@ -2995,6 +3017,11 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private static final int BDAY_YEAR = 2000, BDAY_MONTH = 1, BDAY_DAY = 1;
     private long birthdayBusyUntil, birthdayConfirmAt;
+    // v3.14: after Birthday -> Confirm the tool WAITS for Home (real time, never leaves the app), then taps the profile icon
+    private long bdayConfirmedAt, bdayHomeWaitUntil, bdayLastProfile, bdayWaitToast;
+    private int bdayPresses, bdayProfileTries;
+    private boolean bdayDoneThisAccount;                      // Birthday was confirmed for this account: Tigo Home may be recognised by its Start button alone
+    private static final long BDAY_HOME_WAIT_MS = 10_000L;    // real time without pressing Confirm again
     private int birthdayDir = 1;            // 1: a finger drag DOWN lowers the value, -1: it raises it (found out by looking at the result)
     private int birthdayLast = Integer.MIN_VALUE, birthdayStuck, birthdayBlind, birthdayConfirmTry, birthdayDrags;
     private String birthdayLastCol = "";
@@ -3048,7 +3075,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean handleBirthday(long now) {
         java.util.List<AccessibilityNodeInfo> all = allWindowNodes();
         if (all.size() < 3) return false;
-        if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDrags = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
+        if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDrags = 0; birthdayDir = 1; birthdayLastCol = ""; bdayPresses = 0; bdayProfileTries = 0; return false; }
         pastLogin = true;                                                      // Birthday screen = signed in
         if (now < birthdayBusyUntil) return true;
         android.util.DisplayMetrics dm = realDm();
@@ -3095,10 +3122,28 @@ public class EmailAccessibilityService extends AccessibilityService {
             return true;
         }
         if (!allOk && birthdayDrags < 12) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
-        if (now - birthdayConfirmAt < Cfg.msSafe(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
+        if (bdayPresses >= 2) {                                                          // Confirm pressed twice with the right date: stop hammering it, WAIT for Home
+            final long waited = now - bdayConfirmedAt;                                   // real time (never shortened by the speed)
+            if (waited < BDAY_HOME_WAIT_MS) {
+                if (waited > 2500L && now - bdayLastProfile > 2500L && bdayProfileTries < 6 && Cfg.on("t_profile")) {
+                    bdayLastProfile = now; profileTapAt = now;                           // Home gives no readable texts: tap the profile icon by position, a new spot each try
+                    toast("Birthday confirmed - Home not readable, tapping the profile icon (try " + (bdayProfileTries + 1) + ")");
+                    tapProfile(all, bdayProfileTries++);
+                } else if (now - bdayWaitToast > 4000L) {
+                    bdayWaitToast = now;
+                    toast("Birthday confirmed - waiting for the Home screen");
+                }
+                return true;
+            }
+            bdayPresses = 0; bdayProfileTries = 0;                                       // 10 s and the Birthday screen is still there: press Confirm again
+        }
+        if (now - birthdayConfirmAt < Math.max(Cfg.msSafe(900L), 1400L)) return true;   // real-time gap: at a very high speed Confirm used to be hit every 0.35 s                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
         AccessibilityNodeInfo btn = null;
-        for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
+        {   // the Birthday Confirm is the LOWEST one (the Gender page keeps a stale Confirm higher up)
+            int low = -1; android.graphics.Rect cr = new android.graphics.Rect();
+            for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) { if (!n.isVisibleToUser()) continue; n.getBoundsInScreen(cr); if (cr.centerY() > low) { low = cr.centerY(); btn = n; } }
+        }
         if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser()) { btn = n; break; }
         if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Next", true)) if (n.isVisibleToUser()) { btn = n; break; }
         if (btn == null) {                                                     // Niko: icon-only arrow button -> the lowest wide node under the wheels (clickable ones first)
@@ -3117,6 +3162,11 @@ public class EmailAccessibilityService extends AccessibilityService {
         // Press, a different way every time until the screen is gone: node click, REAL tap on the node centre, then real taps by position
         // (the arrow button of Niko: centre of the screen, ~84.8 % down, i.e. a bit above the phone's navigation bar).
         final int t = birthdayConfirmTry++;
+        bdayConfirmedAt = now; bdayPresses++; bdayDoneThisAccount = true; bdayHomeWaitUntil = now + 45_000L;
+        if (btn == null && "Tigo".equalsIgnoreCase(Cfg.targetApp())) {                   // Tigo has no arrow button: no Confirm = the page is gone -> no blind tap, wait for Home
+            toast("Birthday: Confirm button gone - waiting for the Home screen");
+            return true;
+        }
         final boolean labelBtn = btn != null && (labelIs(btn, "Confirm", true) || labelIs(btn, "Continue", true) || labelIs(btn, "Next", true));
         // Same way as the Gender arrow (which works): try 0 node click, 1 real tap on the node centre, 2 / 3 real taps by position, then round again.
         final int m = t % 4;

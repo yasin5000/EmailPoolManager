@@ -775,3 +775,14 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 ## v3.13 (2x speed, waiting times unchanged)
 * Global speed 2x (FULL_SPEED 10000 -> 20000): every action wait (postS steps, screen-check throttle, poll tick) is half as long; floors lowered (wait 4->2 ms, poll 8->4 ms, screen-check throttle 40->20 ms, same-tick scan cache 100->60 ms).
 * NOT changed: loading waits (msLoad, never below half of base), tap-repeat gates (msSafe, min 350 ms), Back/Home/Recents spacing, sign-in / Google / Bind real-time clocks, and the Mail / Password / Bind PASTE steps (own PASTE_SPEED, still 10000).
+
+## v3.14 (Tigo: Birthday -> Confirm -> wait for Home -> profile icon)
+* After **Confirm** on the Birthday screen the tool now WAITS for the Home screen (real time, not shortened by the speed). While it waits there is no Back, and the "app was left" re-open needs 8 s (was 0.6 s) instead of firing at once.
+* Confirm is no longer hit every 0.35 s at high speed: at least 1.4 s (real time) between presses, and after 2 presses with the right date it stops pressing for 10 s and waits for Home (then presses again if the Birthday screen is really still there).
+* The Birthday Confirm is the LOWEST visible "Confirm" (the stale Gender page also has one). Tigo has no arrow button, so when no Confirm is found there is NO blind tap by position any more (that tap could land on the Home screen).
+* Tigo Home is recognised by its "Start" button alone once Birthday was confirmed (the "Free" label / tab bar are not always readable), so the profile icon is tapped at once.
+* If Home is still not readable 2.5 s after Confirm, the profile icon is tapped by position (up to 6 spots, 2.5 s apart); stale Birthday / Gender nodes no longer block that blind tap.
+
+## v3.15 (Tigo: Home loading after Birthday no longer closes the app)
+* "The app was left" (launcher in front -> close in Recents + reopen) is no longer concluded while the TOP application window still belongs to the app. While Tigo loads its Home after Birthday the active window can be the launcher for a moment and the loading screen gives no readable texts; that used to look like "app thrown out" and the app was closed. Now the tool only reopens when the launcher itself is the top window.
+* Speed: the global speed (FULL_SPEED 20000) already applies to Tigo, Niko and Mako alike. The only per-app gap is the profile-icon retry (Tigo 0.9 s, Mako / Niko 0.55 s), which is left as it is.
