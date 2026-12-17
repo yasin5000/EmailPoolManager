@@ -110,12 +110,12 @@ public class EmailAccessibilityService extends AccessibilityService {
         // v3.18: Home / Recents pressed while a signed-in account is on screen and the code is not bound yet = the app is thrown out. Refused.
         // v3.20: from the moment the Gender screen is seen until the mission ends, Home / Recents / Back are refused EVEN IF a reset / close flag is set
         // (a late error / retry / close callback must never take the app away right after Male is picked).
-        if ((action == GLOBAL_ACTION_HOME || action == GLOBAL_ACTION_RECENTS) && pastLogin && (genderLocked() || (!resetBusy && !inClose))
+        if ((action == GLOBAL_ACTION_HOME || action == GLOBAL_ACTION_RECENTS) && (pastLogin || googlePassed()) && (genderLocked() || (!resetBusy && !inClose))
                 && android.os.SystemClock.uptimeMillis() > homeOkUntil && !launcherInFront()) {
             toast("Home / Recents skipped: the mission is not finished - the app stays open");
             return;
         }
-        if (action == GLOBAL_ACTION_BACK && backWouldLeaveApp()) {
+        if (action == GLOBAL_ACTION_BACK && (backWouldLeaveApp() || (googlePassed() && !pastLogin && genderLocked() && !googleErrorVisible(allWindowNodes())))) {
             toast("Back skipped: it would leave the app before the mission is finished");
             return;
         }
@@ -135,8 +135,14 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** v3.20: the Gender screen was seen and the mission is not finished (resetAuto() clears pastLogin and lastGenderSeenAt): the app must stay open. */
     private boolean genderLocked() {
-        return pastLogin && lastGenderSeenAt != 0 && OverlayService.running && OverlayService.autoOn;
+        if (!(OverlayService.running && OverlayService.autoOn)) return false;
+        return googlePassed() || (pastLogin && lastGenderSeenAt != 0);
     }
+
+    /** v3.20: Google's password step is over (I agree / Google services seen, or the sign-in was counted as finished) but Gender / Home is not reached yet.
+     *  The screens in between are slow loading screens: the app is NEVER left now, the tool just waits for the next screen. */
+    private volatile boolean googleDone;
+    boolean googlePassed() { return agreedOnce || servicesTry > 0 || googleDone; }
 
     /** uptime ms when the Bind dialog / its code box was last seen on screen. */
     private volatile long bindDialogAt;
@@ -752,7 +758,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
-        pastLogin = false; Cfg.afterGender = false; lastGenderSeenAt = 0; bindRetryToken++; agreedOnce = false; forceStopNext = false;
+        pastLogin = false; Cfg.afterGender = false; lastGenderSeenAt = 0; googleDone = false; servicesTry = 0; bindRetryToken++; agreedOnce = false; forceStopNext = false;
         awaySince = 0; relaunches = 0;
         cloneClickTry = 0; openWaitSince = 0; googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
@@ -1161,7 +1167,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
         }
         if (pastLogin && (bindFieldVisible(wn) || !byLabel(wn, "Cannot be bound", false).isEmpty())) bindDialogAt = now;
-        if (pastLogin && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
+        if ((pastLogin || googlePassed()) && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
         final boolean agreeBusy = Cfg.on("t_agree") && handleAgree(now);                                   // "I agree" FIRST: tapped, checked, tapped again (another way) until the screen is gone
         if (!cloneLoopActive() && !pastLogin) handleMakoLoginIdle(now);                                    // Mako login in front and no clone step running (user skipped steps): tap Google from here
@@ -1409,7 +1415,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
         rewardSeen = false; rewardTry = 0; popupGoneAt = 0; strayBacks = 0; alreadyBoundAt = 0; confirmMiss = 0;
         genderMaleTaps = 0; genderBlind = 0; genderTry = 0; servicesTry = 0; servicesBlind = 0;
-        lastGenderSeenAt = 0; Cfg.afterGender = false;
+        lastGenderSeenAt = 0; Cfg.afterGender = false; googleDone = false; agreedOnce = false;
     }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
@@ -1431,6 +1437,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (clearSince == 0) clearSince = now;
         if (next || now - clearSince > FINISH_GRACE_MS) {
             sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;     // a sign-in worked: the error-retry budget is full again
+            googleDone = true;                                                  // v3.20: Google part finished - the app stays open from here
             OverlayService.finishStock();
             toast("Sign-in done - pair removed from the pool");
         }

@@ -825,3 +825,4 @@ The admin Global load / save used the normal 15 s read timeout; Apps Script can 
 * versionCode 172 / 3.20.
 * **Speed after Gender**: from the Gender screen until the mission ends / STOP, all waits use `Cfg.AFTER_GENDER_SPEED` (100 = normal base waits) instead of the fixed 10000. Change that constant to tune it.
 * Screen checking (`poll_ms`) always stays at full speed: a new screen is acted on at once; only the waits / gates between repeated actions are longer after Gender.
+* **Google done, before Gender (loading screens)**: once "I agree" / "Google services" was seen (or the sign-in was counted finished) `googlePassed()` is true: Home / Recents / Back, closing the app, the 10-min watchdog restart and the "attempt failed" close are all refused; the tool just waits for the next screen (loading, Gender, Home). A thrown-out app is re-opened (same clone).

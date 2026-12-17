@@ -451,7 +451,7 @@ public class OverlayService extends Service {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
-        if (a.pastLogin) {                               // signed in already: the app is NEVER closed
+        if (a.pastLogin || a.googlePassed()) {           // signed in already (or Google part done, loading): the app is NEVER closed
             a.errorResetFinished();
             Toast.makeText(this, "Signed in - not closing the app", Toast.LENGTH_SHORT).show();
             return;
@@ -572,11 +572,12 @@ public class OverlayService extends Service {
         main.removeCallbacks(watchdog);
         if (!repeatOn || nextPending || !playing) return;      // REPEAT off, already restarting, or STOP pressed
         EmailAccessibilityService a = EmailAccessibilityService.instance;
-        if (a != null && !a.pastLogin && a.lastCloneNo > 0) {  // not signed in after the long wait: close the app, open the SAME clone again
+        if (a != null && !a.pastLogin && !a.googlePassed() && a.lastCloneNo > 0) {  // not signed in after the long wait: close the app, open the SAME clone again
             Toast.makeText(this, why + " - closing the app, same clone again", Toast.LENGTH_LONG).show();
             restartAfterError();
             return;
         }
+        if (a != null && a.googlePassed() && !a.pastLogin) { main.postDelayed(watchdog, WATCHDOG_MS); return; }   // v3.20: Google part done, still loading: keep waiting, never close
         if (a != null && a.pastLogin) {                        // signed in but the code is not bound yet: NEVER clear Recents, keep trying the bind
             main.postDelayed(watchdog, WATCHDOG_MS);
             if (!a.bindBusy()) a.retryBind(why);                 // bind already running = leave it alone
@@ -1261,7 +1262,7 @@ public class OverlayService extends Service {
     /** What happens when the clone / open step ends (also used by RESUME). */
     private EmailAccessibilityService.Done cloneCallback() {
         return ok -> main.post(() -> {
-            if (!ok && EmailAccessibilityService.instance != null && (EmailAccessibilityService.instance.pastLogin || EmailAccessibilityService.instance.progressScreenVisible())) {
+            if (!ok && EmailAccessibilityService.instance != null && (EmailAccessibilityService.instance.pastLogin || EmailAccessibilityService.instance.googlePassed() || EmailAccessibilityService.instance.progressScreenVisible())) {
                 updatePlayState();                               // timed out, but the sign-in screens are clearly moving: keep running, never close the app
                 return;
             }
