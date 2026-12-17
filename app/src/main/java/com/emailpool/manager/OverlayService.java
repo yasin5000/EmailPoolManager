@@ -787,6 +787,7 @@ public class OverlayService extends Service {
 
     private void doPlay() {
         if (!licensed() || debounced()) return;
+        if (!playing) { final EmailAccessibilityService a0 = EmailAccessibilityService.instance; if (a0 != null) a0.resetAuto(); }   // v3.20: a fresh PLAY never inherits the "app stays open" lock of an old mission
         autoOn = true;                                          // from now on every screen handler is active
         readyMode = false;
         reopenSame = false;

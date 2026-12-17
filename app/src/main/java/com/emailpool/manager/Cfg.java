@@ -60,9 +60,14 @@ final class Cfg {
     /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
     static final float FULL_SPEED = 10000f;   // v2.143: 2x the previous full speed (loading waits use msLoad: never below half of their base, so they stay as they were)
 
-    private static float speedPct() { return FULL_SPEED; }
+    /** v3.20: speed used from the Gender screen until the mission ends (Home, reward popup, profile, Bind ...). 100 = the normal base waits. Raise it to go faster. */
+    static final float AFTER_GENDER_SPEED = 100f;
+    /** true from the moment the Gender screen is seen until the mission ends / STOP (set by the accessibility service). */
+    static volatile boolean afterGender;
 
-    private static float pastePct() { return FULL_SPEED; }
+    private static float speedPct() { return afterGender ? AFTER_GENDER_SPEED : FULL_SPEED; }
+
+    private static float pastePct() { return afterGender ? AFTER_GENDER_SPEED : FULL_SPEED; }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
@@ -77,7 +82,8 @@ final class Cfg {
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(500f * 100f / s, 60f, 2000f);   // v3.19: floor 60 (was 8)
+            case "poll_ms":      return clamp(500f * 100f / FULL_SPEED, 60f, 2000f);   // v3.20: screen LOOKING stays at full speed always (a new screen is acted on at once); only the waits between actions are slower after Gender
+            //   // v3.19: floor 60 (was 8)
             case "tap_ms":       return clamp(72f * 100f / s, 60f, 300f);    // v3.19: floor 60 ms (was 20 ms: too short a touch, ignored / double-fired by the app)
             case "swipe_ms":     return clamp(300f * 100f / s, 220f, 1200f); // v3.19: floor 220 ms (was 40 ms = a fling that the phone can read as a system gesture)
             case "hold_ms":      return clamp(550f * 100f / s, 100f, 2000f);

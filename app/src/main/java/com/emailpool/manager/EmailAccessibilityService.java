@@ -108,7 +108,9 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void doNav(int action) {
         // v3.18: Home / Recents pressed while a signed-in account is on screen and the code is not bound yet = the app is thrown out. Refused.
-        if ((action == GLOBAL_ACTION_HOME || action == GLOBAL_ACTION_RECENTS) && pastLogin && !resetBusy && !inClose
+        // v3.20: from the moment the Gender screen is seen until the mission ends, Home / Recents / Back are refused EVEN IF a reset / close flag is set
+        // (a late error / retry / close callback must never take the app away right after Male is picked).
+        if ((action == GLOBAL_ACTION_HOME || action == GLOBAL_ACTION_RECENTS) && pastLogin && (genderLocked() || (!resetBusy && !inClose))
                 && android.os.SystemClock.uptimeMillis() > homeOkUntil && !launcherInFront()) {
             toast("Home / Recents skipped: the mission is not finished - the app stays open");
             return;
@@ -126,11 +128,14 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** uptime ms when the Gender screen was last on screen (0 = never). */
     private long lastGenderSeenAt;
 
-    /** Tigo / Niko, up to 30 s after the Gender screen: the app is on (or going to) its ROOT Home page. A Back there = app thrown out. */
+    /** v3.20: ALL target apps (Mako too), up to 30 s after the Gender screen: the app is on (or going to) its ROOT Home page. A Back there = app thrown out. */
     private boolean afterGenderWindow() {
-        String t = Cfg.targetApp();
-        if (!("Tigo".equalsIgnoreCase(t) || "Niko".equalsIgnoreCase(t))) return false;
         return lastGenderSeenAt != 0 && android.os.SystemClock.uptimeMillis() - lastGenderSeenAt < 30_000L;
+    }
+
+    /** v3.20: the Gender screen was seen and the mission is not finished (resetAuto() clears pastLogin and lastGenderSeenAt): the app must stay open. */
+    private boolean genderLocked() {
+        return pastLogin && lastGenderSeenAt != 0 && OverlayService.running && OverlayService.autoOn;
     }
 
     /** uptime ms when the Bind dialog / its code box was last seen on screen. */
@@ -139,7 +144,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private boolean backWouldLeaveApp() {
         try {
-            if (afterGenderWindow() && !resetBusy && !inClose) {                       // screen unreadable / loading counts as "root page" too: no Back
+            if (afterGenderWindow()) {                       // screen unreadable / loading counts as "root page" too: no Back
                 java.util.List<AccessibilityNodeInfo> g = allWindowNodes();
                 boolean sheetG = g.size() >= 3 && (strayVisible(g) || bindFieldVisible(g) || filterSheetOpen(g) || shown(g, "Cannot be bound") || shown(g, "Sensitive Content"));
                 return !sheetG;
@@ -747,7 +752,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
-        pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
+        pastLogin = false; Cfg.afterGender = false; lastGenderSeenAt = 0; bindRetryToken++; agreedOnce = false; forceStopNext = false;
         awaySince = 0; relaunches = 0;
         cloneClickTry = 0; openWaitSince = 0; googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
@@ -1138,6 +1143,12 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
+        // v3.20: the Gender screen (Male + Female + "Gender") = signed in. Marked BEFORE any handler runs, so no error / retry / close path of the
+        // earlier handlers can ever act on it (it used to be marked only when handleGender ran, at the very end of the chain).
+        if (wn.size() >= 3 && !byLabel(wn, "Male", true).isEmpty() && !byLabel(wn, "Female", true).isEmpty()
+                && (!byLabel(wn, "Gender", true).isEmpty() || !byLabel(wn, "Gender cannot be changed", false).isEmpty())) {
+            pastLogin = true; lastGenderSeenAt = now; Cfg.afterGender = true;     // v3.20: normal (slower) waits from here to the end of the mission
+        }
         if (!pastLogin) {                                                           // Mako home / profile on screen = signed in: from now on the app is NEVER closed before the code is bound
             boolean homeNow = false;
             homeNow = homeVisible(wn);
@@ -1398,6 +1409,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
         rewardSeen = false; rewardTry = 0; popupGoneAt = 0; strayBacks = 0; alreadyBoundAt = 0; confirmMiss = 0;
         genderMaleTaps = 0; genderBlind = 0; genderTry = 0; servicesTry = 0; servicesBlind = 0;
+        lastGenderSeenAt = 0; Cfg.afterGender = false;
     }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
@@ -1638,6 +1650,11 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  recents = swipe its card away (never Force stop), force = Force stop until the button is greyed out, both = Recents first, Force stop if Recents fails.
      *  Always ends: a hard 2-minute limit calls {@code done0} even if a screen never appeared, so the tool can never hang here. */
     void closeAppViaRecents(final Done done0) {
+        if (genderLocked()) {                                                      // v3.20: Gender screen passed, mission not finished: NEVER close the app
+            resetBusy = false; inClose = false;
+            toast("Close refused: the sign-in is past the Gender screen - the app stays open until the mission is finished");
+            return;
+        }
         OverlayService.hideForClose(true);
         final int token = ++closeToken;
         inClose = true; resetBusy = true;                                         // while Recents / Force stop are worked NO other handler may tap, click or swipe (they hit the Recents screen and opened other apps)

@@ -814,3 +814,14 @@ The admin Global load / save used the normal 15 s read timeout; Apps Script can 
   Birthday screen; every Confirm press also holds back the picture tap and the blind Home tap for 4 s.
 * Floors that speed can no longer go under: tap 60 ms (was 20), swipe 220 ms (was 40, a fling), poll 60 ms (was 8), `msSafe` 600 ms (was 350), screen-check throttle 150 ms (was 40).
 * versionCode 171 / 3.19.
+
+## v3.20 (Mako: app thrown out / tool stopped right after Male is picked on the Gender screen)
+* The Gender screen (Male + Female + "Gender") is now recognised FIRST in every screen check (before the error / retry / close handlers) and marks the account as signed in
+  at once. Before, that happened only when the Gender handler ran, at the very end of the chain.
+* From that moment until the mission ends, Home / Recents are refused even if a reset / close flag is set (`genderLocked()`), and `closeAppViaRecents()` refuses to close the app.
+* The "no Back for 30 s after Gender" guard (it only covered Tigo / Niko) now covers Mako too, and no longer has the reset / close bypass.
+* A fresh PLAY clears the lock of an old mission; STOP / mission end clears it as before.
+* If the app still leaves, the toast "NAV ... pressed by method:line" / "UNKNOWN SCREEN - the app was left. Last actions" names the real trigger.
+* versionCode 172 / 3.20.
+* **Speed after Gender**: from the Gender screen until the mission ends / STOP, all waits use `Cfg.AFTER_GENDER_SPEED` (100 = normal base waits) instead of the fixed 10000. Change that constant to tune it.
+* Screen checking (`poll_ms`) always stays at full speed: a new screen is acted on at once; only the waits / gates between repeated actions are longer after Gender.
