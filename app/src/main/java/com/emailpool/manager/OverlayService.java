@@ -362,18 +362,12 @@ public class OverlayService extends Service {
      *  opens the tool if it is hidden, presses COPY MAIL, taps the "Email or phone" box, PASTE MAIL (verified), then NEXT. */
     static void autoCopyMail() {
         final OverlayService s = instance;
-        autoBusyAt = SystemClock.uptimeMillis();
         if (s != null && !readyMode) s.main.post(() -> s.runAuto(false));
     }
-
-    /** v3.20: heartbeat of the mail / password fill chain (set at every step of it). The screen handler starts the chain again only when this is old = the chain died. */
-    static volatile long autoBusyAt;
-    static boolean autoChainAlive() { return SystemClock.uptimeMillis() - autoBusyAt < 1200L; }
 
     /** Same for Google's password screen: COPY PASS, tap the password box, PASTE PASS (verified), then NEXT. */
     static void autoCopyPass() {
         final OverlayService s = instance;
-        autoBusyAt = SystemClock.uptimeMillis();
         if (s != null && !readyMode) s.main.post(() -> s.runAuto(true));
     }
 
@@ -637,17 +631,11 @@ public class OverlayService extends Service {
 
     /** Taps the box (once it exists) and goes on to PASTE as soon as it has focus - or after the max wait at the latest. All waits follow the ONE speed slider live. */
     private void autoFocusTry(final boolean pass, final long t0, boolean tapped) {
-        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!tapped) tapped = a.focusEmailField();
         final boolean tp = tapped;
-        // v3.20: the box is not on screen yet (page still loading): WAIT for it (up to 10 s, looking every 30 ms) instead of pasting into nothing and retrying slowly
-        if (!tp) {
-            if (android.os.SystemClock.uptimeMillis() - t0 < 10_000L && !a.wrongScreenFor(pass)) { main.postDelayed(() -> autoFocusTry(pass, t0, false), 30); return; }
-            autoBusyAt = 0; return;
-        }
         long max = Math.max(Cfg.msp(Cfg.i("paste_tap_ms") + Cfg.i("paste_focus_ms")), 120L);   // v3.19: wait for the cursor up to 0.12 s (real time), paste the moment it is there; the old 5 ms cap pasted into a box that was not ready yet, got wiped and had to paste again
         if ((tp && a.fieldFocused()) || android.os.SystemClock.uptimeMillis() - t0 >= max) { autoPasteTry(pass, 0); return; }
         main.postDelayed(() -> autoFocusTry(pass, t0, tp), Math.max(8L, Cfg.msp(40)));
@@ -655,12 +643,10 @@ public class OverlayService extends Service {
 
     /** PASTE MAIL / PASTE PASS with verification: the moment the text is really in the box -> NEXT. If not, paste again. */
     private void autoPasteTry(final boolean pass, final int attempt) {
-        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;                    // STOP pressed: only then does it end
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         final String text = pass ? QueueStore.lastPassword : QueueStore.lastEmail;
         if (s == null || text == null) return;
-        if (s.wrongScreenFor(pass)) { autoBusyAt = 0; return; }  // v3.20: the screen moved on (mail chain on the password screen ...): never paste the wrong text; the screen handler starts the right chain
         try {
             ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                     .setPrimaryClip(ClipData.newPlainText("value", text));
@@ -672,11 +658,9 @@ public class OverlayService extends Service {
 
     /** Looks at the box every ~40 ms after a paste: text there -> NEXT at once. Only when it is still not there after the max wait, decide to paste again. */
     private void autoPasteWatch(final boolean pass, final int attempt, final boolean ok, final String text, final long t0) {
-        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService sv = EmailAccessibilityService.instance;
         if (sv == null) return;
-        if (sv.wrongScreenFor(pass)) { autoBusyAt = 0; return; } // v3.20: wrong screen for this chain: stop (no NEXT, no retry)
         if (ok && sv.fieldHasText(text)) { autoNextTry(pass, 0); return; }                 // landed: NEXT right now
         // The 1st paste often lands before the box is really ready (it is accepted but wiped at once): look only ~90 ms for it, then paste again right away.
         // The 2nd / 3rd look is also short, so the second try never feels late.
@@ -697,11 +681,10 @@ public class OverlayService extends Service {
 
     /** After a verified paste: press NEXT at once, then watch; the moment the screen moves on we stop. Same screen after ~0.8 s = NEXT did nothing: press again. */
     private void autoNextTry(final boolean pass, final int attempt) {
-        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
-        if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) { autoBusyAt = 0; return; }   // screen moved on: NEXT worked
+        if (attempt > 0 && !(pass ? s.passwordVisible() : s.signinVisible())) return;   // screen moved on: NEXT worked
         if (attempt >= Cfg.i("next_tries")) { autoPasteTry(pass, 0); return; }            // NEXT did nothing several times: paste again and keep going (STOP ends it)
         boolean pressed = s.tapNext(attempt);
         if (pressed) Toast.makeText(this, "NEXT", Toast.LENGTH_SHORT).show();
@@ -709,11 +692,10 @@ public class OverlayService extends Service {
     }
 
     private void autoNextWatch(final boolean pass, final int attempt, final boolean pressed, final long t0) {
-        autoBusyAt = SystemClock.uptimeMillis();
         if (root == null || !autoOn) return;
         EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null) return;
-        if (pressed && !(pass ? s.passwordVisible() : s.signinVisible())) { autoBusyAt = 0; return; }       // screen moved on: done
+        if (pressed && !(pass ? s.passwordVisible() : s.signinVisible())) return;       // screen moved on: done
         long now = android.os.SystemClock.uptimeMillis();
         if (now - t0 >= Math.max(300L, Cfg.msp(Cfg.i("next_wait_ms")))) { autoNextTry(pass, attempt + 1); return; }
         boolean p = pressed || s.tapNext(attempt);                                       // NEXT button was not on screen yet: press it the moment it shows

@@ -804,34 +804,3 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 * The "box has focus?" check used the 60 ms scan cache (an old snapshot) and the paste wait was capped at 5 ms, so the first paste always went into a box that was not ready, was wiped, and the tool had to look, wait and paste again. Now: the focus is read LIVE, the first paste goes out the moment the cursor is in the box (up to 0.12 s wait at most), so the first paste lands.
 * After the node click the tool looks at the live node: the extra real tap (20 ms gesture + dispatch) is only sent when the box really did not take focus.
 * Paste watch loop every 10 ms (was 15 ms). Mail and password use the same code.
-
-## v3.20 (screen first, box fill never stalls)
-* SCREEN FIRST: the clone loop no longer walks its steps one after the other. At every tick it looks at the screen in front and acts on THAT: Google sign-in / password box in front -> handed over at once (all earlier steps skipped); Mako login in front -> "Google" is pressed at once (no waiting for steps 0-4). "Screen is already further on" now needs 2 looks (was 3).
-* The mail / password box is the FIRST thing every screen pass does (before I agree, Gender, reward ...).
-* Box detection is FAST: each app window is asked "is this text here?" (one call) instead of the tool walking the whole tree node by node every 60 ms. A "Work email" / "Email or phone" labelled text box also counts as the sign-in screen even when the title texts are not readable.
-* Box fill self-heals: the fill chain (tap box -> paste -> check -> NEXT) now sends a heartbeat; if the screen is still there 1.5 s after the start and the chain has died, it is started again. Before, a screen was marked "done" after the first start and a dropped step meant the box was never filled.
-
-## v3.20b (I agree fast)
-* "I agree" is looked for right after the mail / password box (before the full screen scan) and found by the window itself (no tree walk).
-* 1st try = node click at once: no floating-bubble drag, no hiding the tool, no waits. Only if the screen does not react the old careful way (bubble drag + hidden tool + real touch) follows, first after 0.6 s (was 1.2 s).
-
-## v3.20c (password box never gets the mail)
-* The password screen is recognised by ANY of "Show password" / "Forgot password" / "Enter your password" or a visible password-type box (was: both of the first two). A screen that showed only one was not recognised and the MAIL was pasted into the password box.
-* Safety: the mail chain stops at once when the password screen is in front (and the password chain when the sign-in screen is), before every paste / NEXT. The screen handler then starts the right chain.
-
-## v3.20d (wait for the box, bubble drag back, lighter scans)
-* Mail / password box: if the box is not on screen yet, the chain WAITS for it (looks every 30 ms, up to 10 s) instead of pasting into nothing and retrying slowly.
-* The other handlers' full screen scans no longer run while the box fill chain is alive (they starved the chain on the main thread = slow retries); the scan pass floor is 50 ms (was 20 ms). The chain heartbeat is cleared the moment the chain ends.
-* I agree: the fast node click is used only when nothing covers the button. When Mako's bubble / popup covers it, it is dragged away first (as before; the tool's slide-up wait is 260 ms, was 500 ms).
-* Sign-in screen: a plain text box inside a Google / Chrome / WebView window before sign-in also counts as the mail box when the labels cannot be read.
-
-## v3.20e (I agree: Mako bubble on top of the button)
-* The bubble finder no longer ignores wide-but-short overlay windows (only windows above 25 % of the screen are skipped).
-* After the bubble drag the tool LOOKS whether the bubble is gone; if it still covers the button it is dragged again slowly (400 ms press, 600 ms move) before I agree is pressed.
-* Real touches on I agree go to the LEFT part of the button (left edge / bottom-left), where the bubble does not cover it, instead of the centre.
-
-## v3.20f (two speed sliders again)
-* Settings page, card "Speed (drag + / -)": TWO sliders, both default 10000x (max 10000x, min 0.25x), live, saved:
-  1. "Speed - everything EXCEPT mail / password": every clone step, tap, swipe, Google screen, I agree, Gender, reward, profile, Bind ...
-  2. "Mail / password speed": ONLY the mail / password box (tap box, paste, check, NEXT).
-  Neither slider changes the other. Reset all puts both back to 10000x.
