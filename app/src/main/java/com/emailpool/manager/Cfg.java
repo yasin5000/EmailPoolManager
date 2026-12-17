@@ -53,19 +53,29 @@ final class Cfg {
 
     static void init(Context c) {
         if (sp == null) sp = c.getApplicationContext().getSharedPreferences("cfg", Context.MODE_PRIVATE);
+        loadSpeeds();
+    }
+
+    /** The two speeds (in %, 100 % = 1x, 1,000,000 % = 10000x). Kept in memory: every wait of the tool reads them. */
+    private static volatile float speedV = 1000000f, pasteV = 1000000f;
+
+    private static void loadSpeeds() {
+        if (sp == null) return;
+        speedV = clamp(sp.getFloat("speed", FULL_SPEED), SPEED_MIN, SPEED_MAX);
+        pasteV = clamp(sp.getFloat("paste_speed", PASTE_SPEED), SPEED_MIN, SPEED_MAX);
     }
 
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
-    /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
-    static final float FULL_SPEED = 1000000f;   // v3.17: 50x of the v3.13 value (20000). Waits already at their floor (2 ms / msSafe 350 ms / msLoad half) do not get shorter.
+    /** DEFAULT speed of every step of every app (Mako / Tigo / Niko alike) = 10000x. v3.20: it is a setting again (Settings page, slider "Speed"): + = faster, - = slower, live. */
+    static final float FULL_SPEED = 1000000f;   // 10000x. Waits already at their floor (2 ms / msSafe 350 ms / msLoad half) do not get shorter.
     //   // v3.13: 2x again (v2.143 was 2x). Loading waits use msLoad (never below half of their base) and tap gates use msSafe (never below 350 ms), so they stay as they were.
     /** Mail / password / Bind PASTE steps keep their own (previous) speed: their max waits are already at the floor and a shorter wait only makes a paste miss the field. */
-    static final float PASTE_SPEED = 500000f;   // v3.17: 50x of 10000 (the paste waits floor at 5 ms, the field is still checked and pasted again when the text did not land)
+    static final float PASTE_SPEED = 1000000f;  // v3.20: DEFAULT 10000x, own slider "Mail / password speed" (the paste waits floor at 5 ms, the field is still checked and pasted again when the text did not land)
 
-    private static float speedPct() { return FULL_SPEED; }
+    private static float speedPct() { return speedV; }
 
-    private static float pastePct() { return PASTE_SPEED; }
+    private static float pastePct() { return pasteV; }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
@@ -167,6 +177,9 @@ final class Cfg {
     static String json() {
         try {
             JSONArray items = new JSONArray();
+            JSONArray spd = new JSONArray();
+            spd.put(item("speed", "Speed - everything EXCEPT mail / password", "Clone steps, taps, swipes, Google screens, I agree, Gender, reward, profile, Bind ... + = faster, - = slower (max 10000x). Does NOT change the mail / password box."));
+            spd.put(item("paste_speed", "Mail / password speed", "ONLY the mail / password box: tap the box, paste, check, NEXT. + = faster, - = slower (max 10000x). Does NOT change anything else."));
             JSONArray msg = new JSONArray();
             msg.put(sw("m_all", "ALL messages (master switch)", "OFF = no message of the tool is shown at all. ON = the groups below decide."));
             msg.put(sw("t_toast", "Step messages", "What the tool is doing now: \"Tapped Google\", \"Gender screen: Male tapped\", \"Profile opened - scrolling down\", \"Mother code pasted\" ..."));
@@ -174,7 +187,7 @@ final class Cfg {
             msg.put(sw("m_problem", "Problem messages", "When something failed or is retried: \"Google error - Back ...\", \"... not found\", \"Timed out\", \"Bind failed ...\", \"Stuck loading ...\"."));
             msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
             return new JSONArray()
-
+                    .put(new JSONObject().put("title", "Speed (drag + / -)").put("items", spd))
                     .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
@@ -182,7 +195,8 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        // no speed setting any more: nothing else is stored
+        if (k.equals("speed")) { speedV = clamp((float) v, SPEED_MIN, SPEED_MAX); sp.edit().putFloat("speed", speedV).apply(); return; }
+        if (k.equals("paste_speed")) { pasteV = clamp((float) v, SPEED_MIN, SPEED_MAX); sp.edit().putFloat("paste_speed", pasteV).apply(); return; }
     }
 
     static String cloneApp() {
@@ -226,6 +240,6 @@ final class Cfg {
     }
 
     static void reset() {
-        if (sp != null) { String keep = cloneApp(), keepClose = closeMode(), keepTarget = targetApp(); sp.edit().clear().putString("clone_app", keep).putString("close_mode", keepClose).putString("target_app", keepTarget).apply(); }   // Reset all = speeds only; the chosen clone app and close method stay
+        if (sp != null) { String keep = cloneApp(), keepClose = closeMode(), keepTarget = targetApp(); sp.edit().clear().putString("clone_app", keep).putString("close_mode", keepClose).putString("target_app", keepTarget).apply(); loadSpeeds(); }   // Reset all = both speeds back to 10000x + messages on; the chosen clone app and close method stay
     }
 }

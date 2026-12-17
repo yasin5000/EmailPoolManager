@@ -1850,15 +1850,15 @@ function buildSettings(){
         const toVal=p=>{ const v=it.min*Math.exp(LR*p/1000); return v<1000?Math.round(v/5)*5||it.min:Math.round(v/100)*100; };
         if(LG){ r.min=0; r.max=1000; r.step=1; r.value=toPos(it.val); } else { r.min=it.min; r.max=it.max; r.step=it.step; r.value=it.val; }
         const cur=()=>LG?toVal(parseFloat(r.value)):parseFloat(r.value);
-        const fmtV=v=>LG?Number(v).toLocaleString('en-US'):fmtNum(v,it.step);
-        const show=()=>{ vl.textContent=fmtV(cur())+(it.unit?' '+it.unit:''); };
+        const fmtV=v=>LG?(Number(v)/100).toLocaleString('en-US',{maximumFractionDigits:2})+'x':fmtNum(v,it.step);
+        const show=()=>{ vl.textContent=fmtV(cur())+(!LG&&it.unit?' '+it.unit:''); };
         const save=()=>{ show(); N.setCfg(it.k, cur()); };
         const nudge=d=>{ if(LG){ r.value=Math.min(1000,Math.max(0,parseFloat(r.value)+d*25)); } else r.value=Math.min(it.max,Math.max(it.min,parseFloat(r.value)+d*it.step)); save(); };
         const m=document.createElement('button'); m.className='st'; m.textContent='\u2212'; m.onclick=()=>nudge(-1);
         const p=document.createElement('button'); p.className='st'; p.textContent='+'; p.onclick=()=>nudge(1);
         r.oninput=save; show();
         ctl.append(m,r,p); row.appendChild(ctl);
-        const d=document.createElement('div'); d.className='sdef'; d.textContent='default '+fmtV(it.def)+(it.unit?' '+it.unit:''); row.appendChild(d);
+        const d=document.createElement('div'); d.className='sdef'; d.textContent='default '+(LG?'10000x':fmtV(it.def)+(it.unit?' '+it.unit:'')); row.appendChild(d);
       }
       card.appendChild(row);
     });

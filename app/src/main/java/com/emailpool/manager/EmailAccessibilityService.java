@@ -3494,7 +3494,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (r != null && getPackageName().equals(String.valueOf(r.getPackageName()))) continue;   // our own tool
                 w.getBoundsInScreen(wb);
                 if (wb.width() <= 0 || wb.height() <= 0) continue;
-                if (wb.width() > dm.widthPixels * 0.6f || (long) wb.width() * wb.height() > screenArea * 0.25f) continue;   // real app windows / bars are big
+                if ((long) wb.width() * wb.height() > screenArea * 0.25f) continue;   // real app windows are big (v3.20: a wide but short overlay strip around the bubble now counts too)
                 if (!android.graphics.Rect.intersects(wb, target)) continue;
                 long area = (long) wb.width() * wb.height();
                 if (area < bestArea) { bestArea = area; best = new android.graphics.Rect(wb); }
@@ -3504,7 +3504,9 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     /** Press-and-hold the blocker, then drag it straight up the screen, and run {@code after} when the drag is over. */
-    private void dragAway(android.graphics.Rect b, final Runnable after) {
+    private void dragAway(android.graphics.Rect b, final Runnable after) { dragAway(b, after, Cfg.i("hold_ms"), Cfg.i("drag_ms")); }
+
+    private void dragAway(android.graphics.Rect b, final Runnable after, final int holdMs, final int moveMs) {
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
         final float sx = b.centerX(), sy = b.centerY(), ty = dm.heightPixels * Cfg.pct("drag_to");
         final android.graphics.Path hold = new android.graphics.Path(), move = new android.graphics.Path();
@@ -3512,11 +3514,11 @@ public class EmailAccessibilityService extends AccessibilityService {
         move.moveTo(sx, sy);
         move.lineTo(sx, ty);
         final android.accessibilityservice.GestureDescription.StrokeDescription s1 =
-                strokeOf(hold, 0, Cfg.i("hold_ms"), true);   // press and hold
+                strokeOf(hold, 0, holdMs, true);   // press and hold
         boolean ok = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s1).build(),
                 new GestureResultCallback() {
                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d) {
-                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
+                        android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, move, 0, moveMs, false);   // ...then drag up
                         boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
                                     @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
@@ -3550,8 +3552,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             n.getBoundsInScreen(r);
             int m = attempt % 3;                                         // three different ways, one after the other, until the screen is gone
             if (m == 0 || r.width() <= 0) clickNode(n);
-            else if (m == 1) tapAt(r.centerX(), r.centerY());
-            else tapAt(r.centerX(), r.top + r.height() * 0.35f);
+            else if (m == 1) tapAt(r.left + r.width() * 0.15f, r.centerY());                  // v3.20: left edge of the button (the bubble covers its centre / right)
+            else tapAt(r.left + r.width() * 0.15f, r.bottom - r.height() * 0.2f);          // v3.20: bottom-left corner of the button: the bubble sits on its upper right, so this part is free
             toast("Tapped I agree (try " + (attempt + 1) + ")");
         } catch (Exception ignored) { }
     }
@@ -3673,7 +3675,14 @@ public class EmailAccessibilityService extends AccessibilityService {
                 final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
                 if (blocker == null) { pressAgreeHidden(tryNo); return; }
                 toast("Dragging the floating bubble away");
-                dragAway(blocker, () -> pressAgreeHidden(tryNo));
+                // v3.20: after the drag LOOK whether the bubble is really gone; if it still covers the button, drag it again slowly (long press 400 ms, 600 ms move) - a bubble
+                // often ignores a very short press-and-flick - and only then press I agree.
+                dragAway(blocker, () -> {
+                    android.graphics.Rect again = findBlocker(ar);
+                    if (again == null) { pressAgreeHidden(tryNo); return; }
+                    toast("Bubble still on I agree - dragging it slowly");
+                    dragAway(again, () -> pressAgreeHidden(tryNo), 400, 600);
+                });
             } catch (Exception e) { pressAgreeHidden(tryNo); }
         }, wait);
         return true;

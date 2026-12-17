@@ -824,3 +824,14 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 * The other handlers' full screen scans no longer run while the box fill chain is alive (they starved the chain on the main thread = slow retries); the scan pass floor is 50 ms (was 20 ms). The chain heartbeat is cleared the moment the chain ends.
 * I agree: the fast node click is used only when nothing covers the button. When Mako's bubble / popup covers it, it is dragged away first (as before; the tool's slide-up wait is 260 ms, was 500 ms).
 * Sign-in screen: a plain text box inside a Google / Chrome / WebView window before sign-in also counts as the mail box when the labels cannot be read.
+
+## v3.20e (I agree: Mako bubble on top of the button)
+* The bubble finder no longer ignores wide-but-short overlay windows (only windows above 25 % of the screen are skipped).
+* After the bubble drag the tool LOOKS whether the bubble is gone; if it still covers the button it is dragged again slowly (400 ms press, 600 ms move) before I agree is pressed.
+* Real touches on I agree go to the LEFT part of the button (left edge / bottom-left), where the bubble does not cover it, instead of the centre.
+
+## v3.20f (two speed sliders again)
+* Settings page, card "Speed (drag + / -)": TWO sliders, both default 10000x (max 10000x, min 0.25x), live, saved:
+  1. "Speed - everything EXCEPT mail / password": every clone step, tap, swipe, Google screen, I agree, Gender, reward, profile, Bind ...
+  2. "Mail / password speed": ONLY the mail / password box (tap box, paste, check, NEXT).
+  Neither slider changes the other. Reset all puts both back to 10000x.
