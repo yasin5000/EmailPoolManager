@@ -772,57 +772,6 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 * "App was left" detection (which closes Recents and reopens the clone) is ignored while Bind is running, while the Bind dialog is up, or while any real app window is still visible.
 * "Bind dialog gone before Confirm" is re-checked 5 times (0.4 s apart) before the tool walks back and redoes Bind.
 
-## v3.13 (app no longer thrown out / no other app opened after Tigo Home)
-* **Blind taps never hit the launcher**: the profile-icon tap (also the "Home not readable" blind tap) is skipped while the phone's launcher is the top window. Its fixed spot (88 % across, 91 % down) is a launcher dock icon, so after the app was thrown out each blind tap opened ANOTHER app.
-* **"App was left" detection is window based and slower**: the launcher must be the topmost application window (not just the first node of the active window) for 3 s (after Gender) / 4 s (before it 0.6 s / 1.5 s), so the short launcher flash while Tigo switches from Gender to its Home page no longer counts.
-* **No Recents sweep on re-entry**: when the app really was left, the same clone is just opened again (the Recents clean-up killed the app and its swipes / taps could land on another app).
-
-## v3.14 (the app is never closed after Google sign-in, even when Home is not recognised)
-If the app's Home page was not recognised by its texts (Tigo / Niko), `pastLogin` stayed false, so the "Stuck for 10 min" watchdog, the Google-error retry and the attempt-failed retry still CLOSED the app (Recents / Force stop) on the Home page. Now, after "I agree" / "Google services", a page with the app's bottom tab bar counts as signed in (toast "App home page detected"), which switches on every "never close / never Back before the code is bound" guard.
-
-## v3.15 (faster + "why was the app left" report)
-* **Speed**: `norm()` (used by every label check, hundreds of times per screen scan) no longer uses regex; results are identical (checked on 200 000 random strings) and the label text is cached. Ticks are noticeably shorter at the same safety gates.
-* "App left" re-entry wait is 1.2 s (after Gender) / 2 s (v3.13/3.14: 3 s / 4 s), still window based.
-* **Diagnostic**: when the app is thrown out, a toast "UNKNOWN SCREEN - the app was left. Last actions:" lists the last 6 Back / Home / Recents / tap actions with the method (and line) that asked for them.
-
-## v3.16 (admin "Save for all users" / load: "No connection to the server")
-The admin Global load / save used the normal 15 s read timeout; Apps Script can need longer (cold start / script lock), so it ended in a catch-all "No connection". They now wait up to 60 s, and the message shows the real reason, e.g. "(SocketTimeoutException: ...)" or "(IOException: HTTP 500)".
-
-## v3.17 (Tigo: app thrown out right after the birthday)
-* Birthday wheel drags are now clamped so they END inside the app (before, up to 9 rows x row height could end past the screen edge / over the navigation bar). 20 drags allowed instead of 12.
-* **Live toasts of every action**: every tap and swipe ("TAP at x,y px = a% , b%", "SWIPE from .. TO .. (ms)") and every Back / Home / Recents press ("NAV BACK pressed by method:line"). They are sent from one place (dispatchG / doNav), so nothing is missed (wheel drags, profile taps, position taps used to be silent). They follow the "Tap position messages" switch in Settings.
-
-## v3.18 (clone attempt no longer "fails" while the list loads; app can never be left before the mission ends)
-* **Cause 1 - "Attempt failed - closing the app and trying again (1/4)" ~10 s after PLAY**: the clone steps (Multiple App: + screen, search, tick the app, Clone Apps,
-  wait for the new clone) ended the attempt after a number of TICKS (`tries > 30`, `rescans > 25` ...). At high speed a tick is only a few ms of waiting + one screen scan, so 30 ticks
-  were ~10 s of real time - while Multiple App was still loading its list after typing "tigo" (spinner) or still creating the clone. The attempt was then declared failed and the app was closed.
-  Now those failures are only allowed after **100 s of real time** in the clone loop (`CLONE_MIN_FAIL_MS`); the 150 s overall deadline is unchanged.
-* **Cause 2 - SMS / other app opened after the Birthday step**: once the target app was left (for whatever reason), the automatic taps (Bind walk-back "Home tab" at 37.5 % across /
-  90 % down, blind profile taps, Birthday arrow taps) landed on the PHONE's launcher, i.e. on its dock icons (Messages, Camera, Chrome).
-  * `dispatchG` now DROPS every tap / swipe while a signed-in mission is unfinished and the launcher / Recents is the top window (toast "Tap BLOCKED ..."). The same clone is re-opened by `guardLeftApp`.
-  * `doNav` now also refuses **Home** and **Recents** while signed in, the mission is not finished and the app is in front (it already refused Back). The only legit exceptions
-    (re-opening the clone through its icon, the Recents / Force stop close) are allowed.
-* If the app still leaves after Birthday, the toast "NAV ... pressed by method:line" / "UNKNOWN SCREEN - the app was left. Last actions" (v3.15 / v3.17) now names the real trigger.
-* versionCode 170 / 3.18.
-
-## v3.19 (Tigo / Niko: app thrown out while the Birthday is set and right after, on Home)
-* **Cause = speed, not position.** At the fixed full speed (10000) every wait was ~4 ms, a tap 20 ms, a swipe 40 ms and the screen scan ran ~25x / s. The Birthday handler's
-  "busy" gate used `msSafe()` = only 350 ms, but one wheel drag takes 510-990 ms: the next drag (which cancels the one still running), the wheel read (mid-scroll, so the
-  direction was flipped wrongly) and the Confirm arrow were fired while the finger was still moving. Confirm was also re-pressed every 350 ms (node click, touch, 3 position taps),
-  plus the screenshot (picture) tap at the same time - the 2nd / 3rd press landed on the next screen (Home) and the blind Home / profile tap started right after it.
-* Fix: the Birthday busy gate is now REAL time (drag length + 750 ms); Confirm is re-pressed at most every 1.8 s; the picture tap never runs while the readable handler works the
-  Birthday screen; every Confirm press also holds back the picture tap and the blind Home tap for 4 s.
-* Floors that speed can no longer go under: tap 60 ms (was 20), swipe 220 ms (was 40, a fling), poll 60 ms (was 8), `msSafe` 600 ms (was 350), screen-check throttle 150 ms (was 40).
-* versionCode 171 / 3.19.
-
-## v3.20 (Mako: app thrown out / tool stopped right after Male is picked on the Gender screen)
-* The Gender screen (Male + Female + "Gender") is now recognised FIRST in every screen check (before the error / retry / close handlers) and marks the account as signed in
-  at once. Before, that happened only when the Gender handler ran, at the very end of the chain.
-* From that moment until the mission ends, Home / Recents are refused even if a reset / close flag is set (`genderLocked()`), and `closeAppViaRecents()` refuses to close the app.
-* The "no Back for 30 s after Gender" guard (it only covered Tigo / Niko) now covers Mako too, and no longer has the reset / close bypass.
-* A fresh PLAY clears the lock of an old mission; STOP / mission end clears it as before.
-* If the app still leaves, the toast "NAV ... pressed by method:line" / "UNKNOWN SCREEN - the app was left. Last actions" names the real trigger.
-* versionCode 172 / 3.20.
-* **Speed (Settings > Speed)**: the speed stays the fixed full speed as before. New optional switch "Slower waits after Gender" (default OFF) + slider "Speed after Gender" (default 100 %): when ON, from the Gender screen until the mission ends every wait / tap / paste uses that speed. Screen looking stays instant.
-* Screen checking (`poll_ms`) always stays at full speed: a new screen is acted on at once; only the waits / gates between repeated actions are longer after Gender.
-* **Google done, before Gender (loading screens)**: once "I agree" / "Google services" was seen (or the sign-in was counted finished) `googlePassed()` is true: Home / Recents / Back, closing the app, the 10-min watchdog restart and the "attempt failed" close are all refused; the tool just waits for the next screen (loading, Gender, Home). A thrown-out app is re-opened (same clone).
+## v3.13 (2x speed, waiting times unchanged)
+* Global speed 2x (FULL_SPEED 10000 -> 20000): every action wait (postS steps, screen-check throttle, poll tick) is half as long; floors lowered (wait 4->2 ms, poll 8->4 ms, screen-check throttle 40->20 ms, same-tick scan cache 100->60 ms).
+* NOT changed: loading waits (msLoad, never below half of base), tap-repeat gates (msSafe, min 350 ms), Back/Home/Recents spacing, sign-in / Google / Bind real-time clocks, and the Mail / Password / Bind PASTE steps (own PASTE_SPEED, still 10000).

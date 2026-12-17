@@ -27,7 +27,6 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Goes to the home screen, then looks for an icon/label with this text and taps it. */
     void openAppByLabel(final String label, final Done done) {
         final int token = ++findToken;
-        homeOkUntil = android.os.SystemClock.uptimeMillis() + 3000L;                // re-opening the clone through its icon: Home is allowed here
         nav(GLOBAL_ACTION_HOME);
         final int[] tries = {0};
         postS(new Runnable() {
@@ -71,24 +70,6 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Bumped by every user STOP: every delayed step that was queued BEFORE the STOP is dropped (so STOP really ends Recents / Force stop / clone loops at once). */
     private volatile int stopGen;
 
-    /** v3.14: the last actions the tool did (Back / Home / Recents / taps) with the method that asked for them. When the app is thrown out this is shown in a toast,
-     *  so the exact cause can be read from the screen. */
-    private final java.util.ArrayDeque<String> actLog = new java.util.ArrayDeque<>();
-    private void logAct(String what) {
-        try {
-            StackTraceElement[] st = new Throwable().getStackTrace();
-            StringBuilder c = new StringBuilder();
-            for (int i = 2; i < Math.min(st.length, 5); i++) c.append(i > 2 ? "<" : "").append(st[i].getMethodName()).append(':').append(st[i].getLineNumber());
-            synchronized (actLog) {
-                actLog.addLast((android.os.SystemClock.uptimeMillis() / 1000 % 1000) + "s " + what + " @" + c);
-                while (actLog.size() > 6) actLog.removeFirst();
-            }
-        } catch (Exception ignored) { }
-    }
-    private String actLogText() {
-        synchronized (actLog) { return android.text.TextUtils.join("\n", actLog); }
-    }
-
     private long navAt;
     /** Back / Home / Recents: every navigation press keeps at least 300 ms from the one before (in the same order), so a very high speed can never
      *  push Back twice or Home -> Recents too fast (that is what leaves the app or opens the wrong one). A STOP drops the ones still waiting. */
@@ -103,46 +84,23 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** The real press. BACK is refused when it would throw the app out: the account is signed in (mission not finished) and the app is on its
      *  ROOT Home screen with no sheet / popup / Bind dialog in front (Back there = Android Home = app left before the code is bound). */
-    /** uptime ms until which a Home press is allowed even while signed in (the re-open of the same clone through the launcher icon). */
-    private volatile long homeOkUntil;
-
     private void doNav(int action) {
-        // v3.18: Home / Recents pressed while a signed-in account is on screen and the code is not bound yet = the app is thrown out. Refused.
-        // v3.20: from the moment the Gender screen is seen until the mission ends, Home / Recents / Back are refused EVEN IF a reset / close flag is set
-        // (a late error / retry / close callback must never take the app away right after Male is picked).
-        if ((action == GLOBAL_ACTION_HOME || action == GLOBAL_ACTION_RECENTS) && (pastLogin || googlePassed()) && (genderLocked() || (!resetBusy && !inClose))
-                && android.os.SystemClock.uptimeMillis() > homeOkUntil && !launcherInFront()) {
-            toast("Home / Recents skipped: the mission is not finished - the app stays open");
-            return;
-        }
-        if (action == GLOBAL_ACTION_BACK && (backWouldLeaveApp() || (googlePassed() && !pastLogin && genderLocked() && !googleErrorVisible(allWindowNodes())))) {
+        if (action == GLOBAL_ACTION_BACK && backWouldLeaveApp()) {
             toast("Back skipped: it would leave the app before the mission is finished");
             return;
         }
-        String navName = action == GLOBAL_ACTION_BACK ? "BACK" : action == GLOBAL_ACTION_HOME ? "HOME" : action == GLOBAL_ACTION_RECENTS ? "RECENTS" : "nav" + action;
-        logAct(navName);
-        try { StackTraceElement[] st = new Throwable().getStackTrace(); toast("NAV " + navName + " pressed by " + (st.length > 1 ? st[1].getMethodName() + ":" + st[1].getLineNumber() : "?")); } catch (Exception ignored) { }
         performGlobalAction(action);
     }
 
     /** uptime ms when the Gender screen was last on screen (0 = never). */
     private long lastGenderSeenAt;
 
-    /** v3.20: ALL target apps (Mako too), up to 30 s after the Gender screen: the app is on (or going to) its ROOT Home page. A Back there = app thrown out. */
+    /** Tigo / Niko, up to 30 s after the Gender screen: the app is on (or going to) its ROOT Home page. A Back there = app thrown out. */
     private boolean afterGenderWindow() {
+        String t = Cfg.targetApp();
+        if (!("Tigo".equalsIgnoreCase(t) || "Niko".equalsIgnoreCase(t))) return false;
         return lastGenderSeenAt != 0 && android.os.SystemClock.uptimeMillis() - lastGenderSeenAt < 30_000L;
     }
-
-    /** v3.20: the Gender screen was seen and the mission is not finished (resetAuto() clears pastLogin and lastGenderSeenAt): the app must stay open. */
-    private boolean genderLocked() {
-        if (!(OverlayService.running && OverlayService.autoOn)) return false;
-        return googlePassed() || (pastLogin && lastGenderSeenAt != 0);
-    }
-
-    /** v3.20: Google's password step is over (I agree / Google services seen, or the sign-in was counted as finished) but Gender / Home is not reached yet.
-     *  The screens in between are slow loading screens: the app is NEVER left now, the tool just waits for the next screen. */
-    private volatile boolean googleDone;
-    boolean googlePassed() { return agreedOnce || servicesTry > 0 || googleDone; }
 
     /** uptime ms when the Bind dialog / its code box was last seen on screen. */
     private volatile long bindDialogAt;
@@ -150,7 +108,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private boolean backWouldLeaveApp() {
         try {
-            if (afterGenderWindow()) {                       // screen unreadable / loading counts as "root page" too: no Back
+            if (afterGenderWindow() && !resetBusy && !inClose) {                       // screen unreadable / loading counts as "root page" too: no Back
                 java.util.List<AccessibilityNodeInfo> g = allWindowNodes();
                 boolean sheetG = g.size() >= 3 && (strayVisible(g) || bindFieldVisible(g) || filterSheetOpen(g) || shown(g, "Cannot be bound") || shown(g, "Sensitive Content"));
                 return !sheetG;
@@ -190,7 +148,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     /** Newest toast replaces the old one at once. Toasts that follow each other within 1.5 s are stacked (last 3 lines), so "what was tried" and "where the tap went" are both readable. */
     /** Which Settings switch a message belongs to: tap positions / diagnostics / problems / normal steps. */
     private static String toastGroup(String m) {
-        if (m.startsWith("TAP at") || m.startsWith("SWIPE") || m.startsWith("NAV ") || m.startsWith("NODE CLICK") || m.startsWith("PROFILE tap") || m.startsWith("Birthday arrow") || m.startsWith("BIRTHDAY screen")
+        if (m.startsWith("TAP at") || m.startsWith("NODE CLICK") || m.startsWith("PROFILE tap") || m.startsWith("Birthday arrow") || m.startsWith("BIRTHDAY screen")
                 || m.startsWith("Home not readable") || m.startsWith("Tapped profile")) return "m_tap";
         if (m.startsWith("UNKNOWN SCREEN") || m.startsWith("ERROR in") || m.startsWith("Picture check") || m.startsWith("Screenshot not")) return "m_diag";
         String l = m.toLowerCase();
@@ -240,38 +198,14 @@ public class EmailAccessibilityService extends AccessibilityService {
         return n.isEditable() || String.valueOf(n.getClassName()).contains("EditText");
     }
 
-    private static final java.util.HashMap<String, String> NORM_LABELS = new java.util.HashMap<>();
-
-    /** v3.14: same result as the old regex version (nbsp / zero-width -> space, curly ' -> ', whitespace runs -> one space, trim, lower case), but without
-     *  regex: it runs hundreds of times per screen scan and was the main CPU cost of every tick. */
     private static String norm(CharSequence c) {
         if (c == null) return "";
-        final int n = c.length();
-        StringBuilder sb = new StringBuilder(n);
-        boolean sp = true;                                              // true at the start: leading blanks are dropped (= trim)
-        for (int i = 0; i < n; i++) {
-            char ch = c.charAt(i);
-            if (ch == '\u00a0' || ch == '\u200b') ch = ' ';
-            else if (ch == '\u2019') ch = '\'';
-            if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\u000B' || ch == '\f' || ch == '\r') {
-                if (!sp) { sb.append(' '); sp = true; }
-            } else { sb.append(Character.toLowerCase(ch)); sp = false; }
-        }
-        int len = sb.length();
-        if (len > 0 && sb.charAt(len - 1) == ' ') sb.setLength(len - 1);
-        return sb.toString();
-    }
-
-    private static String normLabel(String label) {
-        synchronized (NORM_LABELS) {
-            String v = NORM_LABELS.get(label);
-            if (v == null) { v = norm(label); if (NORM_LABELS.size() < 500) NORM_LABELS.put(label, v); }
-            return v;
-        }
+        return c.toString().replace('\u00a0', ' ').replace('\u200b', ' ').replace('\u2019', '\'')
+                .replaceAll("\\s+", " ").trim().toLowerCase();
     }
 
     private static boolean labelIs(AccessibilityNodeInfo n, String label, boolean exact) {
-        String l = normLabel(label);
+        String l = norm(label);
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription()}) {
             String t = norm(c);
             if (t.isEmpty()) continue;
@@ -372,36 +306,8 @@ public class EmailAccessibilityService extends AccessibilityService {
         try { return dispatchG(g, cb, hh); } finally { closeGesture = false; }
     }
 
-    /** v3.17: EVERY tap / swipe the tool sends is shown at once (start and end in px and %), so the one that throws the app out can be seen. */
-    private void describeGesture(android.accessibilityservice.GestureDescription g) {
-        try {
-            for (int i = 0; i < g.getStrokeCount(); i++) {
-                android.accessibilityservice.GestureDescription.StrokeDescription st = g.getStroke(i);
-                android.graphics.Path pth = strokePaths.get(st);
-                if (pth == null) continue;
-                android.graphics.PathMeasure pm = new android.graphics.PathMeasure(pth, false);
-                float[] a = new float[2], b = new float[2];
-                pm.getPosTan(0, a, null);
-                pm.getPosTan(pm.getLength(), b, null);
-                if (pm.getLength() < 4f) { logAct("tap " + Math.round(a[0]) + "," + Math.round(a[1])); toast("TAP at " + posTxt(a[0], a[1])); }
-                else { logAct("swipe " + Math.round(a[0]) + "," + Math.round(a[1]) + ">" + Math.round(b[0]) + "," + Math.round(b[1]));
-                       toast("SWIPE " + posTxt(a[0], a[1]) + "  TO  " + posTxt(b[0], b[1]) + "  (" + st.getDuration() + " ms)"); }
-            }
-        } catch (Exception ignored) { }
-    }
-
-    private long lastBlockToast;
     private boolean dispatchG(final android.accessibilityservice.GestureDescription g, final GestureResultCallback cb, final android.os.Handler h) {
         if (inClose && !closeGesture) return true;                           // a close is running: every other tap / swipe is dropped
-        // v3.18: signed in, mission not finished, and the phone's launcher / Recents is in front = the app was thrown out. A tap now would land on a launcher icon
-        // (dock: Messages, Camera, Chrome ...) and open ANOTHER app. Every gesture is dropped until the app is in front again (guardLeftApp opens the same clone).
-        if (!closeGesture && pastLogin && !resetBusy && !inClose && launcherInFront()) {
-            long tb = android.os.SystemClock.uptimeMillis();
-            if (tb - lastBlockToast > 4000L) { lastBlockToast = tb; toast("Tap BLOCKED: the app is not in front (phone Home / Recents). Opening the same clone again - nothing is tapped meanwhile"); }
-            if (cb != null) { try { final android.accessibilityservice.GestureDescription gg = g; (h != null ? h : new android.os.Handler(android.os.Looper.getMainLooper())).post(() -> cb.onCancelled(gg)); } catch (Exception ignored) { } }
-            return true;
-        }
-        describeGesture(g);
         if (!gestureHitsTool(g)) {                                         // does not touch the STOP button: dispatch at once, the tool stays touchable
             return dispatchGesture(g, cb, h);
         }
@@ -435,6 +341,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private void tapAt(float x, float y) {
         y = safeY(y);
+        toast("TAP at " + posTxt(x, y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
@@ -758,12 +665,11 @@ public class EmailAccessibilityService extends AccessibilityService {
         final Done done = ok -> { if (token == cloneLoopToken) cloneLoopOn = false; done0.run(ok); };
         reuseNo = reuse;
         if (reuse == 0) lastCloneNo = 0;
-        pastLogin = false; Cfg.afterGender = false; lastGenderSeenAt = 0; googleDone = false; servicesTry = 0; bindRetryToken++; agreedOnce = false; forceStopNext = false;
+        pastLogin = false; bindRetryToken++; agreedOnce = false; forceStopNext = false;
         awaySince = 0; relaunches = 0;
         cloneClickTry = 0; openWaitSince = 0; googleTaps = 0; lastGoogleTap = 0; step = startStep; step5Since = 0; tries = 0; plusTaps = 0; beforeRects = new java.util.ArrayList<>(); lastRects = null;
         resetListScroll(); maxBefore = 0; rescans = 0;
         deadlineAt = android.os.SystemClock.uptimeMillis() + 150_000;
-        loopStartAt = android.os.SystemClock.uptimeMillis();
         postS(new Runnable() {
             @Override public void run() {
                 if (token != findToken) return;
@@ -789,13 +695,6 @@ public class EmailAccessibilityService extends AccessibilityService {
             }
         }, 2500);
     }
-
-    /** v3.18: tick counters (tries / rescans) used to end a clone attempt after a few seconds at high speed (a tick can be only ~10 ms of waiting + one scan),
-     *  while Multiple App was still loading its app list after typing the name ("tigo" + spinner) or still creating the clone. Now such a failure is only allowed
-     *  when the clone loop has been running for CLONE_MIN_FAIL_MS of REAL time. The 150 s deadline stays as the final limit. */
-    private static final long CLONE_MIN_FAIL_MS = 100_000L;
-    private long loopStartAt;
-    private boolean failTooEarly() { return android.os.SystemClock.uptimeMillis() - loopStartAt < CLONE_MIN_FAIL_MS; }
 
     private long awaySince;
     private int relaunches;
@@ -909,7 +808,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 return false;
             case 1:                                             // wait for the add-apps screen, type the name
                 if (!onSearch) {
-                    if (++tries > 5) { tries = 0; if (plusTaps >= (masterMode ? 8 : 3) && !failTooEarly()) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
+                    if (++tries > 5) { tries = 0; if (plusTaps >= (masterMode ? 8 : 3)) { toast("Could not open the + screen"); done.run(false); return true; } step = 0; }
                     return false;
                 }
                 if (masterMode) {                                // Clone Master: tap the magnifier, then type the name into the search box
@@ -917,7 +816,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     for (AccessibilityNodeInfo n : all) if (isField(n)) { f = n; break; }
                     if (f == null) {
                         if (tries % 4 == 0) tapSearchIcon(all, cur);
-                        if (++tries > 24 && !failTooEarly()) { toast("Search box not found in Clone Master"); done.run(false); return true; }
+                        if (++tries > 24) { toast("Search box not found in Clone Master"); done.run(false); return true; }
                         return false;
                     }
                     Bundle a = new Bundle();
@@ -946,7 +845,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 }
                 if (hit.isEmpty()) {
                     if (tries >= 2 && hasScrollable(all) && scrollListTick(all)) { scrollUp = !scrollUp; resetListScroll(); }   // not on screen: look further down, then back up
-                    if (++tries > 30 && !failTooEarly()) { toast(label + " not found in the list"); done.run(false); return true; }
+                    if (++tries > 30) { toast(label + " not found in the list"); done.run(false); return true; }
                     return false;
                 }
                 scrollUp = false; resetListScroll();
@@ -967,7 +866,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (b.isEmpty()) {
                         if (!masterAddScreen(all, cur)) { tries = 0; step = 4; return false; }   // left the add screen: the clone is being made
                         if (tries % 5 == 4 && tries < 14) { java.util.List<AccessibilityNodeInfo> again = byLabel(all, label, true); again.removeIf(h -> !cur.equals(String.valueOf(h.getPackageName()))); if (!again.isEmpty()) { clickNode(again.get(0)); } }   // the tap did not register: tap the Mako row again
-                        if (++tries > 15 && !failTooEarly()) { toast("Clone button not found after ticking " + label + " | " + masterSig(all, cur)); done.run(false); return true; }
+                        if (++tries > 15) { toast("Clone button not found after ticking " + label + " | " + masterSig(all, cur)); done.run(false); return true; }
                         return false;
                     }
                 }
@@ -984,7 +883,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (reuseNo == 0) {                          // a NEW clone must appear first (existing clones are never reused)
                         boolean fresh = badge > maxBefore || (badge == 0 && maxBefore == 0 && !masterSig(all, cur).equals(beforeSig));
                         if (!fresh) {
-                            if (++rescans > 25 && !failTooEarly()) { toast("New " + label + " clone not found"); done.run(false); return true; }
+                            if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }
                             resetListScroll();
                             return false;
                         }
@@ -994,7 +893,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (icon == null && (reuseNo == 0 || badge == 0)) icon = masterLowestIcon(all, cur, label);   // number not exposed: newest = lowest
                     if (icon == null && reuseNo > 0 && badge > 0 && !scrollUp) { scrollUp = true; resetListScroll(); return false; }   // the wanted clone is above: scroll up to it
                     if (icon == null) {
-                        if (++rescans > 25 && !failTooEarly()) { toast(label + " clone not found"); done.run(false); return true; }
+                        if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; }
                         resetListScroll();
                         return false;
                     }
@@ -1021,7 +920,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                         int mx = maxCloneNumber(all, label);          // bottom reached and not seen: the newest clone is the one we made
                         int top = Integer.MIN_VALUE; android.graphics.Rect rr = new android.graphics.Rect();
                         for (AccessibilityNodeInfo c : cloneItems(all, label)) { if (cloneNumber(c) != mx) continue; c.getBoundsInScreen(rr); if (rr.top >= top) { top = rr.top; hit = c; } }
-                        if (hit == null) { if (++rescans > 25 && !failTooEarly()) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
+                        if (hit == null) { if (++rescans > 25) { toast(label + " clone not found"); done.run(false); return true; } resetListScroll(); return false; }
                         reuseNo = mx; lastCloneNo = mx;
                     }
                     openCard(hit);
@@ -1043,7 +942,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                     if (!scrollListTick(all)) return false;
                     if (!scrollUp) { scrollUp = true; resetListScroll(); return false; }
                     scrollUp = false;
-                    if (++rescans > 25 && !failTooEarly()) { toast("New " + label + " clone not found"); done.run(false); return true; }   // still being created: look again
+                    if (++rescans > 25) { toast("New " + label + " clone not found"); done.run(false); return true; }   // still being created: look again
                     resetListScroll();
                     return false;
                 }
@@ -1134,7 +1033,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (inCheck || now - lastGenderCheck < Math.max(150L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
+        if (inCheck || now - lastGenderCheck < Math.max(20L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
         inCheck = true;
         try { runScreenChecks(now); }
         catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
@@ -1149,25 +1048,13 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void runScreenChecks(long now) {
         if (resetBusy) return;                                                    // deleting the clone / restarting: nothing else runs
         java.util.List<AccessibilityNodeInfo> wn = allWindowNodes();
-        // v3.20: the Gender screen (Male + Female + "Gender") = signed in. Marked BEFORE any handler runs, so no error / retry / close path of the
-        // earlier handlers can ever act on it (it used to be marked only when handleGender ran, at the very end of the chain).
-        if (wn.size() >= 3 && !byLabel(wn, "Male", true).isEmpty() && !byLabel(wn, "Female", true).isEmpty()
-                && (!byLabel(wn, "Gender", true).isEmpty() || !byLabel(wn, "Gender cannot be changed", false).isEmpty())) {
-            pastLogin = true; lastGenderSeenAt = now; Cfg.afterGender = true;     // v3.20: normal (slower) waits from here to the end of the mission
-        }
         if (!pastLogin) {                                                           // Mako home / profile on screen = signed in: from now on the app is NEVER closed before the code is bound
             boolean homeNow = false;
             homeNow = homeVisible(wn);
             if (homeNow || isProfileScreen(wn)) pastLogin = true;
-            // v3.14: Tigo / Niko Home that the label check does not recognise: after Google's "I agree" / "Google services" a screen with the app's bottom tab bar
-            // (3+ icons spread over the bottom) in front of the app = signed in. Without this pastLogin stayed false and the 10-min watchdog / error retries CLOSED the app.
-            if (!pastLogin && (agreedOnce || servicesTry > 0) && tabBarVisible(wn) && !launcherInFront() && !cloneOwnScreen(wn)) {
-                pastLogin = true;
-                toast("App home page detected (tab bar) - the app stays open until the mission is finished");
-            }
         }
         if (pastLogin && (bindFieldVisible(wn) || !byLabel(wn, "Cannot be bound", false).isEmpty())) bindDialogAt = now;
-        if ((pastLogin || googlePassed()) && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
+        if (pastLogin && guardLeftApp(now)) return;                                 // signed in but the app went away (Home in front) before the bind: open the same clone again
         if (loadingVisible(wn) || !byLabel(wn, "Google services", false).isEmpty()) OverlayService.loadingAlive();   // incl. the spinner on "Google services"      // slow loading is NOT a failure: never restart the account because of it
         final boolean agreeBusy = Cfg.on("t_agree") && handleAgree(now);                                   // "I agree" FIRST: tapped, checked, tapped again (another way) until the screen is gone
         if (!cloneLoopActive() && !pastLogin) handleMakoLoginIdle(now);                                    // Mako login in front and no clone step running (user skipped steps): tap Google from here
@@ -1201,24 +1088,6 @@ public class EmailAccessibilityService extends AccessibilityService {
         return false;
     }
 
-    /** v3.13: true when the TOPMOST application window belongs to the phone's launcher / System UI = the target app is NOT in front (it was thrown out).
-     *  Window based (z-order), so a notification shade / keyboard / our own overlay can not be mistaken for the launcher. An unreadable top window = false (assume the app). */
-    private boolean launcherInFront() {
-        try {
-            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
-            if (ws == null) return false;
-            for (android.view.accessibility.AccessibilityWindowInfo w : ws) {                 // top window first
-                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-                AccessibilityNodeInfo r = w.getRoot();
-                if (r == null) return false;
-                String pk = String.valueOf(r.getPackageName());
-                if (pk.equals(getPackageName())) continue;
-                return isRecentsPkg(pk);
-            }
-        } catch (Exception ignored) { }
-        return false;
-    }
-
     private long leaveSince, lastLeaveReopen;
     private int leaveReopens;
 
@@ -1227,14 +1096,13 @@ public class EmailAccessibilityService extends AccessibilityService {
     private boolean guardLeftApp(long now) {
         String ap = activePkg();
         boolean home = !ap.isEmpty() && !ap.equals(getPackageName()) && !ap.toLowerCase().startsWith("com.android.systemui") && isRecentsPkg(ap);
-        if (home && !launcherInFront()) home = false;                                  // v3.13: the launcher must really be the top window (not just the first node of the active window)
         if (home && (profileBusy || bindDialogSeenRecently() || realAppWindowVisible())) home = false;   // v3.12: Bind running or a real app screen (Mako / dialog / keyboard) is up = the app was NOT left
         if (!home || lastCloneNo <= 0 || inClose) { leaveSince = 0; return false; }
-        if (leaveSince == 0) { leaveSince = now; toast("UNKNOWN SCREEN - the app was left. Last actions:\n" + actLogText()); return false; }
+        if (leaveSince == 0) { leaveSince = now; return false; }
         final boolean ag = afterGenderWindow();
-        if (now - leaveSince < (ag ? 1200L : 2000L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
+        if (now - leaveSince < (ag ? 600L : 1500L) || now - lastLeaveReopen < (ag ? 2_500L : 8_000L) || leaveReopens >= Cfg.i("leave_retries")) return false;
         leaveSince = 0; lastLeaveReopen = now; leaveReopens++;
-        toast("The app was left before the mission was finished - opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
+        toast("The app was left before the mission was finished - closing it in Recents and opening the same clone again (" + leaveReopens + "/" + Cfg.i("leave_retries") + ")");
         OverlayService.reopenAfterLeave();
         return true;
     }
@@ -1248,8 +1116,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (now - lastUnclaimed > 3000L) { unclaimedSince = now; blindTries = 0; }
         lastUnclaimed = now;
         if (!pastLogin || profileBusy || profileScrolled || !Cfg.on("t_profile")) return;
-        if (now - unclaimedSince < 4000L) return;
-        if (launcherInFront()) return;                                              // v3.13: the app is not in front: a blind tap would open another app from the launcher                                   // give the normal handlers 4 s first
+        if (now - unclaimedSince < 4000L) return;                                   // give the normal handlers 4 s first
         if (now - lastPicTap < 4000L) return;                                       // the Birthday arrow was just pressed: wait for the next screen
         if (progressScreenVisible()) return;
         if (now - lastBlindTap < Cfg.msSafe(1300L)) return;
@@ -1326,8 +1193,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (!(band && pill)) return;                                            // not the Birthday screen (the Gender screen has the pill but no grey band)
         final float cx = (minX + maxX) / 2f, cy = (y1 + y2) / 2f;
         final long now = android.os.SystemClock.uptimeMillis();
-        if (now - lastPicTap < 2500L) return;
-        if (now - lastBirthdayHandled < 3000L || now < birthdayBusyUntil) return;   // v3.19: the readable handler is working this screen: no 2nd finger
+        if (now - lastPicTap < 1400L) return;
         lastPicTap = now;
         final int k = picTaps++;
         final float jx = cx + ((k % 3) - 1) * w * 0.03f, jy = cy + (((k / 3) % 3) - 1) * h * 0.008f;     // each try a little different, still inside the pill
@@ -1415,7 +1281,6 @@ public class EmailAccessibilityService extends AccessibilityService {
         profileScrolled = false; profileTries = 0; profileRound = 0; profileTapAt = 0; lastProfileTap = 0; lastHomeSeen = 0;      // nothing of the finished account may leak into the next one
         rewardSeen = false; rewardTry = 0; popupGoneAt = 0; strayBacks = 0; alreadyBoundAt = 0; confirmMiss = 0;
         genderMaleTaps = 0; genderBlind = 0; genderTry = 0; servicesTry = 0; servicesBlind = 0;
-        lastGenderSeenAt = 0; Cfg.afterGender = false; googleDone = false; agreedOnce = false;
     }
 
     /** The pair stays in the tool's stock until Google's sign-in is really finished: the password screen was shown and then
@@ -1437,7 +1302,6 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (clearSince == 0) clearSince = now;
         if (next || now - clearSince > FINISH_GRACE_MS) {
             sawPass = false; clearSince = 0; errBacks = 0; errRestarts = 0;     // a sign-in worked: the error-retry budget is full again
-            googleDone = true;                                                  // v3.20: Google part finished - the app stays open from here
             OverlayService.finishStock();
             toast("Sign-in done - pair removed from the pool");
         }
@@ -1657,11 +1521,6 @@ public class EmailAccessibilityService extends AccessibilityService {
      *  recents = swipe its card away (never Force stop), force = Force stop until the button is greyed out, both = Recents first, Force stop if Recents fails.
      *  Always ends: a hard 2-minute limit calls {@code done0} even if a screen never appeared, so the tool can never hang here. */
     void closeAppViaRecents(final Done done0) {
-        if (genderLocked()) {                                                      // v3.20: Gender screen passed, mission not finished: NEVER close the app
-            resetBusy = false; inClose = false;
-            toast("Close refused: the sign-in is past the Gender screen - the app stays open until the mission is finished");
-            return;
-        }
         OverlayService.hideForClose(true);
         final int token = ++closeToken;
         inClose = true; resetBusy = true;                                         // while Recents / Force stop are worked NO other handler may tap, click or swipe (they hit the Recents screen and opened other apps)
@@ -2480,13 +2339,6 @@ public class EmailAccessibilityService extends AccessibilityService {
         return cnt >= 3 && minX < dm.widthPixels * 0.35f && maxX > dm.widthPixels * 0.65f;
     }
 
-    /** The clone app's OWN screens (Multiple App list / Clone buttons): never the target app's pages. */
-    private boolean cloneOwnScreen(java.util.List<AccessibilityNodeInfo> all) {
-        String cp = cloneAppPkg;
-        return cp != null && cp.equals(activePkg())
-                && (!byLabel(all, "Multiple", false).isEmpty() || !byLabel(all, "Clone", false).isEmpty() || !byLabel(all, "Add App", false).isEmpty());
-    }
-
     /** The home screen of the app: Mako ("Start Random Call"), Tigo ("Start" + "Free"), Niko ("Start" with a camera icon). The Start button must be in the
      *  lower part of the screen and the screen must not be the clone app's own (Multiple App / Clone Master), so no other screen is mistaken for Home. */
     private boolean homeVisible(java.util.List<AccessibilityNodeInfo> all) {
@@ -3103,7 +2955,6 @@ public class EmailAccessibilityService extends AccessibilityService {
     }
 
     private void tapProfile(java.util.List<AccessibilityNodeInfo> all, int attempt) {
-        if (launcherInFront()) { toast("Profile tap skipped: the phone's Home screen is in front, not the app"); return; }   // v3.13: this spot is a launcher dock icon = another app opens
         android.util.DisplayMetrics dm = realDm();
         float W = dm.widthPixels, H = dm.heightPixels;
         AccessibilityNodeInfo tab = findProfileTab(all);
@@ -3143,7 +2994,7 @@ public class EmailAccessibilityService extends AccessibilityService {
     // ------------------------------------------------------------------ Birthday screen (Tigo / Niko): Year / Month / Day wheels -> 2000-01-01 -> Confirm
 
     private static final int BDAY_YEAR = 2000, BDAY_MONTH = 1, BDAY_DAY = 1;
-    private long birthdayBusyUntil, birthdayConfirmAt, lastBirthdayHandled;
+    private long birthdayBusyUntil, birthdayConfirmAt;
     private int birthdayDir = 1;            // 1: a finger drag DOWN lowers the value, -1: it raises it (found out by looking at the result)
     private int birthdayLast = Integer.MIN_VALUE, birthdayStuck, birthdayBlind, birthdayConfirmTry, birthdayDrags;
     private String birthdayLastCol = "";
@@ -3186,15 +3037,11 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void wheelDrag(float x, float y, float rows, float pitch) {
         android.graphics.Path p = new android.graphics.Path();
         p.moveTo(x, y);
-        // v3.17: the drag must END inside the app (never past the screen edge / navigation bar: that can act as a system gesture and throw the app out)
-        float H = realDm().heightPixels, y2 = y + rows * pitch;
-        y2 = Math.max(H * 0.12f, Math.min(y2, navBarTop(H) - H * 0.04f));
-        if (Math.abs(y2 - y) < H * 0.01f) y2 = y + (rows >= 0 ? 1 : -1) * H * 0.02f;
-        p.lineTo(x, y2);
+        p.lineTo(x, y + rows * pitch);
         long dur = 450 + (long) (Math.abs(rows) * 60);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
                 strokeOf(p, 0, dur)).build(), null, null);
-        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + dur + 750L;     // v3.19: REAL time (drag length + wheel settle). msSafe() shrank it to 350 ms = the next drag / Confirm started while the finger was still moving
+        birthdayBusyUntil = android.os.SystemClock.uptimeMillis() + Cfg.msSafe(dur + 900);
     }
 
     /** True while the Birthday screen is on: sets Year 2000, Month 01, Day 01 (whatever the wheels show first), then presses Confirm. */
@@ -3203,7 +3050,6 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         if (!birthdayVisible(all)) { birthdayLast = Integer.MIN_VALUE; birthdayStuck = 0; birthdayBlind = 0; birthdayConfirmTry = 0; birthdayDrags = 0; birthdayDir = 1; birthdayLastCol = ""; return false; }
         pastLogin = true;                                                      // Birthday screen = signed in
-        lastBirthdayHandled = now;
         if (now < birthdayBusyUntil) return true;
         android.util.DisplayMetrics dm = realDm();
         String[] names = {"Year", "Month", "Day"};
@@ -3248,10 +3094,9 @@ public class EmailAccessibilityService extends AccessibilityService {
             toast("Birthday: " + names[i] + " " + cur + " -> " + want[i]);
             return true;
         }
-        if (!allOk && birthdayDrags < 20) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
-        if (now - birthdayConfirmAt < 1800L) return true;                               // v3.19: real 1.8 s (was 350 ms at full speed): the app needs time to leave the Birthday screen, a 2nd / 3rd press hits the NEXT screen                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
+        if (!allOk && birthdayDrags < 12) return true;                                  // wheels will not move to 2000-01-01 after 12 drags: the arrow is pressed anyway (the date shown is accepted by the app)
+        if (now - birthdayConfirmAt < Cfg.msSafe(900L)) return true;                      // pressed and the Birthday screen is still here after 0.9 s: check the wheels, press again
         birthdayConfirmAt = now;
-        lastPicTap = now;                                                    // v3.19: the picture tap and the blind Home tap wait after every Confirm press
         AccessibilityNodeInfo btn = null;
         for (AccessibilityNodeInfo n : byLabel(all, "Confirm", true)) if (n.isVisibleToUser()) { btn = n; break; }
         if (btn == null) for (AccessibilityNodeInfo n : byLabel(all, "Continue", true)) if (n.isVisibleToUser()) { btn = n; break; }
@@ -3428,7 +3273,7 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     private java.util.List<AccessibilityNodeInfo> allWindowNodes() {
         long t0 = android.os.SystemClock.uptimeMillis();
-        if (scanCache != null && t0 - scanAt < 100) return new java.util.ArrayList<>(scanCache);   // same tick: do not scan again
+        if (scanCache != null && t0 - scanAt < 60) return new java.util.ArrayList<>(scanCache);   // same tick: do not scan again
         java.util.List<AccessibilityNodeInfo> l = new java.util.ArrayList<>();
         final int gen0 = stopGen;
         try {

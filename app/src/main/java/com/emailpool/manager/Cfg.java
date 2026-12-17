@@ -58,37 +58,30 @@ final class Cfg {
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
     /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
-    static final float FULL_SPEED = 10000f;   // v2.143: 2x the previous full speed (loading waits use msLoad: never below half of their base, so they stay as they were)
+    static final float FULL_SPEED = 20000f;   // v3.13: 2x again (v2.143 was 2x). Loading waits use msLoad (never below half of their base) and tap gates use msSafe (never below 350 ms), so they stay as they were.
+    /** Mail / password / Bind PASTE steps keep their own (previous) speed: their max waits are already at the floor and a shorter wait only makes a paste miss the field. */
+    static final float PASTE_SPEED = 10000f;
 
-    /** v3.20: OPTIONAL slower speed from the Gender screen until the mission ends. Only used when the Settings switch "s_slow" is ON (default OFF = the speed stays exactly
-     *  as before). The value is the Settings slider "speed_slow" (100 = the normal base waits). */
-    static float slowSpeed() { return sp == null ? 100f : Math.max(SPEED_MIN, Math.min(SPEED_MAX, sp.getFloat("speed_slow", 100f))); }
-    static boolean slowOn() { return sp != null && sp.getFloat("s_slow", 0f) >= 0.5f; }
-    /** true from the moment the Gender screen is seen until the mission ends / STOP (set by the accessibility service). */
-    static volatile boolean afterGender;
+    private static float speedPct() { return FULL_SPEED; }
 
-    private static float speedPct() { return afterGender && slowOn() ? slowSpeed() : FULL_SPEED; }
-
-    private static float pastePct() { return afterGender && slowOn() ? slowSpeed() : FULL_SPEED; }
+    private static float pastePct() { return PASTE_SPEED; }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
-    private static boolean isSwitch(String k) { return k.startsWith("m_") || k.equals("t_toast") || k.equals("s_slow"); }
+    private static boolean isSwitch(String k) { return k.startsWith("m_") || k.equals("t_toast"); }
 
     private static float val(String k) {
-        if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : (k.equals("s_slow") ? 0f : 1f);
+        if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : 1f;
         Object[] tn = tune(k);
         if (tn != null) return (Float) tn[7];   // fixed maximum wait / count (not editable any more)
         float s = speedPct();
         switch (k) {
-            case "speed_slow":   return slowSpeed();
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(500f * 100f / FULL_SPEED, 60f, 2000f);   // v3.20: screen LOOKING stays at full speed always (a new screen is acted on at once); only the waits between actions are slower after Gender
-            //   // v3.19: floor 60 (was 8)
-            case "tap_ms":       return clamp(72f * 100f / s, 60f, 300f);    // v3.19: floor 60 ms (was 20 ms: too short a touch, ignored / double-fired by the app)
-            case "swipe_ms":     return clamp(300f * 100f / s, 220f, 1200f); // v3.19: floor 220 ms (was 40 ms = a fling that the phone can read as a system gesture)
+            case "poll_ms":      return clamp(500f * 100f / s, 4f, 2000f);
+            case "tap_ms":       return clamp(72f * 100f / s, 20f, 300f);
+            case "swipe_ms":     return clamp(300f * 100f / s, 40f, 1200f);
             case "hold_ms":      return clamp(550f * 100f / s, 100f, 2000f);
             case "drag_ms":      return clamp(650f * 100f / s, 125f, 2500f);
             case "repeat_s":     return clamp(5f * 100f / s, 0f, 30f);
@@ -133,14 +126,14 @@ final class Cfg {
     /** A wait scaled by the global speed (higher speed -> shorter wait). */
     static long ms(long base) {
         if (base <= 0) return base;
-        return Math.max(4L, Math.round(base * 100f / speedPct()));   // floor 3 ms so a huge speed never turns a wait into 0
+        return Math.max(2L, Math.round(base * 100f / speedPct()));   // floor 2 ms so a huge speed never turns a wait into 0
     }
 
     /** A GATE that stops the same risky action (Back, blind tap, admin / reward / profile / gender tap ...) from being repeated too soon: as fast as the speed says,
      *  but never shorter than 350 ms (or the base itself when that is smaller) - the screen needs that long to react, otherwise one tap becomes two and the app is left / a wrong app opens. */
     static long msSafe(long base) {
         if (base <= 0) return base;
-        return Math.max(ms(base), Math.min(base, 600L));   // v3.19: 600 (was 350)
+        return Math.max(ms(base), Math.min(base, 350L));
     }
 
     /** A wait for a screen / list that is still LOADING or rendering: speed may shorten it, but never below half of the base time. */
@@ -179,11 +172,8 @@ final class Cfg {
             msg.put(sw("m_tap", "Tap position messages", "Where every tap goes: \"TAP at 540,1959px = 50 % , 83.7 %\", \"NODE CLICK ...\", \"PROFILE tap try N\", \"Birthday arrow try N\"."));
             msg.put(sw("m_problem", "Problem messages", "When something failed or is retried: \"Google error - Back ...\", \"... not found\", \"Timed out\", \"Bind failed ...\", \"Stuck loading ...\"."));
             msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
-            JSONArray spd = new JSONArray();
-            spd.put(sw("s_slow", "Slower waits after Gender (off = speed unchanged)", "OFF (default) = the tool keeps its normal full speed all the way. ON = from the Gender screen until the mission ends every wait / tap / paste uses the speed below. Looking at the screen stays instant either way."));
-            spd.put(item("speed_slow", "Speed after Gender", "Only used when the switch above is ON. 100 % = normal base waits, lower = slower, higher = faster."));
             return new JSONArray()
-                    .put(new JSONObject().put("title", "Speed").put("items", spd))
+
                     .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
@@ -191,7 +181,7 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        if (k.equals("speed_slow")) sp.edit().putFloat(k, (float) Math.max(SPEED_MIN, Math.min(SPEED_MAX, v))).apply();
+        // no speed setting any more: nothing else is stored
     }
 
     static String cloneApp() {

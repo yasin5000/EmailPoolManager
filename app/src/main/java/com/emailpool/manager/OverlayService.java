@@ -451,7 +451,7 @@ public class OverlayService extends Service {
         final EmailAccessibilityService a = EmailAccessibilityService.instance;
         if (a == null) return;
         if (!licensed()) { a.errorResetFinished(); return; }
-        if (a.pastLogin || a.googlePassed()) {           // signed in already (or Google part done, loading): the app is NEVER closed
+        if (a.pastLogin) {                               // signed in already: the app is NEVER closed
             a.errorResetFinished();
             Toast.makeText(this, "Signed in - not closing the app", Toast.LENGTH_SHORT).show();
             return;
@@ -572,12 +572,11 @@ public class OverlayService extends Service {
         main.removeCallbacks(watchdog);
         if (!repeatOn || nextPending || !playing) return;      // REPEAT off, already restarting, or STOP pressed
         EmailAccessibilityService a = EmailAccessibilityService.instance;
-        if (a != null && !a.pastLogin && !a.googlePassed() && a.lastCloneNo > 0) {  // not signed in after the long wait: close the app, open the SAME clone again
+        if (a != null && !a.pastLogin && a.lastCloneNo > 0) {  // not signed in after the long wait: close the app, open the SAME clone again
             Toast.makeText(this, why + " - closing the app, same clone again", Toast.LENGTH_LONG).show();
             restartAfterError();
             return;
         }
-        if (a != null && a.googlePassed() && !a.pastLogin) { main.postDelayed(watchdog, WATCHDOG_MS); return; }   // v3.20: Google part done, still loading: keep waiting, never close
         if (a != null && a.pastLogin) {                        // signed in but the code is not bound yet: NEVER clear Recents, keep trying the bind
             main.postDelayed(watchdog, WATCHDOG_MS);
             if (!a.bindBusy()) a.retryBind(why);                 // bind already running = leave it alone
@@ -788,7 +787,6 @@ public class OverlayService extends Service {
 
     private void doPlay() {
         if (!licensed() || debounced()) return;
-        if (!playing) { final EmailAccessibilityService a0 = EmailAccessibilityService.instance; if (a0 != null) a0.resetAuto(); }   // v3.20: a fresh PLAY never inherits the "app stays open" lock of an old mission
         autoOn = true;                                          // from now on every screen handler is active
         readyMode = false;
         reopenSame = false;
@@ -915,8 +913,7 @@ public class OverlayService extends Service {
             s.updatePlayState();
             // v3.11: remove the Multiple App / clone cards from Recents first (a half-dead app is cleaned), then open the SAME clone again.
             // The account stays signed in inside the clone, so the screen checks go on from whatever the interface shows.
-            // v3.13: NO Recents sweep any more (it killed the app and the swipes / taps could land on another app): just open the same clone again.
-            s.main.postDelayed(() -> { if (s.playing && autoOn) { s.reopenSame = a.lastCloneNo > 0; s.findAndOpen(); } }, 300);
+            a.closeAppViaRecents(ok -> s.main.post(() -> { if (s.playing && autoOn) { s.reopenSame = a.lastCloneNo > 0; s.findAndOpen(); } }));
         });
     }
 
@@ -1262,7 +1259,7 @@ public class OverlayService extends Service {
     /** What happens when the clone / open step ends (also used by RESUME). */
     private EmailAccessibilityService.Done cloneCallback() {
         return ok -> main.post(() -> {
-            if (!ok && EmailAccessibilityService.instance != null && (EmailAccessibilityService.instance.pastLogin || EmailAccessibilityService.instance.googlePassed() || EmailAccessibilityService.instance.progressScreenVisible())) {
+            if (!ok && EmailAccessibilityService.instance != null && (EmailAccessibilityService.instance.pastLogin || EmailAccessibilityService.instance.progressScreenVisible())) {
                 updatePlayState();                               // timed out, but the sign-in screens are clearly moving: keep running, never close the app
                 return;
             }
