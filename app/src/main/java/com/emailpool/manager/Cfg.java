@@ -60,25 +60,28 @@ final class Cfg {
     /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
     static final float FULL_SPEED = 10000f;   // v2.143: 2x the previous full speed (loading waits use msLoad: never below half of their base, so they stay as they were)
 
-    /** v3.20: speed used from the Gender screen until the mission ends (Home, reward popup, profile, Bind ...). 100 = the normal base waits. Raise it to go faster. */
-    static final float AFTER_GENDER_SPEED = 100f;
+    /** v3.20: OPTIONAL slower speed from the Gender screen until the mission ends. Only used when the Settings switch "s_slow" is ON (default OFF = the speed stays exactly
+     *  as before). The value is the Settings slider "speed_slow" (100 = the normal base waits). */
+    static float slowSpeed() { return sp == null ? 100f : Math.max(SPEED_MIN, Math.min(SPEED_MAX, sp.getFloat("speed_slow", 100f))); }
+    static boolean slowOn() { return sp != null && sp.getFloat("s_slow", 0f) >= 0.5f; }
     /** true from the moment the Gender screen is seen until the mission ends / STOP (set by the accessibility service). */
     static volatile boolean afterGender;
 
-    private static float speedPct() { return afterGender ? AFTER_GENDER_SPEED : FULL_SPEED; }
+    private static float speedPct() { return afterGender && slowOn() ? slowSpeed() : FULL_SPEED; }
 
-    private static float pastePct() { return afterGender ? AFTER_GENDER_SPEED : FULL_SPEED; }
+    private static float pastePct() { return afterGender && slowOn() ? slowSpeed() : FULL_SPEED; }
 
     /** Value of a setting. Times are scaled by the speed (at 65 % they equal the v2.37 slow preset). */
     /** On / off switches of the Settings page (the messages): m_* and t_toast. Saved as 1 / 0, default ON. */
-    private static boolean isSwitch(String k) { return k.startsWith("m_") || k.equals("t_toast"); }
+    private static boolean isSwitch(String k) { return k.startsWith("m_") || k.equals("t_toast") || k.equals("s_slow"); }
 
     private static float val(String k) {
-        if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : 1f;
+        if (isSwitch(k)) return sp != null && sp.contains(k) ? sp.getFloat(k, 1f) : (k.equals("s_slow") ? 0f : 1f);
         Object[] tn = tune(k);
         if (tn != null) return (Float) tn[7];   // fixed maximum wait / count (not editable any more)
         float s = speedPct();
         switch (k) {
+            case "speed_slow":   return slowSpeed();
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
@@ -176,8 +179,11 @@ final class Cfg {
             msg.put(sw("m_tap", "Tap position messages", "Where every tap goes: \"TAP at 540,1959px = 50 % , 83.7 %\", \"NODE CLICK ...\", \"PROFILE tap try N\", \"Birthday arrow try N\"."));
             msg.put(sw("m_problem", "Problem messages", "When something failed or is retried: \"Google error - Back ...\", \"... not found\", \"Timed out\", \"Bind failed ...\", \"Stuck loading ...\"."));
             msg.put(sw("m_diag", "Diagnostic messages", "\"UNKNOWN SCREEN ...\" (what the tool can read on a screen it does not know), \"ERROR in screen check\", screenshot problems."));
+            JSONArray spd = new JSONArray();
+            spd.put(sw("s_slow", "Slower waits after Gender (off = speed unchanged)", "OFF (default) = the tool keeps its normal full speed all the way. ON = from the Gender screen until the mission ends every wait / tap / paste uses the speed below. Looking at the screen stays instant either way."));
+            spd.put(item("speed_slow", "Speed after Gender", "Only used when the switch above is ON. 100 % = normal base waits, lower = slower, higher = faster."));
             return new JSONArray()
-
+                    .put(new JSONObject().put("title", "Speed").put("items", spd))
                     .put(new JSONObject().put("title", "Messages (on / off)").put("items", msg)).toString();
         } catch (Exception e) { return "[]"; }
     }
@@ -185,7 +191,7 @@ final class Cfg {
     static void set(String k, double v) {
         if (sp == null) return;
         if (isSwitch(k)) { sp.edit().putFloat(k, v >= 0.5 ? 1f : 0f).apply(); return; }
-        // no speed setting any more: nothing else is stored
+        if (k.equals("speed_slow")) sp.edit().putFloat(k, (float) Math.max(SPEED_MIN, Math.min(SPEED_MAX, v))).apply();
     }
 
     static String cloneApp() {
