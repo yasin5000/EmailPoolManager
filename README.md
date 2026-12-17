@@ -804,3 +804,8 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 * The "box has focus?" check used the 60 ms scan cache (an old snapshot) and the paste wait was capped at 5 ms, so the first paste always went into a box that was not ready, was wiped, and the tool had to look, wait and paste again. Now: the focus is read LIVE, the first paste goes out the moment the cursor is in the box (up to 0.12 s wait at most), so the first paste lands.
 * After the node click the tool looks at the live node: the extra real tap (20 ms gesture + dispatch) is only sent when the box really did not take focus.
 * Paste watch loop every 10 ms (was 15 ms). Mail and password use the same code.
+
+## v3.20 (1 ms screen detection, faster I agree)
+* Mail / password and I agree screens are looked for every ~1 ms on a FRESH screen read (the 60 ms scan cache is cleared each look; screen-check throttle 20 ms -> 1 ms; poll 4 ms -> 1 ms).
+* Paste: checked every 5 ms, the text must show within 20 ms of an accepted paste, otherwise it is pasted again (a refused paste is repeated at the next look). Password: after 2 accepted pastes it is trusted and NEXT is pressed (unchanged).
+* I agree: tapped the moment it is seen (2 ms tap). If Mako's bubble sits on it: our tool slides away (+0.05 s), the bubble is dragged off, looked at again after 0.05 s and dragged AGAIN at once when still there (max 4), then the tap. Screen still unchanged 0.5 s after the tap -> tap again (node click / centre / upper part in turn). Was 1.2 s, and the 2.3 s sequence lock made it ~2.3 s.

@@ -340,13 +340,15 @@ public class EmailAccessibilityService extends AccessibilityService {
         return y;
     }
 
-    private void tapAt(float x, float y) {
+    private void tapAt(float x, float y) { tapAt(x, y, Cfg.i("tap_ms")); }
+
+    private void tapAt(float x, float y, int durMs) {
         y = safeY(y);
         toast("TAP at " + posTxt(x, y));
         android.graphics.Path path = new android.graphics.Path();
         path.moveTo(x, y);
         dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(
-                strokeOf(path, 0, Cfg.i("tap_ms"))).build(), null, null);
+                strokeOf(path, 0, durMs)).build(), null, null);
     }
 
     private int cloneClickTry;
@@ -1034,8 +1036,9 @@ public class EmailAccessibilityService extends AccessibilityService {
     private void maybeHandleGender() {
         if (!OverlayService.running || !OverlayService.autoOn) return;   // only after PLAY, and never after STOP
         long now = android.os.SystemClock.uptimeMillis();
-        if (inCheck || now - lastGenderCheck < Math.max(20L, Cfg.ms(120L))) return;                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
+        if (inCheck || now - lastGenderCheck < 1L) return;        // v3.20: no throttle (1 ms)                      // throttle (every action has its own repeat gate, so a new screen is handled at once)
         inCheck = true;
+        scanCache = null;                                                       // v3.20: always a FRESH screen read (the 60 ms cache made I agree / mail / password up to 60 ms late)
         try { runScreenChecks(now); }
         catch (Throwable ex) {                                                  // a crash in a handler used to be invisible: say it
             if (now - lastErrToast > 4000L) { lastErrToast = now; toast("ERROR in screen check: " + ex + " @ " + (ex.getStackTrace().length > 0 ? ex.getStackTrace()[0].getMethodName() + ":" + ex.getStackTrace()[0].getLineNumber() : "")); }
@@ -3396,8 +3399,8 @@ public class EmailAccessibilityService extends AccessibilityService {
                         android.accessibilityservice.GestureDescription.StrokeDescription s2 = contStroke(s1, move, 0, Cfg.i("drag_ms"), false);   // ...then drag up
                         boolean ok2 = dispatchG(new android.accessibilityservice.GestureDescription.Builder().addStroke(s2).build(),
                                 new GestureResultCallback() {
-                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
-                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 300); }
+                                    @Override public void onCompleted(android.accessibilityservice.GestureDescription d2) { postS(after, 50); }
+                                    @Override public void onCancelled(android.accessibilityservice.GestureDescription d2) { postS(after, 50); }
                                 }, null);
                         if (!ok2) after.run();
                     }
@@ -3427,8 +3430,8 @@ public class EmailAccessibilityService extends AccessibilityService {
             n.getBoundsInScreen(r);
             int m = attempt % 3;                                         // three different ways, one after the other, until the screen is gone
             if (m == 0 || r.width() <= 0) clickNode(n);
-            else if (m == 1) tapAt(r.centerX(), r.centerY());
-            else tapAt(r.centerX(), r.top + r.height() * 0.35f);
+            else if (m == 1) tapAt(r.centerX(), r.centerY(), 2);                   // v3.20: 2 ms tap
+            else tapAt(r.centerX(), r.top + r.height() * 0.35f, 2);
             toast("Tapped I agree (try " + (attempt + 1) + ")");
         } catch (Exception ignored) { }
     }
@@ -3518,23 +3521,35 @@ public class EmailAccessibilityService extends AccessibilityService {
         // Loading AFTER a tap = Google is working: wait (but not for ever: a stray spinner must not block the retries). Before the first tap nothing blocks.
         if (agreeTaps > 0 && now - agreeLastTap < 25_000L && (loadingVisible(all) || spinnerVisible(all))) { agreeLoadUntil = now + 3000; return true; }
         if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
-        if (agreeTaps > 0 && now - agreeLastTap < 1200) return true;                 // v3.18: re-tap after 1.2 s (was 2 s) if the screen did not react                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
-        if (now < agreeBusyUntil) return true;
+        if (agreeSeq && now - agreeSeqAt < 4000L) return true;                       // v3.20: a bubble move + tap is running right now
+        if (agreeTaps > 0 && now - agreeLastTap < 500) return true;                  // v3.20: screen still there 0.5 s after the tap -> tap again (another way)
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
-        final long wait = OverlayService.dragToTop() ? 500 : 0;
-        agreeBusyUntil = now + Cfg.msSafe(wait + 2300);                                   // one sequence at a time
+        final long wait = OverlayService.dragToTop() ? 50 : 0;                       // v3.20: our tool slides away: +0.05 s (was 0.5 s)
+        agreeSeq = true; agreeSeqAt = now;
         final int tryNo = agreeTaps++;
-        agreeLastTap = now;
-        postS(() -> {
-            try {
-                final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
-                if (blocker == null) { pressAgreeHidden(tryNo); return; }
-                toast("Dragging the floating bubble away");
-                dragAway(blocker, () -> pressAgreeHidden(tryNo));
-            } catch (Exception e) { pressAgreeHidden(tryNo); }
-        }, wait);
+        postS(() -> agreeSequence(ar, tryNo, 0), wait);
         return true;
+    }
+
+    private boolean agreeSeq;
+    private long agreeSeqAt;
+
+    /** v3.20: "I agree" seen -> if Mako's bubble sits on it, drag it off at once, look again (+0.05 s) and drag AGAIN at once if it is still there; then tap (2 ms). */
+    private void agreeSequence(final android.graphics.Rect ar, final int tryNo, final int moves) {
+        try {
+            final android.graphics.Rect blocker = Cfg.on("t_drag") ? findBlocker(ar) : null;
+            if (blocker == null || moves >= 4) { agreeTapNow(tryNo); return; }
+            toast("Dragging the floating bubble away" + (moves > 0 ? " (again)" : ""));
+            dragAway(blocker, () -> agreeSequence(ar, tryNo, moves + 1));
+        } catch (Exception e) { agreeTapNow(tryNo); }
+    }
+
+    private void agreeTapNow(int tryNo) {
+        agreeLastTap = android.os.SystemClock.uptimeMillis();
+        agreeSeq = false;
+        pressAgree(tryNo);
+        postS(() -> OverlayService.hideForClose(false), 1800);
     }
 
     /** Re-checks the screen every ~0.9 s so a screen that loads late is never missed (events alone can be throttled away). */
@@ -3549,9 +3564,9 @@ public class EmailAccessibilityService extends AccessibilityService {
     private final Runnable pasteTicker = new Runnable() {
         @Override public void run() {
             try {
-                if (OverlayService.running && OverlayService.autoOn && !resetBusy && !inClose && !inCheck) handleSignIn();
+                if (OverlayService.running && OverlayService.autoOn && !resetBusy && !inClose && !inCheck) { scanCache = null; handleSignIn(); }   // v3.20: fresh read every tick
             } catch (Throwable ignored) { }
-            h.postDelayed(this, Math.max(15L, Cfg.msp(60L)));
+            h.postDelayed(this, 1L);                                                  // v3.20: mail / password screen is looked for every ~1 ms (the next look starts when the last one is done)
         }
     };
 

@@ -80,7 +80,7 @@ final class Cfg {
             case "speed":        return s;
             case "paste_speed":  return pastePct();
             // ---- derived from speed
-            case "poll_ms":      return clamp(500f * 100f / s, 4f, 2000f);
+            case "poll_ms":      return clamp(500f * 100f / s, 1f, 2000f);
             case "tap_ms":       return clamp(72f * 100f / s, 20f, 300f);
             case "swipe_ms":     return clamp(300f * 100f / s, 40f, 1200f);
             case "hold_ms":      return clamp(550f * 100f / s, 100f, 2000f);
