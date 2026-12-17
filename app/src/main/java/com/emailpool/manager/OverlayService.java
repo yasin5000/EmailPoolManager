@@ -636,7 +636,7 @@ public class OverlayService extends Service {
         if (a == null) return;
         if (!tapped) tapped = a.focusEmailField();
         final boolean tp = tapped;
-        long max = Cfg.msp(Cfg.i("paste_tap_ms") + Cfg.i("paste_focus_ms"));
+        long max = Math.max(Cfg.msp(Cfg.i("paste_tap_ms") + Cfg.i("paste_focus_ms")), 120L);   // v3.19: wait for the cursor up to 0.12 s (real time), paste the moment it is there; the old 5 ms cap pasted into a box that was not ready yet, got wiped and had to paste again
         if ((tp && a.fieldFocused()) || android.os.SystemClock.uptimeMillis() - t0 >= max) { autoPasteTry(pass, 0); return; }
         main.postDelayed(() -> autoFocusTry(pass, t0, tp), Math.max(8L, Cfg.msp(40)));
     }
@@ -668,7 +668,7 @@ public class OverlayService extends Service {
         chk = attempt == 0 ? Math.min(chk, 60L) : Math.min(chk, 100L);   // v3.17: look sooner, paste again sooner
         long max = Cfg.msp(ok ? chk : Math.max(100L, Math.min(Cfg.i("paste_retry_ms"), 200L)));
         if (android.os.SystemClock.uptimeMillis() - t0 < max) {
-            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(15L, Cfg.msp(40)));
+            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(10L, Cfg.msp(40)));
             return;
         }
         // password boxes may hide their text from accessibility, so after a few accepted pastes trust the result
@@ -1224,9 +1224,9 @@ public class OverlayService extends Service {
         if (!playing) return;
         final EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null || pkg == null || pkg.equals(s.frontPkg())) { startClone(pkg); return; }
-        if (n < 18) {                                           // up to 9 s: a cold start of a clone app with many clones is slow - pressing Home
-            if (n == 5 || n == 11) { try { startActivity(launch); } catch (Exception ignored) { } }   // while it is still starting throws it out again
-            main.postDelayed(() -> startVerified(launch, pkg, n + 1), 500);
+        if (n < 112) {                                          // up to 9 s (v3.18: looked at every 80 ms, was 500 ms): a cold start of a clone app with many clones is slow - pressing Home
+            if (n == 31 || n == 69) { try { startActivity(launch); } catch (Exception ignored) { } }   // after 2.5 s / 5.5 s: launch again (while it is still starting, Home would throw it out)
+            main.postDelayed(() -> startVerified(launch, pkg, n + 1), 80);
             return;
         }
         Toast.makeText(this, target() + " did not open by itself - tapping its icon", Toast.LENGTH_SHORT).show();
@@ -1245,7 +1245,7 @@ public class OverlayService extends Service {
         if (!playing || seq != stopSeq) return;
         final EmailAccessibilityService s = EmailAccessibilityService.instance;
         if (s == null || pkg.equals(s.frontPkg())) { startClone(pkg); return; }
-        if (n < 10) { main.postDelayed(() -> waitFront(pkg, n + 1, seq), 500); return; }
+        if (n < 62) { main.postDelayed(() -> waitFront(pkg, n + 1, seq), 80); return; }   // v3.18: 5 s in 80 ms steps (was 500 ms steps)
         if (openTries < MAX_OPEN_TRIES) {
             openTries++;
             Toast.makeText(this, target() + " did not open - trying again (" + openTries + "/" + MAX_OPEN_TRIES + ")", Toast.LENGTH_SHORT).show();

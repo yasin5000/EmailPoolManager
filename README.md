@@ -793,3 +793,14 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 ## v3.17 (speed x50, faster mail / password paste)
 * FULL_SPEED 20000 -> 1000000 (50x), PASTE_SPEED 10000 -> 500000 (50x). Waits that already sit at their floor (2 ms, the 350 ms tap gate, half of a loading wait, 5 ms paste floor) do not get shorter; only waits above their floor shrink.
 * Mail / password: the box is tapped as soon as it is seen, the text is pasted the moment it has focus, checked after 60 ms (first try) / 100 ms and pasted again at once when it did not land (the loop checks every 15 ms, was 30 ms). It never gives up while the screen is there.
+
+## v3.18 (faster: Multiple App open, Google services, I agree)
+* Opening Multiple App: the check "is it in front yet?" ran every 500 ms real time, so the clone step started up to 0.5 s late. It now checks every 80 ms (the relaunch moments stay at 2.5 s / 5.5 s, the total wait stays 9 s / 5 s).
+* Google services: gap between MORE and ACCEPT 1.2 s -> 0.45 s.
+* I agree: if the first tap did not make the screen react, the next try comes after 1.2 s (was 2 s).
+* Mail / password paste, clone steps and speed: unchanged from v3.17 (already at their floor; the first paste is made the moment the box has focus and repeated when the text did not land).
+
+## v3.19 (faster mail box fill)
+* The "box has focus?" check used the 60 ms scan cache (an old snapshot) and the paste wait was capped at 5 ms, so the first paste always went into a box that was not ready, was wiped, and the tool had to look, wait and paste again. Now: the focus is read LIVE, the first paste goes out the moment the cursor is in the box (up to 0.12 s wait at most), so the first paste lands.
+* After the node click the tool looks at the live node: the extra real tap (20 ms gesture + dispatch) is only sent when the box really did not take focus.
+* Paste watch loop every 10 ms (was 15 ms). Mail and password use the same code.

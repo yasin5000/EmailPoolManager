@@ -2184,7 +2184,9 @@ public class EmailAccessibilityService extends AccessibilityService {
                 if (!isField(n) || !n.isVisibleToUser()) continue;
                 n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
                 boolean clicked = n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                if (!clicked || !n.isFocused()) {                       // web fields: a node click is not always enough -> real tap too
+                boolean focusedNow = false;
+                try { n.refresh(); focusedNow = n.isFocused(); } catch (Exception ignored) { }   // v3.19: look at the LIVE node (the old snapshot always said "not focused" -> a slow real tap every time)
+                if (!clicked || !focusedNow) {                          // web fields: a node click is not always enough -> real tap too
                     android.graphics.Rect r = new android.graphics.Rect();
                     n.getBoundsInScreen(r);
                     tapAt(r.centerX(), r.centerY());
@@ -2215,6 +2217,15 @@ public class EmailAccessibilityService extends AccessibilityService {
 
     /** True when a visible text box already has input focus (keyboard ready) - the paste can go in right now. */
     boolean fieldFocused() {
+        try {                                                   // v3.19: LIVE check (no 60 ms scan cache): the paste goes out the moment the box really has the cursor
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
+            if (ws != null) for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
+                AccessibilityNodeInfo r = w.getRoot();
+                if (r == null || getPackageName().equals(String.valueOf(r.getPackageName()))) continue;
+                AccessibilityNodeInfo f = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+                if (f != null && isField(f)) return true;
+            }
+        } catch (Exception ignored) { }
         try {
             for (AccessibilityNodeInfo n : allWindowNodes()) if (isField(n) && n.isVisibleToUser() && n.isFocused()) return true;
         } catch (Exception ignored) { }
@@ -2311,7 +2322,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         if (all.size() < 3) return false;
         if (byLabel(all, "Google services", false).isEmpty()) return false;
         if (byLabel(all, "Back up device data", false).isEmpty() && byLabel(all, "Accept", false).isEmpty()) return false;
-        if (now - lastServicesTap < 1200L) return true;
+        if (now - lastServicesTap < 450L) return true;                              // v3.18: MORE -> ACCEPT gap 1.2 s -> 0.45 s
         java.util.List<AccessibilityNodeInfo> acc = byLabel(all, "Accept", true);   // exact: the button, not the sentence
         java.util.List<AccessibilityNodeInfo> more = byLabel(all, "More", true);    // exact: not "Show more"
         AccessibilityNodeInfo t = !acc.isEmpty() ? acc.get(0) : (!more.isEmpty() ? more.get(0) : null);
@@ -3507,7 +3518,7 @@ public class EmailAccessibilityService extends AccessibilityService {
         // Loading AFTER a tap = Google is working: wait (but not for ever: a stray spinner must not block the retries). Before the first tap nothing blocks.
         if (agreeTaps > 0 && now - agreeLastTap < 25_000L && (loadingVisible(all) || spinnerVisible(all))) { agreeLoadUntil = now + 3000; return true; }
         if (now < agreeLoadUntil) return true;                                       // loading only just stopped: give the screen a moment to change
-        if (agreeTaps > 0 && now - agreeLastTap < 2000) return true;                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
+        if (agreeTaps > 0 && now - agreeLastTap < 1200) return true;                 // v3.18: re-tap after 1.2 s (was 2 s) if the screen did not react                 // tapped a moment ago: wait and watch, then tap again (a different way) if the screen is still there
         if (now < agreeBusyUntil) return true;
         final android.graphics.Rect ar = new android.graphics.Rect();
         agree.get(0).getBoundsInScreen(ar);
