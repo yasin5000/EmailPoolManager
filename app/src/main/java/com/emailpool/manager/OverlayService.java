@@ -665,10 +665,10 @@ public class OverlayService extends Service {
         // The 1st paste often lands before the box is really ready (it is accepted but wiped at once): look only ~90 ms for it, then paste again right away.
         // The 2nd / 3rd look is also short, so the second try never feels late.
         long chk = Cfg.i("paste_check_ms");
-        chk = attempt == 0 ? Math.min(chk, 90L) : Math.min(chk, 140L);
-        long max = Cfg.msp(ok ? chk : Math.max(150L, Math.min(Cfg.i("paste_retry_ms"), 200L)));
+        chk = attempt == 0 ? Math.min(chk, 60L) : Math.min(chk, 100L);   // v3.17: look sooner, paste again sooner
+        long max = Cfg.msp(ok ? chk : Math.max(100L, Math.min(Cfg.i("paste_retry_ms"), 200L)));
         if (android.os.SystemClock.uptimeMillis() - t0 < max) {
-            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(30L, Cfg.msp(40)));
+            main.postDelayed(() -> autoPasteWatch(pass, attempt, ok, text, t0), Math.max(15L, Cfg.msp(40)));
             return;
         }
         // password boxes may hide their text from accessibility, so after a few accepted pastes trust the result

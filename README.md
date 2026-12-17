@@ -786,3 +786,10 @@ If the app is still thrown out before the mission ends (crash / anything else), 
 ## v3.15 (Tigo: Home loading after Birthday no longer closes the app)
 * "The app was left" (launcher in front -> close in Recents + reopen) is no longer concluded while the TOP application window still belongs to the app. While Tigo loads its Home after Birthday the active window can be the launcher for a moment and the loading screen gives no readable texts; that used to look like "app thrown out" and the app was closed. Now the tool only reopens when the launcher itself is the top window.
 * Speed: the global speed (FULL_SPEED 20000) already applies to Tigo, Niko and Mako alike. The only per-app gap is the profile-icon retry (Tigo 0.9 s, Mako / Niko 0.55 s), which is left as it is.
+
+## v3.16 (Mako login: faster re-tap on Google)
+* Mako often ignores the first tap on "Google". The check "is the login screen still there?" waited 5 real seconds (not shortened by the speed) before tapping again, so every missed tap cost 5 s. It now re-taps after 2.2 s (node click and real touch alternate, max 8 taps as before), and the extra sign-in wait while the login screen is still visible is 2 s instead of 5 s.
+
+## v3.17 (speed x50, faster mail / password paste)
+* FULL_SPEED 20000 -> 1000000 (50x), PASTE_SPEED 10000 -> 500000 (50x). Waits that already sit at their floor (2 ms, the 350 ms tap gate, half of a loading wait, 5 ms paste floor) do not get shorter; only waits above their floor shrink.
+* Mail / password: the box is tapped as soon as it is seen, the text is pasted the moment it has focus, checked after 60 ms (first try) / 100 ms and pasted again at once when it did not land (the loop checks every 15 ms, was 30 ms). It never gives up while the screen is there.

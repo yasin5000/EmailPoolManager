@@ -58,9 +58,10 @@ final class Cfg {
     private static float clamp(float v, float lo, float hi) { return Math.max(lo, Math.min(hi, v)); }
 
     /** FIXED full speed for every step of every app (Mako / Tigo / Niko alike). There is no speed setting any more. */
-    static final float FULL_SPEED = 20000f;   // v3.13: 2x again (v2.143 was 2x). Loading waits use msLoad (never below half of their base) and tap gates use msSafe (never below 350 ms), so they stay as they were.
+    static final float FULL_SPEED = 1000000f;   // v3.17: 50x of the v3.13 value (20000). Waits already at their floor (2 ms / msSafe 350 ms / msLoad half) do not get shorter.
+    //   // v3.13: 2x again (v2.143 was 2x). Loading waits use msLoad (never below half of their base) and tap gates use msSafe (never below 350 ms), so they stay as they were.
     /** Mail / password / Bind PASTE steps keep their own (previous) speed: their max waits are already at the floor and a shorter wait only makes a paste miss the field. */
-    static final float PASTE_SPEED = 10000f;
+    static final float PASTE_SPEED = 500000f;   // v3.17: 50x of 10000 (the paste waits floor at 5 ms, the field is still checked and pasted again when the text did not land)
 
     private static float speedPct() { return FULL_SPEED; }
 

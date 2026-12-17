@@ -771,7 +771,7 @@ public class EmailAccessibilityService extends AccessibilityService {
             java.util.List<AccessibilityNodeInfo> a2 = allNodes();
             boolean loading = !byLabel(a2, "Checking info", false).isEmpty() || !byLabel(a2, "Getting account info", false).isEmpty();
             boolean mako = !byLabel(a2, "More options", false).isEmpty() && !byLabel(a2, "Google", true).isEmpty();
-            if (mako && googleTaps < 8) { signinBy = t + 5000; deadlineAt = signinBy + 2000; return false; }   // login screen still there: the re-tap above keeps trying
+            if (mako && googleTaps < 8) { signinBy = t + 2000; deadlineAt = signinBy + 2000; return false; }   // login screen still there: the re-tap above keeps trying
             if ((loading || !mako) && t < signinHard) { signinBy = t + 5000; deadlineAt = signinBy + 2000; return false; } // Google is only slow ("Checking info"): keep waiting, no message
             done.run(true);                                  // hand over: the screen handlers (sign-in, stuck, finish ...) carry on by themselves
             return true;
@@ -1015,7 +1015,7 @@ public class EmailAccessibilityService extends AccessibilityService {
                 boolean loginOn = !byLabel(all, "More options", false).isEmpty() && !byLabel(all, "Google", true).isEmpty();
                 if (!loginOn || googleDialogVisible()) { loginSince = 0; return false; }                         // tap worked: never tap again
                 if (loginSince == 0) loginSince = Math.max(nowL, lastGoogleTap);
-                if (nowL - loginSince > 5000 && googleTaps < 8) { loginSince = 0; step5Since = 0; tries = 0; step = 5; }
+                if (nowL - loginSince > 2200 && googleTaps < 8) { loginSince = 0; step5Since = 0; tries = 0; step = 5; }   // v3.16: was 5 s (Mako often ignores the first tap; every missed tap cost 5 real seconds)
                 return false;
             }
             default: return false;
